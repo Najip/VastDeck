@@ -22,7 +22,8 @@ beside the executable, so nothing touches the system.
 ## Instance access
 
 VastDeck uses the system's own OpenSSH (`ssh`, `ssh-keygen`) — it ships no SSH code.
-On Windows it can install the built-in OpenSSH client when it is missing. It creates a
+On Windows it can install the built-in OpenSSH client when it is missing; the Android
+module brings its own build (see below). It creates a
 dedicated key pair (`~/.ssh/vastdeck_ed25519`), registers the public half with Vast
 through the API, runs the preparation script on the instance over SSH, and holds the
 tunnel open (local 11434 to Ollama, local 8080 to the chat UI). The chat always opens
@@ -96,16 +97,19 @@ without an allow rule makes Windows ask the user, and a cancelled prompt leaves 
 rules behind that win over any allow rule. When the rule cannot be confirmed, the
 tunnel opens for this PC only and says why.
 
-## Cloudflare Tunnel (coming, desktop only)
+## Cloudflare Tunnel (coming)
 
 The screen for reaching the chat through a Cloudflare Tunnel on your own domain comes
-later. Its program, cloudflared, is already handled (`src-tauri/src/cloudflared.rs`):
-VastDeck does not ship it (the Windows file alone is 56 MB); the first time it is
-needed, the official file for the system is downloaded from Cloudflare's GitHub
-releases and kept only when its size and SHA-256 match `src-tauri/cloudflared.json`.
-A cloudflared already installed on the system is used in preference. The
-`cloudflared pin` workflow checks the pin against GitHub's and Cloudflare's own
-checksums and reports newer releases; `tools/cloudflared_pin.py bump` moves the pin.
+later. Its program, cloudflared, is already handled. On the desktop
+(`src-tauri/src/cloudflared.rs`) VastDeck does not ship it (the Windows file alone is
+56 MB); the first time it is needed, the official file for the system is downloaded
+from Cloudflare's GitHub releases and kept only when its size and SHA-256 match
+`src-tauri/cloudflared.json`. A cloudflared already installed on the system is used in
+preference. Cloudflare publishes no Android build, so the Android module carries one,
+built from Cloudflare's source at the commit pinned in the same file
+(`android/build-cloudflared.sh`). The `cloudflared pin` workflow checks the pin
+against GitHub's and Cloudflare's own checksums and the release tag, and reports newer
+releases; `tools/cloudflared_pin.py bump` moves the pin.
 
 ## Manual tab
 
@@ -120,6 +124,24 @@ the optional chat app on the PC is set up without WSL (Open WebUI through uv on
 Windows and macOS, Docker on Linux, on port 3000 so it never clashes with the
 tunnel's 8080). Steps, items and fixes that only apply to some systems say so in
 `manual.js`.
+
+## Android module
+
+On Android VastDeck is a KernelSU / APatch module (`android/`). Its WebUI is the
+desktop app's page: `src/bridge-ksu.js` stands in for Tauri and hands each call to the
+manager (`ksu.spawn`, so the page never freezes), which runs `vastdeck-cli`, the same
+Rust code built without Tauri (`--no-default-features --features cli`,
+`src-tauri/src/cli.rs`). A call is `vastdeck-cli call <command> <base64 JSON>` and
+answers one JSON line; instance scripts stream their output line by line, the way the
+desktop app's events do.
+
+The module brings its own OpenSSH client (built with the NDK without OpenSSL,
+`android/build-openssh.sh`) and cloudflared. Its data stays in `/data/adb/vastdeck`,
+readable by root only. A tunnel is held by a small keeper process that reopens it
+when it drops and, from `service.sh`, after a restart; removing the module stops both
+and deletes the folder. Release builds are made for the GKI kernel families listed in
+`android/kmi/families`, and CI builds the module's small kernel part (`android/kmi`)
+for each of them.
 
 ## Logging
 

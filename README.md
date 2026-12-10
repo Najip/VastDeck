@@ -30,6 +30,17 @@ price limit, region and more; left alone, they use recommended values.
 Prefer to do it by hand? The **Manual** tab is a step-by-step guide with every command
 filled in from your choice, each marked with where to run it.
 
+## Android
+
+On a rooted phone VastDeck is a **KernelSU or APatch module**. Flash
+`VastDeck-Module-…-android-arm64.zip` in the manager, then open the module's
+**WebUI**: it is the same app, and the module brings its own `ssh`, so nothing else
+needs installing. A tunnel you open keeps running in the background and comes back
+after a restart.
+
+Release builds support phones with a **GKI kernel from 5.10 to 6.18** (arm64,
+Android 12 or newer). Other kernels are not supported.
+
 ## Docs
 
 - [Overview & features](docs/overview.md)
@@ -43,5 +54,6 @@ Early scaffold. Platforms: Windows, Linux, macOS, Android. Built on [Tauri v2](h
 
 ## License
 
-MIT (VastDeck's own code). Bundled and third-party tools keep their own licenses — see
+MIT (VastDeck's own code; the Android module's kernel part in `android/kmi` is dual
+MIT / GPL-2.0). Bundled and third-party tools keep their own licenses — see
 [CREDITS.md](CREDITS.md).

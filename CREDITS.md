@@ -28,12 +28,22 @@ VastDeck claims no affiliation with or endorsement by any of them.
 - **Msty** — proprietary (optional, paid). https://msty.app
 
 ## System tools
-- **OpenSSH** — BSD-style licence. https://www.openssh.com (VastDeck uses the copy on your system)
-- **cloudflared** (Cloudflare) — Apache-2.0. https://github.com/cloudflare/cloudflared (desktop only; downloaded
-  from Cloudflare's releases on first use, not shipped with VastDeck)
+- **OpenSSH** — BSD-style licence. https://www.openssh.com (the desktop app uses the copy on your
+  system; the Android module carries its own build of the client)
+- **cloudflared** (Cloudflare) — Apache-2.0. https://github.com/cloudflare/cloudflared (the desktop app
+  downloads it from Cloudflare's releases on first use; the Android module carries a build of the same
+  release made from Cloudflare's source)
+
+## Android
+- **KernelSU** and **APatch** — the root managers whose module WebUI runs VastDeck on Android.
+  https://kernelsu.org · https://github.com/bmax121/APatch (nothing of theirs is bundled)
+- **DDK** (Ylarod) — the kernel build images used to build the module's kernel part. Apache-2.0.
+  https://github.com/Ylarod/ddk
 
 ## Framework
 - **Tauri** — MIT / Apache-2.0. https://tauri.app
+- **Rust crates** (reqwest, rustls, ring, serde and others) — each under its own licence, listed in
+  `src-tauri/Cargo.lock`.
 
 If your project is listed here and you'd like the wording, link, or attribution changed,
 please open an issue.
