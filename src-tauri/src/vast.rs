@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{instance_summary, offer_summary};
+use crate::util::{instance_summary, offer_query, offer_summary, rank_offers};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -13,8 +13,9 @@ use tauri::AppHandle;
 
 const HOST: &str = "https://console.vast.ai";
 
-/// One HTTP client for the whole run, so connections to Vast are reused.
-fn client() -> Result<&'static Client, String> {
+/// One HTTP client for the whole run, so connections are reused. Also used for the
+/// model catalogs (models.rs); it carries no credentials of its own.
+pub(crate) fn client() -> Result<&'static Client, String> {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(c) = CLIENT.get() {
         return Ok(c);
@@ -28,9 +29,9 @@ fn client() -> Result<&'static Client, String> {
     Ok(CLIENT.get_or_init(|| c))
 }
 
-/// Sends one API request. `retry` allows up to three tries when Vast cannot be
-/// reached, is rate-limiting (429) or has a server error (5xx). It must be false
-/// for the rent call: repeating that one could rent two machines.
+/// Sends one API request with the saved API key. `retry` allows up to three tries
+/// when Vast cannot be reached, is rate-limiting (429) or has a server error (5xx).
+/// It must be false for the rent call: repeating that one could rent two machines.
 fn call(
     app: &AppHandle,
     method: &str,
@@ -40,6 +41,31 @@ fn call(
     retry: bool,
 ) -> Result<Value, String> {
     let key = api_key(app)?;
+    request(app, method, path, query, body, retry, Some(key))
+}
+
+/// Like `call`, for the parts of Vast that are public (the list of GPU names and
+/// the offer search): the key is sent when one is saved and left out otherwise, so
+/// the GPU chooser already works before an API key has been entered.
+fn call_public(
+    app: &AppHandle,
+    method: &str,
+    path: &str,
+    query: &[(&str, String)],
+    body: Option<Value>,
+) -> Result<Value, String> {
+    request(app, method, path, query, body, true, api_key(app).ok())
+}
+
+fn request(
+    app: &AppHandle,
+    method: &str,
+    path: &str,
+    query: &[(&str, String)],
+    body: Option<Value>,
+    retry: bool,
+    key: Option<String>,
+) -> Result<Value, String> {
     let client = client()?;
     // Paths are v0 unless they name another API version themselves.
     let url = if path.starts_with("/api/v") { format!("{HOST}{path}") } else { format!("{HOST}/api/v0{path}") };
@@ -54,8 +80,10 @@ fn call(
             "PUT" => client.put(&url),
             "DELETE" => client.delete(&url),
             _ => return Err("unsupported method".into()),
+        };
+        if let Some(k) = &key {
+            req = req.bearer_auth(k);
         }
-        .bearer_auth(&key);
         if !query.is_empty() {
             req = req.query(query);
         }
@@ -182,37 +210,92 @@ pub async fn vast_instance(app: AppHandle, id: u64) -> Result<Value, String> {
     .await
 }
 
-/// Searches on-demand single-GPU offers for the given card names, cheapest first.
-/// `strict` also asks for a reliable host with fast internet and a directly
-/// reachable port, which is what a large model download wants.
+/// Runs one offer search and returns a short summary of every offer found.
+///
+/// Vast answers an offer search with a changing sample of the matching offers, not
+/// with all of them: the same search sent twice returns partly different machines,
+/// and the cheapest one is missing from many answers. So the search is sent a few
+/// times at once and the answers are put together (util::rank_offers then orders
+/// them). `public`: also works before an API key is saved.
+fn search_offers(app: &AppHandle, body: &Value, public: bool) -> Result<Vec<Value>, String> {
+    const SAMPLES: usize = 4;
+    let answers: Vec<Result<Value, String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..SAMPLES)
+            .map(|_| {
+                scope.spawn(move || {
+                    if public {
+                        call_public(app, "POST", "/bundles/", &[], Some(body.clone()))
+                    } else {
+                        call(app, "POST", "/bundles/", &[], Some(body.clone()), true)
+                    }
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("The offer search stopped unexpectedly.".into()))).collect()
+    });
+    let mut offers = Vec::new();
+    let mut failed = None;
+    let mut answered = 0;
+    for a in answers {
+        match a {
+            Ok(v) => {
+                answered += 1;
+                offers.extend(v["offers"].as_array().into_iter().flatten().map(offer_summary));
+            }
+            Err(e) => failed = Some(e),
+        }
+    }
+    // One answer is enough to go on; only when every try failed is it an error.
+    match (answered, failed) {
+        (0, Some(e)) => Err(e),
+        _ => Ok(offers),
+    }
+}
+
+/// Searches on-demand offers, with the filters chosen in the window (see
+/// util::offer_query for the fields). Returns a short summary of each offer, in
+/// the order asked for.
 #[tauri::command]
-pub async fn vast_search(app: AppHandle, gpu_names: Vec<String>, disk: u32, strict: bool) -> Result<Value, String> {
+pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String> {
     blocking(move || {
-        if gpu_names.is_empty() || gpu_names.iter().any(|n| n.len() > 40) {
-            return Err("No GPU chosen.".into());
-        }
-        let mut body = json!({
-            "gpu_name": { "in": gpu_names },
-            "num_gpus": { "eq": 1 },
-            "rentable": { "eq": true },
-            "rented": { "eq": false },
-            "verified": { "eq": true },
-            "external": { "eq": false },
-            "disk_space": { "gte": disk },
-            "allocated_storage": disk,
-            "type": "on-demand",
-            "order": [["dph_total", "asc"]],
-            "limit": 10
-        });
-        if strict {
-            body["reliability"] = json!({ "gte": 0.98 });
-            body["inet_down"] = json!({ "gte": 200 });
-            body["direct_port_count"] = json!({ "gte": 1 });
-        }
-        let v = call(&app, "POST", "/bundles/", &[], Some(body), true)?;
-        let offers: Vec<Value> = v["offers"].as_array().map(|a| a.iter().map(offer_summary).collect()).unwrap_or_default();
-        log(&app, false, format!("offer search ({}): {} result(s)", if strict { "preferred hosts" } else { "any verified host" }, offers.len()));
+        let body = offer_query(&filter)?;
+        let found = search_offers(&app, &body, false)?;
+        let offers = rank_offers(found, filter["sort"].as_str().unwrap_or("price"), 12);
+        log(&app, false, format!("offer search: {} result(s)", offers.len()));
         Ok(Value::Array(offers))
+    })
+    .await
+}
+
+/// Every GPU model name Vast knows, for the "Other GPU" list. Public: no key needed.
+#[tauri::command]
+pub async fn vast_gpu_names(app: AppHandle) -> Result<Value, String> {
+    blocking(move || {
+        let v = call_public(&app, "GET", "/gpu_names/unique/", &[], None)?;
+        let mut names: Vec<String> = v["gpu_names"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|n| n.as_str()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names.dedup();
+        Ok(json!(names))
+    })
+    .await
+}
+
+/// What VastDeck needs to know about one GPU model before offering it: the memory
+/// of one card and the cheapest price it rents for right now. Taken from the
+/// cheapest current offer; null when nobody offers that model at the moment.
+#[tauri::command]
+pub async fn vast_gpu_info(app: AppHandle, name: String) -> Result<Value, String> {
+    blocking(move || {
+        let mut body = offer_query(&json!({ "gpuNames": [name], "disk": 10, "direct": false }))?;
+        body["limit"] = json!(3);
+        let cheapest = rank_offers(search_offers(&app, &body, true)?, "price", 1);
+        Ok(match cheapest.first() {
+            Some(s) => json!({ "name": s["gpu_name"], "vram_gb": s["vram_gb"], "min_dph": s["dph_total"] }),
+            None => Value::Null,
+        })
     })
     .await
 }

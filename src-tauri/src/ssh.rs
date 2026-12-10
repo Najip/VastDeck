@@ -6,7 +6,7 @@ use crate::util::{ssh_opt_path, LineSplitter};
 use crate::{blocking, data_dir, log, AppState};
 use serde::Serialize;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -394,17 +394,36 @@ pub fn remote_cancel(app: AppHandle, id: String) -> bool {
 
 /// True when this PC's port is taken: something already answers on it, or it
 /// cannot be bound (Windows reserves some port ranges for Hyper-V and WSL).
-fn port_taken(port: u16) -> bool {
+/// `lan`: the port must also be free on the network-facing addresses.
+///
+/// Both forms of "localhost" are tried. A program inside WSL can be reachable from
+/// Windows on the IPv6 form only; a browser sent to http://localhost:<port> would
+/// then land on that program instead of on the tunnel.
+fn port_taken(port: u16, lan: bool) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
+    let addr6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+    let wait = Duration::from_millis(250);
+    if TcpStream::connect_timeout(&addr, wait).is_ok() || TcpStream::connect_timeout(&addr6, wait).is_ok() {
         return true;
     }
-    TcpListener::bind(addr).is_err()
+    if TcpListener::bind(addr).is_err() {
+        return true;
+    }
+    lan && TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).is_err()
 }
 
 /// The wanted port, or the next free one above it (never `avoid`).
-fn free_port(want: u16, avoid: u16) -> Option<u16> {
-    (want..=want.saturating_add(25)).find(|p| *p != avoid && *p != 0 && !port_taken(*p))
+fn free_port(want: u16, avoid: u16, lan: bool) -> Option<u16> {
+    (want..=want.saturating_add(25)).find(|p| *p != avoid && *p != 0 && !port_taken(*p, lan))
+}
+
+/// This PC's address on the local network (the one other devices would use), found
+/// by asking the system which address it would send from. Nothing is sent.
+pub fn lan_ip() -> Option<String> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    if ip.is_loopback() || ip.is_unspecified() { None } else { Some(ip.to_string()) }
 }
 
 #[derive(Serialize)]
@@ -413,13 +432,24 @@ pub struct TunnelInfo {
     local_api: u16,
     /// Port on this PC that leads to the chat UI on the instance.
     local_chat: u16,
+    /// True when other devices on the local network can reach the chat port.
+    shared: bool,
+    /// This PC's address on the local network, when the chat is shared with it.
+    lan_ip: Option<String>,
+    /// Why sharing was asked for but did not happen (the tunnel itself is open).
+    share_note: Option<String>,
 }
 
 /// Opens the SSH tunnel: a local port -> Ollama on the instance, and a local port
 /// -> the chat UI on the instance. Replaces any tunnel already open. When a wanted
 /// local port is busy the next free one is used, and the ports actually in use are
 /// returned. Returns only once the tunnel really accepts connections.
+///
+/// `lan`: also let other devices on the local network reach the chat port. Only
+/// the chat is shared that way (it has its own login). The model API has no login
+/// at all, so it always stays reachable from this PC only.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn tunnel_start(
     app: AppHandle,
     host: String,
@@ -428,6 +458,7 @@ pub async fn tunnel_start(
     chat_port: u16,
     local_chat_port: u16,
     local_api_port: u16,
+    lan: bool,
 ) -> Result<TunnelInfo, String> {
     blocking(move || {
         let state = app.state::<AppState>();
@@ -438,10 +469,18 @@ pub async fn tunnel_start(
         }
         let tail = base_args(&app, &host, port)?;
         let bin = ssh_bin()?;
-        let local_api = free_port(local_api_port, 0)
+        let local_api = free_port(local_api_port, 0, false)
             .ok_or_else(|| format!("No free port near {local_api_port} on this PC for the model API."))?;
-        let local_chat = free_port(local_chat_port, local_api)
+        let local_chat = free_port(local_chat_port, local_api, lan)
             .ok_or_else(|| format!("No free port near {local_chat_port} on this PC for the chat."))?;
+        // The firewall has to allow the port before ssh starts listening on the
+        // network (see allow_lan_port). When that cannot be confirmed, the tunnel
+        // opens for this PC only and says why.
+        let share_note = if lan { allow_lan_port(&app, local_chat).err() } else { None };
+        let shared = lan && share_note.is_none();
+        // An explicit 0.0.0.0 makes ssh listen on every network address of this PC;
+        // with no address it listens for this PC only.
+        let chat_bind = if shared { format!("0.0.0.0:{local_chat}") } else { local_chat.to_string() };
         let mut args: Vec<String> = vec![
             "-N".into(),
             "-o".into(),
@@ -451,7 +490,7 @@ pub async fn tunnel_start(
             // where neither Ollama nor the chat UI listens.
             format!("{local_api}:127.0.0.1:{ollama_port}"),
             "-L".into(),
-            format!("{local_chat}:127.0.0.1:{chat_port}"),
+            format!("{chat_bind}:127.0.0.1:{chat_port}"),
         ];
         args.extend(tail);
         let mut child = quiet(Command::new(bin).args(&args))
@@ -494,8 +533,16 @@ pub async fn tunnel_start(
             }
             thread::sleep(Duration::from_millis(300));
         }
-        log(&app, false, format!("tunnel open: localhost:{local_api} -> Ollama {ollama_port}, localhost:{local_chat} -> chat {chat_port}"));
-        Ok(TunnelInfo { local_api, local_chat })
+        let lan_ip = if shared { lan_ip() } else { None };
+        log(
+            &app,
+            false,
+            format!(
+                "tunnel open: localhost:{local_api} -> Ollama {ollama_port}, localhost:{local_chat} -> chat {chat_port}{}",
+                if shared { " (chat shared with the local network)" } else { "" }
+            ),
+        );
+        Ok(TunnelInfo { local_api, local_chat, shared, lan_ip, share_note })
     })
     .await
 }
@@ -543,6 +590,141 @@ pub fn tunnel_status(app: AppHandle) -> bool {
         log(&app, false, format!("tunnel closed by itself (ssh exit {code:?})"));
     }
     alive
+}
+
+// ---------- sharing the chat with the local network: the firewall side ----------
+//
+// Windows blocks incoming connections unless a rule allows them. The order matters:
+// when a program starts listening on the network and no rule allows it yet, Windows
+// asks the user, and answering "Cancel" (or not being an administrator) makes
+// Windows add *block* rules for that program. Block rules win over allow rules, so
+// sharing would then stay broken until someone deletes them by hand. VastDeck
+// therefore adds its own allow rule first and lets ssh listen on the network only
+// once that rule is confirmed to be there.
+//
+// It is one rule, named VastDeck-chat-LAN: TCP, the one chat port, reachable from
+// the local subnet only (so not from the internet, whatever kind of network Windows
+// thinks it is on). Switching the sharing off removes it again.
+
+/// Shows a line in the Activity box (and the log) from the backend.
+#[cfg(windows)]
+fn say(app: &AppHandle, line: String) {
+    log(app, false, line.clone());
+    let _ = app.emit("vd-out", OutLine { id: "tunnel".into(), line, replace: false, err: false });
+}
+
+#[cfg(windows)]
+const FW_RULE: &str = "VastDeck-chat-LAN";
+
+/// Windows: true when the VastDeck firewall rule exists and, with `port`, is for
+/// that port. Reading the rules needs no administrator rights.
+#[cfg(windows)]
+fn fw_rule_present(port: Option<u16>) -> bool {
+    let out = quiet(Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", &format!("name={FW_RULE}")]))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    match out {
+        // netsh ends with an error code when no rule has that name.
+        Ok(o) if o.status.success() => match port {
+            // The listing's labels are translated on a non-English Windows; the
+            // port is a number, so it is found whatever the language.
+            Some(p) => crate::util::has_number(&String::from_utf8_lossy(&o.stdout), p),
+            None => true,
+        },
+        _ => false,
+    }
+}
+
+/// Windows: replaces the VastDeck firewall rule with one for `port`, or just
+/// removes it (None). Changing the firewall needs administrator rights, so Windows
+/// shows its own permission prompt. The result is judged by looking at the rule
+/// afterwards, not only by the exit code.
+#[cfg(windows)]
+fn fw_rule_set(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
+    // Always remove the old rule first, so there is never more than one.
+    let mut line = format!("/c netsh advfirewall firewall delete rule name={FW_RULE}");
+    if let Some(p) = port {
+        line.push_str(&format!(
+            " & netsh advfirewall firewall add rule name={FW_RULE} dir=in action=allow protocol=TCP localport={p} remoteip=localsubnet profile=any"
+        ));
+    }
+    // Exit code: 2 = the permission prompt was declined (Start-Process then fails),
+    // 3 = no result could be read, anything else = what netsh itself reported.
+    let ps = format!(
+        "try {{ $p = Start-Process cmd -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop -ArgumentList '{line}'; \
+         if ($null -eq $p.ExitCode) {{ exit 3 }}; exit $p.ExitCode }} catch {{ exit 2 }}"
+    );
+    let code = quiet(Command::new("powershell").args(["-NoProfile", "-Command", &ps]))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Could not start the Windows Firewall command: {e}"))?
+        .code();
+    let declined = if code == Some(2) { " (the permission prompt was declined)" } else { "" };
+    match port {
+        Some(p) => {
+            if fw_rule_present(Some(p)) || code == Some(0) {
+                log(app, false, format!("firewall rule {FW_RULE} is in place for port {p}"));
+                Ok(())
+            } else {
+                log(app, false, format!("firewall rule was not added (exit {code:?})"));
+                Err(format!("Windows did not add the firewall rule for port {p}{declined}."))
+            }
+        }
+        None => {
+            if fw_rule_present(None) {
+                log(app, false, format!("firewall rule was not removed (exit {code:?})"));
+                Err(format!(
+                    "The Windows Firewall rule \"{FW_RULE}\" is still there{declined}. Switch the sharing on and off again to retry, or delete it under Windows Defender Firewall > Advanced settings > Inbound Rules."
+                ))
+            } else {
+                log(app, false, format!("firewall rule {FW_RULE} removed"));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Makes sure this PC's firewall lets the local network reach `port`, asking for
+/// permission only when the rule is not there yet. Called before ssh listens on the
+/// network. On systems other than Windows VastDeck manages no firewall.
+#[cfg(windows)]
+fn allow_lan_port(app: &AppHandle, port: u16) -> Result<(), String> {
+    if fw_rule_present(Some(port)) {
+        return Ok(());
+    }
+    say(app, format!("Asking Windows to let your local network reach port {port}. A permission prompt will appear…"));
+    fw_rule_set(app, Some(port))
+}
+
+#[cfg(not(windows))]
+fn allow_lan_port(_app: &AppHandle, _port: u16) -> Result<(), String> {
+    Ok(())
+}
+
+/// Removes the firewall rule that sharing the chat added (Windows only). Returns
+/// true when there was a rule and it is gone now, false when there was none.
+#[tauri::command]
+pub async fn lan_rule_remove(app: AppHandle) -> Result<bool, String> {
+    blocking(move || {
+        #[cfg(windows)]
+        {
+            if !fw_rule_present(None) {
+                return Ok(false);
+            }
+            say(&app, "Removing the Windows Firewall rule for the shared chat port. A permission prompt will appear…".to_string());
+            fw_rule_set(&app, None)?;
+            Ok(true)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &app;
+            Ok(false)
+        }
+    })
+    .await
 }
 
 /// Ends the tunnel and every running remote script. Called when the app exits.

@@ -224,13 +224,290 @@ pub fn offer_summary(v: &Value) -> Value {
         "id": num(&v["id"]),
         "gpu_name": text(&v["gpu_name"]),
         "num_gpus": num(&v["num_gpus"]),
+        // Memory of one card, in GB (Vast reports MB).
+        "vram_gb": v["gpu_ram"].as_f64().map(|mb| (mb / 1024.0).round()),
         "dph_total": v["dph_total"].as_f64(),
         "geolocation": text(&v["geolocation"]),
         "inet_down": v["inet_down"].as_f64(),
         "reliability": v["reliability2"].as_f64().or(v["reliability"].as_f64()),
         "disk_space": v["disk_space"].as_f64(),
         "direct_port_count": num(&v["direct_port_count"]),
+        // hosting_type 1 = a machine in a datacenter (0 = hosted by an individual).
+        "datacenter": v["hosting_type"].as_i64() == Some(1) || v["datacenter"].as_bool().unwrap_or(false),
+        // What the host charges for downloaded data, in $ per GB.
+        "down_cost": v["inet_down_cost"].as_f64(),
+        "cpu_cores": v["cpu_cores_effective"].as_f64().map(round1),
+        "ram_gb": v["cpu_ram"].as_f64().map(|mb| (mb / 1024.0).round()),
     })
+}
+
+// ---------- model catalogs (Hugging Face GGUF repositories, Ollama library) ----------
+
+/// Words in a repository name or tag that mark a model whose refusals were removed.
+/// The "Abliterated" search looks for these; the "Regular" search leaves them out.
+pub const UNCENSORED_WORDS: [&str; 7] =
+    ["abliterated", "abliteration", "uncensored", "heretic", "obliterated", "derestricted", "ablated"];
+
+/// The words the "Abliterated" search actually sends to Hugging Face, one request each.
+pub const UNCENSORED_SEARCH: [&str; 4] = ["abliterated", "uncensored", "heretic", "obliterated"];
+
+pub fn is_uncensored(id: &str, tags: &Value) -> bool {
+    let hit = |s: &str| {
+        let s = s.to_lowercase();
+        UNCENSORED_WORDS.iter().any(|w| s.contains(w))
+    };
+    hit(id) || tags.as_array().map(|a| a.iter().any(|t| t.as_str().map(hit).unwrap_or(false))).unwrap_or(false)
+}
+
+/// One search hit from the Hugging Face model list, or None when it is not a chat
+/// model VastDeck can offer (private, or an embedding / image / speech model).
+pub fn search_summary(v: &Value) -> Option<Value> {
+    let id = v["id"].as_str().or(v["modelId"].as_str())?.trim();
+    if id.is_empty() || v["private"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    const CHAT: [&str; 5] = ["text-generation", "image-text-to-text", "text2text-generation", "any-to-any", "conversational"];
+    if let Some(p) = v["pipeline_tag"].as_str() {
+        if !CHAT.contains(&p) {
+            return None;
+        }
+    }
+    Some(json!({
+        "id": id,
+        "downloads": num(&v["downloads"]).unwrap_or(0),
+        "likes": num(&v["likes"]).unwrap_or(0),
+        "created": v["createdAt"].as_str().map(|s| s.chars().take(10).collect::<String>()).unwrap_or_default(),
+        "uncensored": is_uncensored(id, &v["tags"]),
+    }))
+}
+
+/// One part of an Ollama model name (namespace, model or tag). Ollama's own rules:
+/// at most 80 characters, starts with a letter, digit or underscore, then letters,
+/// digits, "_" and "-" (and "." everywhere but in the namespace).
+fn ollama_part_ok(s: &str, dots: bool) -> bool {
+    let first_ok = s.chars().next().map(|c| c.is_ascii_alphanumeric() || c == '_').unwrap_or(false);
+    first_ok && s.len() <= 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || (dots && c == '.'))
+}
+
+/// True for a tag Ollama accepts after the colon of a model name.
+pub fn ollama_tag_ok(tag: &str) -> bool {
+    ollama_part_ok(tag, true)
+}
+
+/// True for an "owner/repository" Hugging Face name that Ollama can pull as
+/// hf.co/owner/repository. A repository name longer than 80 characters exists on
+/// Hugging Face but is refused by Ollama ("invalid model name").
+pub fn hf_repo_ok(repo: &str) -> bool {
+    match repo.split_once('/') {
+        Some((owner, name)) => ollama_part_ok(owner, false) && ollama_part_ok(name, true) && !name.contains('/'),
+        None => false,
+    }
+}
+
+/// Splits an Ollama library name such as "llama3.3:70b" or "someone/model" into
+/// (namespace, model, tag), filling in "library" and "latest". None when it is not
+/// a valid name.
+pub fn ollama_name_parts(name: &str) -> Option<(String, String, String)> {
+    let name = name.trim();
+    let (path, tag) = match name.rsplit_once(':') {
+        Some((p, t)) => (p, t),
+        None => (name, "latest"),
+    };
+    let (ns, model) = match path.split_once('/') {
+        Some((n, m)) => (n, m),
+        None => ("library", path),
+    };
+    if ollama_part_ok(ns, false) && ollama_part_ok(model, true) && ollama_part_ok(tag, true) {
+        Some((ns.to_string(), model.to_string(), tag.to_string()))
+    } else {
+        None
+    }
+}
+
+/// The quantization label at the end of a GGUF file name ("…-Q4_K_M.gguf" -> "Q4_K_M").
+pub fn quant_label(file: &str) -> Option<String> {
+    let stem = if file.to_lowercase().ends_with(".gguf") { &file[..file.len() - 5] } else { file };
+    let up = stem.to_uppercase();
+    let is_label = |s: &str| {
+        let body = s.strip_prefix("IQ").or_else(|| s.strip_prefix('Q'));
+        let q = body.map(|b| b.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(false)
+            && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        q || matches!(s, "F16" | "F32" | "BF16")
+    };
+    let bytes = up.as_bytes();
+    (0..up.len())
+        .filter(|&i| up.is_char_boundary(i) && (i == 0 || matches!(bytes[i - 1], b'-' | b'.' | b'_')))
+        .map(|i| &up[i..])
+        .find(|s| is_label(s))
+        .map(str::to_string)
+}
+
+fn is_split_part(lower: &str) -> bool {
+    // "...-00001-of-00003.gguf": one model cut into several files, which Ollama cannot pull.
+    lower.find("-of-").map(|i| lower[..i].ends_with(|c: char| c.is_ascii_digit()) && lower[i + 4..].starts_with(|c: char| c.is_ascii_digit())).unwrap_or(false)
+}
+
+/// The model files of a Hugging Face repository that Ollama can pull, smallest
+/// first, from the repository's file listing. Each gets the tag to pull it with:
+/// its whole file name, which always means exactly that file (a short label such
+/// as "IQ2" is refused by Hugging Face for labels it does not know, and is
+/// ambiguous when two files share it). Only a file name too long for Ollama falls
+/// back to its quantization label, and only when no other file has the same one.
+/// Left out: projector files (mmproj), split files, files in sub-folders and names
+/// Ollama would refuse.
+pub fn gguf_choices(tree: &Value) -> Vec<Value> {
+    let mut files: Vec<(String, Option<String>, u64)> = Vec::new();
+    for e in tree.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let path = e["path"].as_str().unwrap_or("");
+        let lower = path.to_lowercase();
+        if e["type"].as_str() != Some("file") || !lower.ends_with(".gguf") || path.contains('/') {
+            continue;
+        }
+        if lower.contains("mmproj") || is_split_part(&lower) {
+            continue;
+        }
+        let size = num(&e["size"]).or_else(|| num(&e["lfs"]["size"])).unwrap_or(0);
+        if size == 0 {
+            continue;
+        }
+        files.push((path.to_string(), quant_label(path), size));
+    }
+    files.sort_by_key(|f| f.2);
+    let mut out = Vec::new();
+    for (path, label, size) in &files {
+        let unique = label.as_ref().map(|l| files.iter().filter(|f| f.1.as_ref() == Some(l)).count() == 1).unwrap_or(false);
+        let tag = match label {
+            _ if ollama_part_ok(path, true) => path.clone(),
+            Some(l) if unique => l.clone(),
+            _ => continue,
+        };
+        out.push(json!({
+            "file": path,
+            "quant": label.clone().unwrap_or_default(),
+            "tag": tag,
+            "size_gb": (*size as f64 / 1e9 * 10.0).round() / 10.0,
+        }));
+    }
+    out
+}
+
+/// True when a repository is laid out as one folder per size with the model cut
+/// into parts inside (the usual form for very large models). Ollama cannot pull
+/// those, so the file picker says so instead of showing an empty list.
+pub fn only_split_files(tree: &Value) -> bool {
+    let entries = tree.as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+    let has_folders = entries.iter().any(|e| e["type"].as_str() == Some("directory"));
+    let has_split = entries.iter().any(|e| e["path"].as_str().map(|p| is_split_part(&p.to_lowercase())).unwrap_or(false));
+    gguf_choices(tree).is_empty() && (has_folders || has_split)
+}
+
+/// Download size in GB from an Ollama registry manifest (the sum of its layers).
+pub fn manifest_size_gb(v: &Value) -> Option<f64> {
+    let total: u64 = v["layers"].as_array()?.iter().filter_map(|l| num(&l["size"])).sum();
+    if total == 0 { None } else { Some((total as f64 / 1e9 * 10.0).round() / 10.0) }
+}
+
+/// True when `text` contains `n` as a whole number (not as part of a longer one).
+/// (Used to read the Windows Firewall's rule listing.)
+#[cfg(any(windows, test))]
+pub fn has_number(text: &str, n: u16) -> bool {
+    let want = n.to_string();
+    text.split(|c: char| !c.is_ascii_digit()).any(|t| t == want)
+}
+
+// ---------- Vast offer search ----------
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// Builds the body of a Vast offer search from the choices made in the window.
+/// Expected fields (all but `gpuNames` optional): gpuNames, numGpus, disk (GB),
+/// maxDph ($/hr), minDown (Mbps), minReliability (percent), countries (two-letter
+/// codes), datacenter, direct, sort ("price", "down" or "reliability").
+/// Everything is checked here, so nothing typed into a field reaches Vast unchecked.
+pub fn offer_query(f: &Value) -> Result<Value, String> {
+    let names: Vec<String> = f["gpuNames"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).map(|s| s.trim().to_string()).collect())
+        .unwrap_or_default();
+    let name_ok = |n: &String| !n.is_empty() && n.len() <= 40 && n.chars().all(|c| c.is_ascii_alphanumeric() || " ._-".contains(c));
+    if names.is_empty() || !names.iter().all(name_ok) {
+        return Err("No GPU chosen.".into());
+    }
+    let count = num(&f["numGpus"]).unwrap_or(1);
+    if !(1..=16).contains(&count) {
+        return Err("The number of GPUs must be between 1 and 16.".into());
+    }
+    let disk = num(&f["disk"]).unwrap_or(40);
+    if !(10..=4000).contains(&disk) {
+        return Err("The disk size must be between 10 and 4000 GB.".into());
+    }
+    let mut q = json!({
+        "gpu_name": { "in": names },
+        "num_gpus": { "eq": count },
+        "rentable": { "eq": true },
+        "rented": { "eq": false },
+        "verified": { "eq": true },
+        "external": { "eq": false },
+        "disk_space": { "gte": disk },
+        "allocated_storage": disk,
+        "type": "on-demand",
+        "limit": 12
+    });
+    if let Some(x) = f["maxDph"].as_f64().filter(|x| *x > 0.0) {
+        q["dph_total"] = json!({ "lte": x });
+    }
+    if let Some(x) = f["minDown"].as_f64().filter(|x| *x > 0.0) {
+        q["inet_down"] = json!({ "gte": x });
+    }
+    if let Some(x) = f["minReliability"].as_f64().filter(|x| *x > 0.0) {
+        q["reliability"] = json!({ "gte": (x / 100.0).min(1.0) });
+    }
+    if let Some(list) = f["countries"].as_array().filter(|a| !a.is_empty()) {
+        let mut codes = Vec::new();
+        for c in list {
+            let c = c.as_str().unwrap_or("").trim().to_uppercase();
+            if c.len() != 2 || !c.chars().all(|ch| ch.is_ascii_uppercase()) {
+                return Err("A country code in the region filter is not valid.".into());
+            }
+            codes.push(c);
+        }
+        q["geolocation"] = json!({ "in": codes });
+    }
+    if f["datacenter"].as_bool().unwrap_or(false) {
+        q["datacenter"] = json!({ "eq": true });
+    }
+    if f["direct"].as_bool().unwrap_or(true) {
+        // A directly reachable port: needed for the fast, direct SSH connection.
+        q["direct_port_count"] = json!({ "gte": 1 });
+    }
+    q["order"] = match f["sort"].as_str().unwrap_or("price") {
+        "down" => json!([["inet_down", "desc"], ["dph_total", "asc"]]),
+        "reliability" => json!([["reliability", "desc"], ["dph_total", "asc"]]),
+        _ => json!([["dph_total", "asc"]]),
+    };
+    Ok(q)
+}
+
+/// Puts the offers of several searches into one list: each offer once, ordered the
+/// way the window asked ("price", "down" for download speed or "reliability", each
+/// then by price) and cut to `limit`. Takes the short summaries from offer_summary.
+pub fn rank_offers(mut offers: Vec<Value>, sort: &str, limit: usize) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    offers.retain(|o| o["id"].as_u64().map(|id| seen.insert(id)).unwrap_or(false));
+    let field = |o: &Value, k: &str| o[k].as_f64().unwrap_or(0.0);
+    let price = |o: &Value| o["dph_total"].as_f64().unwrap_or(f64::MAX);
+    offers.sort_by(|a, b| {
+        let first = match sort {
+            "down" => field(b, "inet_down").total_cmp(&field(a, "inet_down")),
+            "reliability" => field(b, "reliability").total_cmp(&field(a, "reliability")),
+            _ => std::cmp::Ordering::Equal,
+        };
+        first.then(price(a).total_cmp(&price(b)))
+    });
+    offers.truncate(limit);
+    offers
 }
 
 #[cfg(test)]
@@ -350,5 +627,195 @@ mod tests {
         assert_eq!(s["addrs"], json!([{ "host": "ssh9.vast.ai", "port": 20001, "kind": "relay" }]));
         // A brand-new instance has no address at all yet.
         assert_eq!(instance_summary(&json!({ "id": 9 }))["addrs"], json!([]));
+    }
+    #[test]
+    fn uncensored_detection_uses_name_and_tags() {
+        assert!(is_uncensored("huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", &json!([])));
+        assert!(is_uncensored("OBLITERATUS/Qwen4-35B-A3B-OBLITERATED", &json!(null)));
+        assert!(is_uncensored("someone/Nice-Model-GGUF", &json!(["gguf", "Uncensored", "en"])));
+        assert!(!is_uncensored("bartowski/Llama-3.2-1B-Instruct-GGUF", &json!(["gguf", "text-generation"])));
+    }
+
+    #[test]
+    fn search_hits_keep_chat_models_only() {
+        let hit = json!({ "id": "a/b-GGUF", "downloads": 4601973, "likes": 2751, "private": false,
+                          "pipeline_tag": "image-text-to-text", "createdAt": "2026-08-16T13:18:55.000Z", "tags": ["gguf"] });
+        let s = search_summary(&hit).unwrap();
+        assert_eq!(s, json!({ "id": "a/b-GGUF", "downloads": 4601973u64, "likes": 2751, "created": "2026-08-16", "uncensored": false }));
+        assert!(search_summary(&json!({ "id": "a/embed-GGUF", "pipeline_tag": "sentence-similarity" })).is_none());
+        assert!(search_summary(&json!({ "id": "a/secret", "private": true })).is_none());
+        assert!(search_summary(&json!({ "id": "a/untagged-GGUF" })).is_some());
+    }
+
+    #[test]
+    fn quant_labels() {
+        assert_eq!(quant_label("Llama-3.2-1B-Instruct-Q4_K_M.gguf").as_deref(), Some("Q4_K_M"));
+        assert_eq!(quant_label("Llama-3.2-1B-Instruct-IQ3_M.gguf").as_deref(), Some("IQ3_M"));
+        assert_eq!(quant_label("model.q8_0.gguf").as_deref(), Some("Q8_0"));
+        assert_eq!(quant_label("Model_Name_Q5_K_S.gguf").as_deref(), Some("Q5_K_S"));
+        assert_eq!(quant_label("thing-UD-Q4_K_XL.gguf").as_deref(), Some("Q4_K_XL"));
+        assert_eq!(quant_label("model-f16.gguf").as_deref(), Some("F16"));
+        assert_eq!(quant_label("Qwen3.8-27B.gguf"), None);
+        assert_eq!(quant_label("ggml-model.gguf"), None);
+    }
+
+    #[test]
+    fn repo_and_ollama_names() {
+        assert!(hf_repo_ok("bartowski/Llama-3.2-1B-Instruct-GGUF"));
+        assert!(!hf_repo_ok("no-slash"));
+        assert!(!hf_repo_ok("a/b/c"));
+        assert!(!hf_repo_ok("a/has space"));
+        // Real case: an 85-character repository name is refused by Ollama.
+        assert!(!hf_repo_ok("DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF"));
+        assert_eq!(ollama_name_parts("llama3.3:70b"), Some(("library".into(), "llama3.3".into(), "70b".into())));
+        assert_eq!(ollama_name_parts("huihui_ai/qwen3.8-abliterated"), Some(("huihui_ai".into(), "qwen3.8-abliterated".into(), "latest".into())));
+        assert_eq!(ollama_name_parts("a/b:c; rm -rf /"), None);
+        assert_eq!(ollama_name_parts("two words"), None);
+        assert_eq!(ollama_name_parts(""), None);
+    }
+
+    #[test]
+    fn gguf_files_from_a_repository_listing() {
+        let tree = json!([
+            { "type": "file", "size": 2842, "path": ".gitattributes" },
+            { "type": "file", "size": 807694464u64, "lfs": { "size": 807694464u64 }, "path": "Llama-3.2-1B-Instruct-Q4_K_M.gguf" },
+            { "type": "file", "size": 657289344u64, "path": "Llama-3.2-1B-Instruct-IQ3_M.gguf" },
+            { "type": "file", "size": 900000000u64, "path": "mmproj-model-f16.gguf" },
+            { "type": "file", "size": 4000000000u64, "path": "big-Q8_0-00001-of-00002.gguf" },
+            { "type": "file", "size": 4000000000u64, "path": "big-Q8_0-00002-of-00002.gguf" },
+            { "type": "file", "size": 700000000u64, "path": "sub/other-Q4_K_M.gguf" },
+            { "type": "directory", "size": 0, "path": "sub" }
+        ]);
+        let c = gguf_choices(&tree);
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0], json!({ "file": "Llama-3.2-1B-Instruct-IQ3_M.gguf", "quant": "IQ3_M", "tag": "Llama-3.2-1B-Instruct-IQ3_M.gguf", "size_gb": 0.7 }));
+        assert_eq!(c[1]["quant"], "Q4_K_M");
+        assert_eq!(c[1]["size_gb"], 0.8);
+        assert!(!only_split_files(&tree));
+    }
+
+    #[test]
+    fn a_repository_with_only_split_models_is_recognised() {
+        // Shaped like unsloth/Qwen4-35B-A3B-GGUF: one folder per size, parts inside.
+        let tree = json!([
+            { "type": "directory", "size": 0, "path": "UD-Q4_K_M" },
+            { "type": "directory", "size": 0, "path": "Q8_0" },
+            { "type": "file", "size": 902822144u64, "path": "mmproj-BF16.gguf" }
+        ]);
+        assert!(gguf_choices(&tree).is_empty());
+        assert!(only_split_files(&tree));
+        assert!(!only_split_files(&json!([{ "type": "file", "size": 100, "path": "README.md" }])));
+    }
+
+    #[test]
+    fn an_over_long_file_name_falls_back_to_its_label() {
+        let long = format!("{}-Q4_K_M.gguf", "x".repeat(80));
+        let tree = json!([
+            { "type": "file", "size": 5000000000u64, "path": long },
+            { "type": "file", "size": 6000000000u64, "path": format!("{}-Q8_0.gguf", "y".repeat(80)) },
+            { "type": "file", "size": 7000000000u64, "path": format!("{}-Q8_0.gguf", "z".repeat(80)) }
+        ]);
+        let c = gguf_choices(&tree);
+        // The two Q8_0 files cannot be told apart by label, so only the Q4_K_M one is offered.
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0]["tag"], "Q4_K_M");
+        assert!(ollama_tag_ok("Q4_K_M") && !ollama_tag_ok(&"t".repeat(81)) && !ollama_tag_ok("a b"));
+    }
+
+    #[test]
+    fn two_files_with_the_same_quant_are_told_apart_by_file_name() {
+        let tree = json!([
+            { "type": "file", "size": 5000000000u64, "path": "Model-V5-Q8_0.gguf" },
+            { "type": "file", "size": 5100000000u64, "path": "Model-V6-Q8_0.gguf" },
+            { "type": "file", "size": 3000000000u64, "path": "Model-V6-Q4_K_M.gguf" },
+            { "type": "file", "size": 9000000000u64, "path": "no-label.gguf" }
+        ]);
+        let c = gguf_choices(&tree);
+        let tags: Vec<&str> = c.iter().map(|x| x["tag"].as_str().unwrap()).collect();
+        assert_eq!(tags, vec!["Model-V6-Q4_K_M.gguf", "Model-V5-Q8_0.gguf", "Model-V6-Q8_0.gguf", "no-label.gguf"]);
+    }
+
+    #[test]
+    fn ollama_manifest_size() {
+        let m = json!({ "schemaVersion": 2, "layers": [
+            { "mediaType": "application/vnd.ollama.image.model", "size": 1321082688u64 },
+            { "mediaType": "application/vnd.ollama.image.template", "size": 1429 } ] });
+        assert_eq!(manifest_size_gb(&m), Some(1.3));
+        assert_eq!(manifest_size_gb(&json!({ "errors": [] })), None);
+    }
+    #[test]
+    fn a_port_is_found_in_a_firewall_listing_as_a_whole_number() {
+        let listing = "Rule Name:   VastDeck-chat-LAN\r\nLocalPort:   8080\r\nRemoteIP:   LocalSubnet\r\n";
+        assert!(has_number(listing, 8080));
+        assert!(!has_number(listing, 80));
+        assert!(!has_number(listing, 808));
+        assert!(!has_number("LocalPort: 18080", 8080));
+        assert!(!has_number("", 1));
+    }
+
+    #[test]
+    fn offer_query_defaults_and_filters() {
+        let q = offer_query(&json!({ "gpuNames": ["RTX 5090"], "disk": 50 })).unwrap();
+        assert_eq!(q["gpu_name"], json!({ "in": ["RTX 5090"] }));
+        assert_eq!(q["num_gpus"], json!({ "eq": 1 }));
+        assert_eq!(q["allocated_storage"], 50);
+        assert_eq!(q["direct_port_count"], json!({ "gte": 1 }));
+        assert_eq!(q["order"], json!([["dph_total", "asc"]]));
+        assert!(q.get("dph_total").is_none() && q.get("geolocation").is_none() && q.get("datacenter").is_none());
+
+        let q = offer_query(&json!({
+            "gpuNames": ["H100 SXM", "H100 NVL"], "numGpus": 2, "disk": 200, "maxDph": 4.5, "minDown": 300,
+            "minReliability": 99, "countries": ["us", "CA"], "datacenter": true, "direct": false, "sort": "down"
+        }))
+        .unwrap();
+        assert_eq!(q["num_gpus"], json!({ "eq": 2 }));
+        assert_eq!(q["dph_total"], json!({ "lte": 4.5 }));
+        assert_eq!(q["inet_down"], json!({ "gte": 300.0 }));
+        assert_eq!(q["reliability"], json!({ "gte": 0.99 }));
+        assert_eq!(q["geolocation"], json!({ "in": ["US", "CA"] }));
+        assert_eq!(q["datacenter"], json!({ "eq": true }));
+        assert!(q.get("direct_port_count").is_none());
+        assert_eq!(q["order"][0], json!(["inet_down", "desc"]));
+    }
+
+    #[test]
+    fn offers_from_several_searches_are_merged_and_ranked() {
+        let o = |id: u64, dph: f64, down: f64, rel: f64| json!({ "id": id, "dph_total": dph, "inet_down": down, "reliability": rel });
+        // Three samples of the same search, overlapping, as Vast returns them.
+        let all = vec![o(1, 0.70, 900.0, 0.991), o(2, 0.50, 300.0, 0.999), o(3, 0.60, 5000.0, 0.985),
+                       o(2, 0.50, 300.0, 0.999), o(4, 0.47, 250.0, 0.990), o(1, 0.70, 900.0, 0.991),
+                       json!({ "dph_total": 0.01 })];
+        let ids = |v: Vec<Value>| v.iter().map(|x| x["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(rank_offers(all.clone(), "price", 12)), vec![4, 2, 3, 1]);
+        assert_eq!(ids(rank_offers(all.clone(), "down", 12)), vec![3, 1, 2, 4]);
+        assert_eq!(ids(rank_offers(all.clone(), "reliability", 12)), vec![2, 1, 4, 3]);
+        assert_eq!(ids(rank_offers(all.clone(), "price", 2)), vec![4, 2]);
+        // Equal speed: the cheaper one comes first.
+        assert_eq!(ids(rank_offers(vec![o(7, 0.9, 500.0, 0.99), o(8, 0.8, 500.0, 0.99)], "down", 12)), vec![8, 7]);
+        assert!(rank_offers(vec![], "price", 12).is_empty());
+    }
+
+    #[test]
+    fn offer_query_rejects_bad_input() {
+        assert!(offer_query(&json!({ "gpuNames": [] })).is_err());
+        assert!(offer_query(&json!({ "gpuNames": ["RTX 5090\"; drop"] })).is_err());
+        assert!(offer_query(&json!({ "gpuNames": ["RTX 5090"], "numGpus": 0 })).is_err());
+        assert!(offer_query(&json!({ "gpuNames": ["RTX 5090"], "disk": 5 })).is_err());
+        assert!(offer_query(&json!({ "gpuNames": ["RTX 5090"], "countries": ["USA"] })).is_err());
+    }
+
+    #[test]
+    fn offer_summary_converts_units() {
+        let o = json!({ "id": 62432131, "gpu_name": "RTX PRO 6000 WS", "num_gpus": 1, "gpu_ram": 97887, "dph_total": 1.409,
+                        "geolocation": "Texas, US", "inet_down": 350.9, "reliability": 0.98, "reliability2": 0.9845323,
+                        "disk_space": 159.0, "direct_port_count": 99, "datacenter": null, "hosting_type": 0,
+                        "inet_down_cost": 0.0065, "cpu_cores_effective": 16.0, "cpu_ram": 94143 });
+        let s = offer_summary(&o);
+        assert_eq!(s["vram_gb"], 96.0);
+        assert_eq!(s["ram_gb"], 92.0);
+        assert_eq!(s["reliability"], 0.9845323);
+        assert_eq!(s["datacenter"], false);
+        assert_eq!(s["down_cost"], 0.0065);
+        assert_eq!(offer_summary(&json!({ "id": 1, "hosting_type": 1 }))["datacenter"], true);
     }
 }

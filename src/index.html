@@ -13,41 +13,66 @@
     <div><h1>VastDeck</h1></div>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="deck" aria-selected="true">Deck</button>
-      <button role="tab" data-tab="connect" aria-selected="false">Connect</button>
+      <button role="tab" data-tab="manual" aria-selected="false">Manual</button>
       <button role="tab" data-tab="log" aria-selected="false">Log</button>
     </nav>
     <div class="edtag" id="edtag"></div>
   </header>
-  <div class="tag">Rent a GPU, run your own Qwen chat — point, click, connect.</div>
+  <div class="tag">Rent a GPU, run your own chat model — point, click, connect.</div>
   <div id="advisory-slot"></div>
 
-  <!-- Deck: choose model, GPU and stack -->
+  <!-- Deck: automatic mode. Choose a model and a GPU; VastDeck does the rest. -->
   <section id="tab-deck">
-    <div class="grid">
-      <section class="card">
-        <h2>Choose</h2>
-        <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
-        <div class="field"><label>GPU</label><div class="seg" id="seg-gpu"></div></div>
-        <div class="field" style="margin-bottom:0"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
-      </section>
-      <section class="card plan">
-        <h2>Your plan</h2>
-        <div id="plan"></div>
-        <div class="cmd" id="cmd"></div>
-        <div class="foot">
-          <button class="btn primary" id="btn-launch">Provision &amp; launch</button>
-          <button class="btn" id="btn-save">Save as default</button>
+    <section class="card choose">
+      <h2>1 · Model and GPU</h2>
+      <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
+      <div class="field">
+        <label for="in-model">Find another model</label>
+        <div class="inrow wrapok">
+          <input type="text" id="in-model" placeholder="Search Hugging Face, or type an Ollama name such as llama3.3:70b" autocomplete="off" spellcheck="false" />
+          <div class="seg nowrap" id="seg-kind"></div>
+          <button class="btn sm" id="btn-model-search">Search</button>
         </div>
-      </section>
-    </div>
-  </section>
+        <p class="hint" id="txt-model"></p>
+        <div class="results" id="model-results" hidden></div>
+      </div>
+      <div class="field">
+        <label>GPU</label>
+        <div class="seg" id="seg-gpu"></div>
+        <div class="results" id="gpu-results" hidden>
+          <input type="text" id="in-gpu-filter" placeholder="Filter, for example 4090 or A6000" autocomplete="off" spellcheck="false" />
+          <div id="gpu-list"></div>
+        </div>
+        <p class="hint" id="txt-gpu"></p>
+      </div>
+      <div class="field">
+        <label>Options <a class="link" id="btn-opt-reset">reset</a></label>
+        <div class="opts">
+          <div><label for="o-count">GPUs</label><select id="o-count"></select></div>
+          <div><label for="o-disk">Disk (GB)</label><input type="number" id="o-disk" min="10" max="4000" step="10" /></div>
+          <div><label for="o-ctx">Context</label><select id="o-ctx"></select></div>
+          <div><label for="o-build">Model build</label><select id="o-build"></select></div>
+          <div><label for="o-max">Max price ($/hr)</label><input type="number" id="o-max" min="0" step="0.05" placeholder="any" /></div>
+          <div><label for="o-down">Min download (Mbps)</label><input type="number" id="o-down" min="0" step="50" /></div>
+          <div><label for="o-rel">Min reliability (%)</label><input type="number" id="o-rel" min="0" max="100" step="0.5" /></div>
+          <div><label for="o-region">Region</label><select id="o-region"></select></div>
+          <div><label for="o-sort">Show first</label><select id="o-sort"></select></div>
+          <div class="chkcell"><label class="chk"><input type="checkbox" id="o-dc" /> Datacenter hosts only</label></div>
+        </div>
+        <p class="hint">Leave Disk and Context empty or on Auto to use the recommended value. Both are fixed when the instance is rented: a disk cannot be enlarged later, and a new context needs a new instance.</p>
+      </div>
+      <div class="sum" id="sum"></div>
+      <p class="hint warn" id="txt-fit" hidden></p>
+      <div class="foot">
+        <button class="btn primary" id="btn-launch">Provision &amp; launch</button>
+        <button class="btn" id="btn-save">Save as default</button>
+      </div>
+    </section>
 
-  <!-- Connect: the guided workflow -->
-  <section id="tab-connect" hidden>
     <div class="cols">
       <div class="col">
         <section class="card">
-          <h2>1 · This PC</h2>
+          <h2>2 · This PC</h2>
           <div class="line"><span class="dot" id="dot-ssh"></span><span class="grow" id="txt-ssh">OpenSSH: not checked yet</span>
             <button class="btn sm" id="btn-ssh-install" hidden>Install OpenSSH</button></div>
           <div class="line"><span class="dot" id="dot-key"></span><span class="grow" id="txt-key">SSH key: not checked yet</span>
@@ -57,7 +82,7 @@
         </section>
 
         <section class="card">
-          <h2>2 · Vast account</h2>
+          <h2>3 · Vast account</h2>
           <div class="line"><span class="dot" id="dot-api"></span><span class="grow" id="txt-api">API key: not saved</span></div>
           <div class="inrow">
             <input type="password" id="in-api" placeholder="Paste your Vast API key" autocomplete="off" spellcheck="false" />
@@ -72,7 +97,7 @@
         </section>
 
         <section class="card">
-          <h2>3 · Get a GPU</h2>
+          <h2>4 · Get a GPU</h2>
           <div class="line"><span class="grow" id="txt-want"></span></div>
           <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-offers">Find offers</button></div>
           <div id="offers"></div>
@@ -85,7 +110,7 @@
 
       <div class="col">
         <section class="card">
-          <h2>4 · Instance</h2>
+          <h2>5 · Instance</h2>
           <div class="kv">
             <div class="row"><span class="k">Instance</span><span class="v" id="i-id">none yet</span></div>
             <div class="row"><span class="k">Status</span><span class="v" id="i-status">—</span></div>
@@ -100,19 +125,22 @@
             <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
           </div>
           <label class="chk"><input type="checkbox" id="opt-autochat" checked /> Open the chat in my browser when it is ready</label>
+          <label class="chk"><input type="checkbox" id="opt-lan" /> Let other devices on my network open the chat</label>
+          <p class="hint" id="txt-lan" hidden></p>
           <div class="btns">
             <button class="btn sm" id="btn-i-refresh">Refresh</button>
             <button class="btn sm" id="btn-i-prep">Prepare (pull model)</button>
             <button class="btn sm" id="btn-i-tunnel">Open tunnel</button>
             <button class="btn sm" id="btn-i-chat">Open chat</button>
             <button class="btn sm" id="btn-i-health">Check health</button>
+            <button class="btn sm" id="btn-i-update">Update Ollama</button>
           </div>
           <div class="btns">
             <button class="btn sm" id="btn-i-stop">Stop instance</button>
             <button class="btn sm danger" id="btn-i-destroy">Destroy instance</button>
             <button class="btn sm" data-url="https://cloud.vast.ai/instances/">View in Vast console</button>
           </div>
-          <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk.</p>
+          <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk. The chat app runs on the rented machine, so its owner could read what you send: keep tokens and passwords out of it.</p>
           <div id="acct-wrap" hidden>
             <div class="or">Also on your Vast account:</div>
             <div id="acct"></div>
@@ -126,6 +154,68 @@
             <input type="text" id="in-cmd" placeholder="Run a command on the instance, e.g. nvidia-smi" autocomplete="off" spellcheck="false" />
             <button class="btn sm" id="btn-cmd">Run</button>
           </div>
+          <p class="hint" id="txt-cmd"></p>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- Manual: the same choice as a step-by-step guide with commands to run yourself -->
+  <section id="tab-manual" hidden>
+    <div class="cols manual">
+      <div class="col">
+        <section class="card">
+          <h2>Choose</h2>
+          <div class="field"><label>Model</label><div class="seg" id="seg-model-m"></div></div>
+          <div class="field"><label>GPU</label><div class="seg" id="seg-gpu-m"></div></div>
+          <div class="field" style="margin-bottom:0"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
+          <p class="hint" id="txt-stack"></p>
+        </section>
+        <section class="card plan">
+          <h2>Your plan</h2>
+          <div id="plan"></div>
+          <div class="cmd" id="cmd"></div>
+          <div class="foot">
+            <button class="btn primary" id="btn-copy-cmd">Copy commands</button>
+            <button class="btn" id="btn-save-m">Save as default</button>
+          </div>
+        </section>
+        <section class="card">
+          <h2>Your values</h2>
+          <label class="lbl" for="in-line-m">Paste Vast's SSH line (from the &gt;_ button on the instance)</label>
+          <input type="text" id="in-line-m" placeholder="ssh -p 12345 root@ssh4.vast.ai -L 8080:localhost:8080" autocomplete="off" spellcheck="false" />
+          <p class="hint" id="txt-line-m"></p>
+          <div class="ports two">
+            <div><label>SSH address</label><input type="text" id="m-addr" readonly /></div>
+            <div><label for="m-ollama">Ollama port (instance)</label><input type="number" id="m-ollama" min="1" max="65535" /></div>
+          </div>
+          <label class="lbl" for="m-pubkey">Public SSH key (the .pub line, safe to share)</label>
+          <textarea id="m-pubkey" rows="3" placeholder="ssh-ed25519 AAAA... (filled in from this PC's VastDeck key)" autocomplete="off" spellcheck="false"></textarea>
+          <p class="hint warn" id="txt-guard"></p>
+          <p class="hint">No field here takes a password, token or private key. Model, GPU, context and disk come from your choice above and on the Deck tab.</p>
+        </section>
+        <section class="card">
+          <h2>Show steps for</h2>
+          <div class="seg" id="seg-view"></div>
+          <div class="bar"><i id="bar"></i></div>
+          <p class="prog" id="prog"></p>
+          <div class="btns">
+            <button class="btn sm" id="reset-session">Untick session steps</button>
+            <button class="btn sm" id="reset-instance">Reset for a new instance</button>
+            <button class="btn sm" id="reset-all">Untick everything</button>
+          </div>
+        </section>
+      </div>
+      <div class="col">
+        <div id="steps"></div>
+        <section class="card">
+          <h2>Fixes for common errors</h2>
+          <input type="text" id="in-fix" placeholder="Type part of the error message" autocomplete="off" spellcheck="false" />
+          <div id="fixes"></div>
+        </section>
+        <section class="card">
+          <h2>Safety rules</h2>
+          <ol class="rules" id="rules"></ol>
         </section>
       </div>
     </div>
@@ -164,6 +254,7 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<script src="manual.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

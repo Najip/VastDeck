@@ -1,3 +1,4 @@
+mod models;
 mod ssh;
 mod util;
 mod vast;
@@ -423,10 +424,17 @@ pub fn run() {
             ssh::tunnel_start,
             ssh::tunnel_stop,
             ssh::tunnel_status,
+            ssh::lan_rule_remove,
             vast::vast_user,
             vast::vast_instances,
             vast::vast_instance,
             vast::vast_search,
+            vast::vast_gpu_names,
+            vast::vast_gpu_info,
+            models::model_search,
+            models::model_files,
+            models::model_check,
+            models::ollama_lookup,
             vast::vast_create,
             vast::vast_set_state,
             vast::vast_destroy,

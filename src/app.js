@@ -1,25 +1,43 @@
-// VastDeck front end. The Deck tab works anywhere; the Connect and Log tabs talk
-// to the app's backend (Vast API, system ssh, log) and only work inside the app.
+// VastDeck front end.
+//   Deck   - automatic mode: choose a model and a GPU, VastDeck rents, prepares and connects.
+//   Manual - the same choice as a step-by-step guide with commands to run yourself (manual.js).
+//   Log    - what the app did.
+// Choosing works anywhere; everything that talks to the backend (Vast API, system
+// ssh, model search, log) only works inside the app.
 
 // Mirrors catalog.json so the UI runs standalone. Keep the two in step.
-// `vast` lists the card names Vast.ai uses in offer searches.
+// `vast` lists the card names Vast.ai uses in offer searches; `vram` is one card's
+// memory in GB. Model sizes are the download sizes of the 4-bit (fp4) and 8-bit
+// (fp8) builds in GB; `ollamaBig` is the 8-bit build's name where one exists.
 const CAT = {
   models:[
-    {key:"q38",name:"Qwen3.8-27B",defaultCtx:65536,ollama:"huihui_ai/qwen3.8-abliterated",vllm:"huihui-ai/Huihui-Qwen3.8-27B-abliterated",sizeGB:{fp4:17,fp8:30,bf16:54}},
-    {key:"q4",name:"Qwen4-35B-A3B",defaultCtx:131072,ollama:"orcarouter/qwen4-35b-a3b-abliterated",vllm:"OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",sizeGB:{fp4:33,fp8:40,bf16:70}}
+    {key:"q38",name:"Qwen3.8-27B",defaultCtx:65536,ollama:"huihui_ai/qwen3.8-abliterated",ollamaBig:"huihui_ai/qwen3.8-abliterated:27b-q8_0",
+     vllm:"huihui-ai/Huihui-Qwen3.8-27B-abliterated",sizeGB:{fp4:17.7,fp8:30,bf16:54}},
+    {key:"q4",name:"Qwen4-35B-A3B",defaultCtx:131072,ollama:"orcarouter/qwen4-35b-a3b-abliterated",
+     vllm:"OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",sizeGB:{fp4:33,fp8:40,bf16:70}}
   ],
   gpus:[
-    {key:"5090",name:"RTX 5090",vast:["RTX 5090"],cost:"0.60–0.90",fp4:true,opt:{kv:"q4_0",mem:0.92,maxCtx:32768,prec:"fp8"}},
-    {key:"pro6000",name:"RTX PRO 6000",vast:["RTX PRO 6000 S","RTX PRO 6000 WS","RTX PRO 6000","RTX 6000 PRO"],cost:"1.34–1.60",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:131072,prec:"fp4"}},
-    {key:"h100",name:"H100",vast:["H100 SXM","H100 NVL","H100 PCIE","H100"],cost:"1.60–1.90",fp4:false,opt:{kv:"q8_0",mem:0.92,maxCtx:131072,prec:"fp8"}},
-    {key:"h200",name:"H200",vast:["H200","H200 NVL"],cost:"3.30–4.80",fp4:false,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp8"}},
-    {key:"b200",name:"B200",vast:["B200"],cost:"7.50–10.00",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp4"}}
+    {key:"5090",name:"RTX 5090",vram:32,vast:["RTX 5090"],cost:"0.60–0.90",fp4:true,opt:{kv:"q4_0",mem:0.92,maxCtx:65536,prec:"fp8"}},
+    {key:"pro6000",name:"RTX PRO 6000",vram:96,vast:["RTX PRO 6000 S","RTX PRO 6000 WS"],cost:"1.34–1.60",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:131072,prec:"fp4"}},
+    {key:"h100",name:"H100",vram:80,vast:["H100 SXM","H100 NVL","H100 PCIE"],cost:"1.60–1.90",fp4:false,opt:{kv:"q8_0",mem:0.92,maxCtx:131072,prec:"fp8"}},
+    {key:"h200",name:"H200",vram:141,vast:["H200","H200 NVL"],cost:"3.30–4.80",fp4:false,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp8"}},
+    {key:"b200",name:"B200",vram:180,vast:["B200"],cost:"7.50–10.00",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp4"}}
   ],
   stacks:[{key:"ollama",name:"Ollama"},{key:"vllm",name:"vLLM"}],
   // Image used for automatic rentals: Ollama and the Open WebUI chat in one container.
   image:"ghcr.io/open-webui/open-webui:ollama",
   // Label put on instances VastDeck rents, so it can find them again later.
   label:"vastdeck"
+};
+// Country codes per region, as the official Vast CLI groups them.
+const REGIONS = {
+  any:{name:"Anywhere", codes:[]},
+  na:{name:"North America", codes:"AG BS BB BZ CA CR CU DM DO SV GD GT HT HN JM MX NI PA KN LC VC TT US".split(" ")},
+  eu:{name:"Europe", codes:"AL AD AT BY BE BA BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT MD MC ME NL MK NO PL PT RO RU SM RS SK SI ES SE CH UA GB VA XK".split(" ")},
+  as:{name:"Asia", codes:"AF AM AZ BH BD BT BN KH CN GE IN ID IR IQ IL JP JO KZ KW KG LA LB MY MV MN MM NP KP OM PK PH QA SA SG KR LK SY TW TJ TH TL TR TM AE UZ VN YE HK MO".split(" ")},
+  oc:{name:"Oceania", codes:"AS AU CK FJ PF GU KI MH FM NR NC NZ NU MP PW PG PN WS SB TK TO TV VU WF".split(" ")},
+  sa:{name:"South America", codes:"AR BO BR CL CO EC FK GF GY PY PE SR UY VE".split(" ")},
+  af:{name:"Africa", codes:"DZ AO BJ BW BF BI CV CM CF TD KM CG CD CI DJ EG GQ ER SZ ET GA GM GH GN GW KE LS LR LY MG MW ML MR MU MA MZ NA NE NG RW ST SN SC SL SO ZA SS SD TZ TG TN UG ZM ZW".split(" ")}
 };
 
 const T = window.__TAURI__;
@@ -32,62 +50,171 @@ const store = {
   get(k, d){ try{ const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }catch(e){ return d; } },
   set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; };
 
-// ---------------------------------------------------------------- Deck
-const pick = Object.assign({model:"q4",gpu:"pro6000",stack:"ollama"}, store.get("vd.pick", {}));
-let plan = null, lastCmd = "";
-
-function seg(elId, items, sel, on){
-  const el = $(elId); el.innerHTML = "";
-  items.forEach(it => { const b = document.createElement("button");
-    b.textContent = it.name; b.setAttribute("aria-pressed", it.key === sel);
-    b.onclick = () => on(it.key); el.appendChild(b); });
+// A pasted password, token or private key has no business in any field but the
+// API key one. Fields guarded with this are cleared when they see one.
+const SECRET = /(github_pat_|ghp_|gho_|PRIVATE KEY|eyJ[A-Za-z0-9_\-]{20,}|BSA[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{20,})/;
+function tookSecret(input, noteId){
+  if(!SECRET.test(input.value)) return false;
+  input.value = "";
+  const n = $(noteId); n.textContent = "That looks like a key or token, so the field was cleared. This field never needs one."; n.className = "hint warn";
+  return true;
 }
+
+// ---------------------------------------------------------------- the choice: model, GPU, options
+const pick = Object.assign({model:"q4", gpu:"pro6000", stack:"ollama", kind:"abl"}, store.get("vd.pick", {}));
+// Options. 0 or "auto" means "let VastDeck decide". The offer filters start at
+// the values a large model download wants: a dependable host with fast internet.
+const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price"};
+const opt = Object.assign({}, OPT0, store.get("vd.opt", {}));
+// Models and GPUs added through the searches, kept between runs.
+const custom = {
+  models: store.get("vd.models", []).filter(m => m && m.key && m.name && m.ollama && m.sizeGB),
+  gpus: store.get("vd.gpus", []).filter(g => g && g.key && g.name && Array.isArray(g.vast) && g.opt)
+};
+const allModels = () => CAT.models.concat(custom.models);
+const allGpus = () => CAT.gpus.concat(custom.gpus);
+const curModel = () => allModels().find(x => x.key === pick.model) || CAT.models[0];
+const curGpu = () => allGpus().find(x => x.key === pick.gpu) || CAT.gpus[0];
+function savePick(){ store.set("vd.pick", pick); store.set("vd.opt", opt); store.set("vd.models", custom.models); store.set("vd.gpus", custom.gpus); }
 const roundUp10 = n => Math.ceil(n / 10) * 10;
 
-function render(){
-  const m = CAT.models.find(x => x.key === pick.model) || CAT.models[0],
-        g = CAT.gpus.find(x => x.key === pick.gpu) || CAT.gpus[0],
-        s = pick.stack;
-  const prec = g.opt.prec, size = m.sizeGB[prec] || m.sizeGB.fp8;
-  const ctx = Math.min(m.defaultCtx, g.opt.maxCtx);
-  const disk = Math.max(40, roundUp10(size + 15));
-  const id = s === "vllm" ? m.vllm : m.ollama;
-  // `need`: what the download itself takes. Ollama pulls its default (4-bit) file
-  // whatever the GPU; vLLM pulls the precision chosen for the GPU.
-  const need = s === "vllm" ? size : m.sizeGB.fp4;
-  plan = {m, g, s, prec, ctx, disk, id, need};
-  $("plan").innerHTML = `
-    <div class="row"><span class="k">Model</span><span class="v">${m.name}<span class="pill">${s === "vllm" ? "safetensors" : "GGUF"}</span></span></div>
-    <div class="row"><span class="k">Context (num_ctx)</span><span class="v">${ctx.toLocaleString()} <span class="pill">${ctx / 1024}K</span></span></div>
-    <div class="row"><span class="k">Recommended disk</span><span class="v">${disk} GB</span></div>
-    <div class="row"><span class="k">Precision</span><span class="v">${prec.toUpperCase()}${g.fp4 && prec === "fp4" ? ' <span class="pill">Blackwell</span>' : ""}</span></div>
-    <div class="row"><span class="k">KV-cache quant</span><span class="v">${g.opt.kv}</span></div>
-    <div class="row"><span class="k">GPU memory util</span><span class="v">${Math.round(g.opt.mem * 100)}%</span></div>
-    <div class="row"><span class="k">Est. cost</span><span class="v">$${g.cost}/hr</span></div>`;
-  const c = $("cmd");
-  if(s === "vllm"){
-    const parts = ["vllm serve " + id, "  --max-model-len " + ctx];
-    if(prec === "fp4") parts.push("  --quantization modelopt_fp4");
-    parts.push("  --gpu-memory-utilization " + g.opt.mem, "  --kv-cache-dtype fp8");
-    lastCmd = parts.join("\n");
-    c.innerHTML = `<span class="flag">vllm</span> serve <span class="str">${id}</span>` +
-      `\n  <span class="flag">--max-model-len</span> ${ctx}` +
-      (prec === "fp4" ? `\n  <span class="flag">--quantization</span> modelopt_fp4` : "") +
-      `\n  <span class="flag">--gpu-memory-utilization</span> ${g.opt.mem}` +
-      `\n  <span class="flag">--kv-cache-dtype</span> fp8`;
-  }else{
-    lastCmd = "OLLAMA_KV_CACHE_TYPE=" + g.opt.kv + " ollama serve\nollama run " + id + "\n  -- /set parameter num_ctx " + ctx;
-    c.innerHTML = `<span class="flag">OLLAMA_KV_CACHE_TYPE</span>=<span class="str">${g.opt.kv}</span> ollama serve` +
-      `\n<span class="flag">ollama</span> run <span class="str">${id}</span>` +
-      `\n  <span class="flag">--</span> /set parameter num_ctx ${ctx}`;
+// Which file of a model Ollama pulls. Built-in models that have an 8-bit build use
+// it when the GPU has room for it plus a working context (better answers), and the
+// 4-bit build otherwise. The Model build option overrides that.
+function modelBuild(m, g, n){
+  if(m.custom) return {id: m.ollama, size: m.sizeGB.fp4, label: m.quant || ""};
+  let big = false;
+  if(m.ollamaBig && m.sizeGB.fp8){
+    if(opt.build === "q8") big = true;
+    else if(opt.build !== "q4") big = (g.vram || 0) * n >= m.sizeGB.fp8 + 12;
   }
-  // A new choice makes any offer list on the Connect tab out of date.
-  const change = fn => k => { fn(k); clearOffers(); render(); };
-  seg("seg-model", CAT.models, pick.model, change(k => { pick.model = k; }));
-  seg("seg-gpu", CAT.gpus, pick.gpu, change(k => { pick.gpu = k; }));
-  seg("seg-stack", CAT.stacks, pick.stack, change(k => { pick.stack = k; }));
-  $("txt-want").textContent = `Looking for: 1× ${g.name}, ${disk} GB disk, for ${m.name} (${s === "vllm" ? "vLLM" : "Ollama"}).`;
+  return big ? {id: m.ollamaBig, size: m.sizeGB.fp8, label: "Q8"} : {id: m.ollama, size: m.sizeGB.fp4, label: "Q4"};
+}
+// Everything that follows from the choice. `stack` is "ollama" for the automatic
+// mode; the Manual tab can also ask for "vllm" (built-in models only).
+function computePlan(stack){
+  const m = curModel(), g = curGpu(), n = Math.max(1, parseInt(opt.count, 10) || 1);
+  const s = (stack === "vllm" && !m.custom && m.vllm) ? "vllm" : "ollama";
+  const prec = g.opt.prec, b = modelBuild(m, g, n);
+  const need = s === "vllm" ? (m.sizeGB[prec] || m.sizeGB.fp8 || m.sizeGB.fp4) : b.size;   // GB to download
+  const autoCtx = Math.min(m.defaultCtx || 32768, g.opt.maxCtx);
+  let ctx = opt.ctx > 0 ? opt.ctx : autoCtx;
+  if(m.maxCtx > 0) ctx = Math.min(ctx, m.maxCtx);
+  const autoDisk = Math.max(40, roundUp10(need + 15));
+  const disk = opt.disk > 0 ? opt.disk : autoDisk;
+  return {m, g, n, s, prec, ctx, autoCtx, disk, autoDisk, need, id: s === "vllm" ? m.vllm : b.id,
+          build: s === "vllm" ? prec.toUpperCase() : b.label, vram: (g.vram || 0) * n};
+}
+let plan = null, mplan = null, lastCmd = "";
+
+function seg(elId, items, sel, on, o){
+  const box = $(elId); if(!box) return; box.innerHTML = "";
+  items.forEach(it => {
+    const b = el("button", null, it.name); b.type = "button";
+    b.setAttribute("aria-pressed", it.key === sel);
+    if(it.title) b.title = it.title;
+    if(it.disabled) b.disabled = true;
+    b.onclick = () => on(it.key);
+    if(it.custom && o && o.onRemove){
+      const x = el("span", "x", "×"); x.title = "Remove from this list";
+      x.onclick = e => { e.stopPropagation(); o.onRemove(it.key); };
+      b.appendChild(x);
+    }
+    box.appendChild(b);
+  });
+  if(o && o.extra) box.appendChild(o.extra);
+}
+function setPick(k, v){ pick[k] = v; clearOffers(); render(); }
+function removeModel(key){ custom.models = custom.models.filter(m => m.key !== key); if(pick.model === key) pick.model = CAT.models[0].key; savePick(); clearOffers(); render(); }
+function removeGpu(key){ custom.gpus = custom.gpus.filter(g => g.key !== key); if(pick.gpu === key) pick.gpu = CAT.gpus[0].key; savePick(); clearOffers(); render(); }
+const money = (range, n) => String(range).replace(/\d+(\.\d+)?/g, x => (parseFloat(x) * n).toFixed(2));
+const vllmCommand = p => {
+  const parts = ["vllm serve " + p.m.vllm, "  --max-model-len " + p.ctx];
+  if(p.prec === "fp4") parts.push("  --quantization modelopt_fp4");
+  if(p.n > 1) parts.push("  --tensor-parallel-size " + p.n);
+  parts.push("  --gpu-memory-utilization " + p.g.opt.mem, "  --kv-cache-dtype fp8");
+  return parts.join("\n");
+};
+
+function render(){
+  plan = computePlan("ollama"); mplan = computePlan(pick.stack);
+  const m = plan.m, g = plan.g;
+  // Choosers: the same model and GPU chips on both tabs.
+  const other = el("button", "more", "Other GPU…"); other.type = "button"; other.onclick = toggleGpuList;
+  seg("seg-model", allModels(), pick.model, k => setPick("model", k), {onRemove: removeModel});
+  seg("seg-gpu", allGpus(), pick.gpu, k => setPick("gpu", k), {onRemove: removeGpu, extra: other});
+  seg("seg-model-m", allModels(), pick.model, k => setPick("model", k));
+  seg("seg-gpu-m", allGpus(), pick.gpu, k => setPick("gpu", k));
+  seg("seg-kind", [{key:"abl", name:"Abliterated", title:"Models with their refusals removed (abliterated, uncensored)"},
+                   {key:"reg", name:"Regular", title:"Models as their makers released them"}],
+      pick.kind, k => { pick.kind = k; store.set("vd.pick", pick); render(); if(!$("model-results").hidden || $("in-model").value.trim()) searchModels(); });
+  const noVllm = !!m.custom || !m.vllm;
+  seg("seg-stack", [{key:"ollama", name:"Ollama"}, {key:"vllm", name:"vLLM", disabled:noVllm}], mplan.s, k => setPick("stack", k));
+  $("txt-stack").textContent = noVllm ? "Models added through the search are GGUF files, which Ollama runs. vLLM needs the built-in models." : "";
+
+  // Options show what Auto currently means.
+  $("o-count").value = String(plan.n);
+  $("o-disk").value = opt.disk > 0 ? opt.disk : ""; $("o-disk").placeholder = "Auto: " + plan.autoDisk;
+  $("o-ctx").value = String(opt.ctx || 0);
+  $("o-ctx").options[0].textContent = "Auto (" + (plan.autoCtx / 1024) + "K)";
+  const twoBuilds = !m.custom && !!m.ollamaBig;
+  $("o-build").disabled = !twoBuilds; $("o-build").value = twoBuilds ? opt.build : "auto";
+  $("o-build").options[0].textContent = twoBuilds ? "Auto (" + plan.build + ")" : (plan.build || "as chosen");
+  $("o-max").value = opt.maxDph > 0 ? opt.maxDph : "";
+  $("o-down").value = opt.minDown; $("o-rel").value = opt.minRel;
+  $("o-region").value = opt.region; $("o-sort").value = opt.sort; $("o-dc").checked = !!opt.dc;
+
+  // Summary line and the "does it fit" warning.
+  const sum = $("sum"); sum.innerHTML = "";
+  const pill = (k, v) => { const p = el("span", "pill2"); p.appendChild(el("i", null, k)); p.appendChild(document.createTextNode(v)); sum.appendChild(p); };
+  pill("Download", (plan.build ? plan.build + " · " : "") + plan.need + " GB");
+  pill("Context", plan.ctx.toLocaleString() + " (" + (plan.ctx / 1024) + "K)");
+  pill("Disk", plan.disk + " GB");
+  if(plan.vram) pill("GPU memory", plan.vram + " GB" + (plan.n > 1 ? " (" + plan.n + " cards)" : ""));
+  pill("Est. cost", "$" + money(g.cost, plan.n) + "/hr");
+  const fit = $("txt-fit"); let warn = "";
+  if(plan.vram && plan.need > plan.vram * 0.97)
+    warn = "This model (" + plan.need + " GB) is larger than the GPU memory (" + plan.vram + " GB). Part of it would run on the CPU and answers would be slow. Pick a bigger GPU, more GPUs, or a smaller build.";
+  else if(plan.vram && plan.need > plan.vram * 0.85)
+    warn = "A tight fit: the model takes " + plan.need + " of " + plan.vram + " GB, which leaves little room for the context. Lower the context if answers are slow.";
+  else if(plan.disk < plan.need + 8)
+    warn = "The disk (" + plan.disk + " GB) is small for a " + plan.need + " GB model. Leave it on Auto, or allow at least " + roundUp10(plan.need + 15) + " GB.";
+  fit.hidden = !warn; fit.textContent = warn;
+  const f = [];
+  if(opt.maxDph > 0) f.push("up to $" + Number(opt.maxDph).toFixed(2) + "/hr");
+  if(opt.region !== "any" && REGIONS[opt.region]) f.push(REGIONS[opt.region].name);
+  if(opt.dc) f.push("datacenter only");
+  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + ".";
+
+  renderManualPlan(); guideDirty = true; if(tab === "manual") renderGuide();
+}
+
+// The Manual tab's plan table and the server command for the chosen stack.
+function renderManualPlan(){
+  const p = mplan, g = p.g, box = $("plan"); box.innerHTML = "";
+  const row = (k, v, tag) => { const r = el("div", "row"); r.appendChild(el("span", "k", k)); const val = el("span", "v", v);
+    if(tag) val.appendChild(el("span", "pill", tag)); r.appendChild(val); box.appendChild(r); };
+  row("Model", p.m.name, p.s === "vllm" ? "safetensors" : "GGUF");
+  row("Context (num_ctx)", p.ctx.toLocaleString(), (p.ctx / 1024) + "K");
+  row("Recommended disk", p.disk + " GB");
+  row(p.s === "vllm" ? "Precision" : "Model build", p.build || "as chosen", p.s === "vllm" && g.fp4 && p.prec === "fp4" ? "Blackwell" : "");
+  row("KV-cache quant", g.opt.kv);
+  row("GPU memory util", Math.round(g.opt.mem * 100) + "%");
+  row("Est. cost", "$" + money(g.cost, p.n) + "/hr");
+  const c = $("cmd"); c.innerHTML = "";
+  const add = (text, cls) => { if(cls) c.appendChild(el("span", cls, text)); else c.appendChild(document.createTextNode(text)); };
+  if(p.s === "vllm"){
+    lastCmd = vllmCommand(p);
+    add("vllm", "flag"); add(" serve "); add(p.id, "str");
+    lastCmd.split("\n").slice(1).forEach(l => { const mm = /^(\s*)(--[\w-]+)(.*)$/.exec(l); add("\n" + mm[1]); add(mm[2], "flag"); add(mm[3]); });
+  }else{
+    lastCmd = "OLLAMA_KV_CACHE_TYPE=" + g.opt.kv + " OLLAMA_CONTEXT_LENGTH=" + p.ctx + " ollama serve\nollama run " + p.id;
+    add("OLLAMA_KV_CACHE_TYPE", "flag"); add("="); add(g.opt.kv, "str"); add(" ");
+    add("OLLAMA_CONTEXT_LENGTH", "flag"); add("="); add(String(p.ctx), "str"); add(" ollama serve\n");
+    add("ollama", "flag"); add(" run "); add(p.id, "str");
+  }
 }
 
 // ---------------------------------------------------------------- small helpers
@@ -104,10 +231,13 @@ function copy(text){
   old();
 }
 function dot(id, state){ $(id).className = "dot" + (state ? " " + state : ""); }
+let tab = "deck";
 function showTab(name){
-  ["deck","connect","log"].forEach(t => { $("tab-" + t).hidden = t !== name; });
+  tab = name;
+  ["deck","manual","log"].forEach(t => { $("tab-" + t).hidden = t !== name; });
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
-  if(name === "connect"){ refreshPc(); autoSync(); }
+  if(name === "deck"){ refreshPc(); autoSync(); }
+  if(name === "manual" && guideDirty) renderGuide();
 }
 function appendLine(box, text, cls){
   const d = document.createElement("div"); if(cls) d.className = cls; d.textContent = text;
@@ -122,6 +252,15 @@ function actProgress(text){
   if(last && last.dataset && last.dataset.prog){ last.textContent = text; box.scrollTop = box.scrollHeight; }
   else { act(text, "dim").dataset.prog = "1"; }
 }
+// A known error message in what ssh or the instance printed gets its fix shown at
+// once (the list is in manual.js), one time per job.
+let hinted = new Set();
+function hintFor(line){
+  for(const f of GUIDE_FIXES){
+    if(f.match && f.match.test(line) && !hinted.has(f.err)){ hinted.add(f.err); act("Tip: " + f.hint.replace(/`/g, ""), "step"); }
+  }
+}
+const note = (id, text, cls) => { const n = $(id); n.textContent = text || ""; n.className = "hint" + (cls ? " " + cls : ""); };
 // Two-click confirmation for actions that cost money or cannot be undone.
 // `armedText` may be a function, for a button whose meaning changes.
 function confirmClick(btn, armedText, fn){
@@ -133,6 +272,7 @@ function confirmClick(btn, armedText, fn){
     clearTimeout(timer); armed = false; btn.textContent = label; fn();
   });
 }
+const fmtCount = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n || 0);
 
 // ---------------------------------------------------------------- one job at a time, with Cancel
 const CANCEL = {cancelled:true};
@@ -147,11 +287,11 @@ async function nap(ms){
 function setBusyUi(){ $("btn-cancel").hidden = !busy; $("txt-job").textContent = busy ? jobName + "…" : ""; }
 async function guarded(name, fn){
   if(busy){ toast("Still working on: " + jobName + ". Wait for it, or press Cancel."); return false; }
-  busy = true; cancelFlag = false; jobName = name; setBusyUi();
+  busy = true; cancelFlag = false; jobName = name; hinted = new Set(); setBusyUi();
   try{ await fn(); return true; }
   catch(e){
     if(e === CANCEL) act(name + " cancelled.", "dim");
-    else { act(name + " failed: " + msg(e), "err"); toast(msg(e)); }
+    else { act(name + " failed: " + msg(e), "err"); toast(msg(e)); hintFor(msg(e)); }
     return false;
   }
   finally{ busy = false; cancelFlag = false; jobName = ""; setBusyUi(); }
@@ -172,12 +312,139 @@ async function preempt(name, fn){
   try{ await fn(); }catch(e){ act(name + " failed: " + msg(e), "err"); toast(msg(e)); }
 }
 
-// ---------------------------------------------------------------- Connect: state
+// ---------------------------------------------------------------- Deck: model search
+// Hugging Face is searched for GGUF model files, which Ollama can pull directly.
+// A model name typed in full can also be checked against the Ollama library.
+let searching = false;
+const looksLikeOllamaName = q => /^[A-Za-z0-9_][\w.\-]*(\/[\w.\-]+)?(:[\w.\-]+)?$/.test(q) && !/^(hf\.co|huggingface\.co)\//i.test(q);
+function resultRow(title, small, btnText, onClick){
+  const row = el("div", "offer"), info = el("div", "grow");
+  info.appendChild(el("b", null, title)); if(small) info.appendChild(el("small", null, small));
+  row.appendChild(info);
+  if(btnText){ const b = el("button", "btn sm", btnText); b.type = "button"; b.onclick = () => onClick(b); row.appendChild(b); }
+  return row;
+}
+async function searchModels(){
+  const input = $("in-model"), box = $("model-results");
+  if(tookSecret(input, "txt-model")) return;
+  const q = input.value.trim();
+  if(!inApp){ note("txt-model", "Model search works inside the VastDeck app."); return; }
+  if(searching) return;
+  searching = true; box.hidden = true; box.innerHTML = ""; note("txt-model", "Searching…");
+  try{
+    // A pasted Hugging Face address goes straight to that model's files.
+    const direct = /(?:huggingface\.co|hf\.co)\/([A-Za-z0-9_][\w\-]*\/[\w.\-]+)/i.exec(q);
+    if(direct){ await showModelFiles(direct[1].replace(/\.git$/, "")); return; }
+    const abl = pick.kind === "abl";
+    const list = (await inv("model_search", {query: q, abliterated: abl})) || [];
+    if(looksLikeOllamaName(q))
+      box.appendChild(resultRow("“" + q + "” in the Ollama library", "Use this exact name if you know it is there.", "Check", b => useOllamaName(q, b)));
+    // Hugging Face itself says which uploads Ollama can pull. The ones it cannot
+    // (models split over several files) stay in the list, marked, so it is clear
+    // why a well-known upload is not offered.
+    let usable = 0;
+    list.forEach(h => {
+      const stats = [fmtCount(h.downloads) + " downloads", fmtCount(h.likes) + " likes", h.created ? "added " + h.created : ""].filter(Boolean).join(" · ");
+      if(h.pullable === "no"){ const r = resultRow(h.id, stats + " · split over several files, which Ollama cannot pull"); r.classList.add("off"); box.appendChild(r); }
+      else { usable++; box.appendChild(resultRow(h.id, stats, "Choose size", () => showModelFiles(h.id))); }
+    });
+    box.hidden = !box.childNodes.length;
+    const kind = abl ? "abliterated" : "regular";
+    note("txt-model", list.length
+      ? usable + " " + kind + " model(s) on Hugging Face" + (q ? " for “" + q + "”" : "") + " that Ollama can pull, most downloaded first." +
+        (list.length > usable ? " " + (list.length - usable) + " more cannot be pulled." : "")
+      : "No " + kind + " models found" + (q ? " for “" + q + "”" : "") + ". Try other words, or switch between Abliterated and Regular.", list.length ? "" : "warn");
+  }catch(e){ note("txt-model", msg(e), "warn"); }
+  finally{ searching = false; }
+}
+async function showModelFiles(repo){
+  const box = $("model-results"); note("txt-model", "Reading the files of " + repo + "…");
+  try{
+    const r = await inv("model_files", {repo});
+    box.innerHTML = "";
+    box.appendChild(resultRow(r.repo, "Pick a size. Bigger files answer better but need more GPU memory" + (r.ctx ? "; the model's own context limit is " + r.ctx.toLocaleString() : "") + ".", "Back", () => searchModels()));
+    const g = curGpu(), vram = (g.vram || 0) * (parseInt(opt.count, 10) || 1);
+    (r.files || []).forEach(f => {
+      const fits = !vram ? "" : f.size_gb + 2 <= vram ? "fits " + g.name + " (" + vram + " GB)" : "too big for " + g.name + " (" + vram + " GB)";
+      box.appendChild(resultRow((f.quant || f.file) + " · " + f.size_gb + " GB", [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Use", async btn => {
+        // Ask Hugging Face what Ollama would really get for this file before adding it.
+        btn.disabled = true; note("txt-model", "Checking that Ollama can pull " + f.file + "…");
+        try{
+          const c = await inv("model_check", {repo: r.repo, tag: f.tag});
+          const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
+          addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
+                    custom: true, ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
+                    defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0});
+        }catch(e){ note("txt-model", msg(e), "warn"); btn.disabled = false; }
+      }));
+    });
+    box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + ".");
+  }catch(e){ note("txt-model", msg(e), "warn"); }
+}
+async function useOllamaName(name, btn){
+  btn.disabled = true; note("txt-model", "Checking “" + name + "” in the Ollama library…");
+  try{
+    const r = await inv("ollama_lookup", {name});
+    addModel({key: "o:" + r.name, name: r.name, custom: true, ollama: r.name, vllm: null, sizeGB: {fp4: r.size_gb}, quant: "", defaultCtx: 32768, maxCtx: 0});
+  }catch(e){ note("txt-model", msg(e), "warn"); btn.disabled = false; }
+}
+function addModel(m){
+  if(!/^[A-Za-z0-9_.\/:\-]+$/.test(m.ollama)){ note("txt-model", "That model's name has characters VastDeck does not accept.", "warn"); return; }
+  custom.models = custom.models.filter(x => x.key !== m.key).concat([m]).slice(-8);
+  pick.model = m.key; savePick(); clearOffers();
+  $("model-results").hidden = true; $("model-results").innerHTML = "";
+  render();
+  note("txt-model", "Selected " + m.name + " (" + m.sizeGB.fp4 + " GB). It stays in the list above; × removes it.");
+}
+
+// ---------------------------------------------------------------- Deck: any other GPU
+// The five built-in GPUs carry tuned settings. Any other card Vast offers can be
+// added from Vast's own list; its settings are then derived from its memory.
+let gpuNames = null;
+function gpuFromVast(i){
+  const v = i.vram_gb || 0;
+  return {key: "g:" + i.name, name: i.name, vram: v, vast: [i.name], cost: i.min_dph ? Number(i.min_dph).toFixed(2) + "+" : "?", fp4: false, custom: true,
+          opt: {kv: v >= 40 ? "q8_0" : "q4_0", mem: 0.90, prec: "fp8",
+                maxCtx: v >= 90 ? 131072 : v >= 44 ? 65536 : v >= 22 ? 32768 : v >= 14 ? 16384 : 8192}};
+}
+function renderGpuList(){
+  const box = $("gpu-list"); box.innerHTML = "";
+  const f = $("in-gpu-filter").value.trim().toLowerCase(), known = [].concat(...allGpus().map(g => g.vast));   // already in the chooser
+  const list = (gpuNames || []).filter(n => !known.includes(n) && (!f || n.toLowerCase().includes(f)));
+  list.slice(0, 80).forEach(n => { const b = el("button", "chip", n); b.type = "button"; b.onclick = () => useGpu(n, b); box.appendChild(b); });
+  if(!list.length) box.appendChild(el("span", "dimtxt", gpuNames ? "No GPU with that name." : ""));
+}
+async function toggleGpuList(){
+  const box = $("gpu-results");
+  if(!box.hidden){ box.hidden = true; return; }
+  if(!inApp){ note("txt-gpu", "The GPU list works inside the VastDeck app."); return; }
+  box.hidden = false;
+  if(!gpuNames){
+    note("txt-gpu", "Loading the GPU types Vast knows…");
+    try{ gpuNames = (await inv("vast_gpu_names")) || []; note("txt-gpu", gpuNames.length + " GPU types on Vast. Pick one to add it."); }
+    catch(e){ note("txt-gpu", msg(e), "warn"); box.hidden = true; return; }
+  }
+  renderGpuList(); $("in-gpu-filter").focus();
+}
+async function useGpu(name, btn){
+  btn.disabled = true; note("txt-gpu", "Looking up " + name + " on Vast…");
+  try{
+    const i = await inv("vast_gpu_info", {name});
+    if(!i){ note("txt-gpu", "Nobody offers " + name + " on Vast right now. Pick another one.", "warn"); btn.disabled = false; return; }
+    const g = gpuFromVast(i);
+    custom.gpus = custom.gpus.filter(x => x.key !== g.key).concat([g]).slice(-6);
+    pick.gpu = g.key; savePick(); clearOffers(); $("gpu-results").hidden = true; $("in-gpu-filter").value = ""; render();
+    note("txt-gpu", "Added " + g.name + ": " + g.vram + " GB, from $" + Number(i.min_dph || 0).toFixed(2) + "/hr right now.");
+  }catch(e){ note("txt-gpu", msg(e), "warn"); btn.disabled = false; }
+}
+
+// ---------------------------------------------------------------- Deck: instance state
 const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"",
-               sshOk:"", chatFound:true, liveChat:0, liveApi:0, wantTunnel:false};
+               sshOk:"", chatFound:true, liveChat:0, liveApi:0, shared:false, lanIp:"", wantTunnel:false};
 const conn = Object.assign({}, CONN0, {ollamaPort:11434, chatPort:8080, localChat:8080}, store.get("vd.conn", {}));
 conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
 let credit = null, hasKey = false, account = [];
+const lanOn = () => !!store.get("vd.lan", false);
 
 function saveConn(){ store.set("vd.conn", conn); renderConn(); }
 function clearConn(){ Object.assign(conn, CONN0, {addrs:[], ollamaPort:11434, chatPort:8080}); saveConn(); }
@@ -202,12 +469,26 @@ function fmtAge(start){
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
   return (h ? h + "h " : "") + m + "m";
 }
+const chatPortNow = () => conn.liveChat || conn.localChat;
+function tunnelText(up){
+  if(!up) return conn.wantTunnel && conn.host ? "reconnecting…" : "closed";
+  return "open · chat on localhost:" + chatPortNow() + (conn.shared ? " and " + (conn.lanIp || "your network") + ":" + chatPortNow() : "");
+}
+function renderLan(){
+  const on = lanOn(), t = $("txt-lan"); $("opt-lan").checked = on; t.hidden = !on;
+  t.textContent = !on ? "" :
+    "While the tunnel is open, phones and PCs on the same Wi-Fi or LAN can open the chat at http://" + (conn.shared && conn.lanIp ? conn.lanIp : "this PC's address") + ":" + chatPortNow() +
+    ". Only the chat is shared. It asks for its own login, and the first account made in it is its administrator, so make yours before you share. The model API stays on this PC only. " +
+    (os === "windows" ? "VastDeck adds one Windows Firewall rule for that port, for your local network only (Windows asks for permission), and removes it when you switch this off."
+                      : "If this PC runs a firewall, allow that port in it.");
+}
 let guardOn = null;
 function renderConn(){
   $("i-id").textContent = conn.id ? "#" + conn.id + (conn.gpu ? " · " + conn.gpu : "") : (conn.host ? "pasted by hand" : "none yet");
   $("i-status").textContent = statusText() || "—";
   const a = conn.addrs.find(x => x.host === conn.host && x.port === conn.port);
-  $("i-addr").textContent = conn.host ? conn.host + ":" + conn.port + (a ? (a.kind === "direct" ? " (direct)" : " (Vast relay)") : "") : "—";
+  const addr = conn.host ? conn.host + ":" + conn.port : "";
+  $("i-addr").textContent = addr ? addr + (a ? (a.kind === "direct" ? " (direct)" : " (Vast relay)") : "") : "—";
   let cost = conn.dph ? "$" + Number(conn.dph).toFixed(3) + "/hr" : "—";
   if(conn.dph && conn.start && conn.status === "running"){ const age = fmtAge(conn.start); if(age) cost += " · created " + age + " ago"; }
   $("i-cost").textContent = cost;
@@ -215,11 +496,14 @@ function renderConn(){
   if(credit != null && conn.dph > 0 && billing()) cr += " · about " + Math.max(0, credit / conn.dph).toFixed(1) + " h at this rate";
   $("i-credit").textContent = cr;
   $("p-ollama").value = conn.ollamaPort; $("p-chat").value = conn.chatPort; $("p-local").value = conn.localChat;
+  $("m-addr").value = addr; if(document.activeElement !== $("m-ollama")) $("m-ollama").value = conn.ollamaPort;
   const has = !!conn.host;
-  ["btn-i-prep","btn-i-tunnel","btn-i-chat","btn-i-health","btn-cmd"].forEach(b => $(b).disabled = !has);
+  ["btn-i-prep","btn-i-tunnel","btn-i-chat","btn-i-health","btn-i-update","btn-cmd"].forEach(b => $(b).disabled = !has);
   ["btn-i-stop","btn-i-destroy"].forEach(b => $(b).disabled = !conn.id);
   $("btn-i-refresh").disabled = !hasKey;
   $("btn-i-stop").textContent = conn.id && stoppedLike() ? "Start instance" : "Stop instance";
+  renderLan();
+  guideDirty = true; if(tab === "manual") renderGuide();
   // While an instance bills, closing the window asks first (see lib.rs).
   const g = billing();
   if(inApp && g !== guardOn){ guardOn = g; inv("close_guard", {active: g}).catch(() => {}); }
@@ -230,7 +514,7 @@ function readPorts(){
   store.set("vd.conn", conn);
 }
 
-// ---------------------------------------------------------------- Connect: this PC and the account
+// ---------------------------------------------------------------- Deck: this PC and the account
 let pubkey = "", os = "";
 async function refreshPc(){
   if(!inApp){ $("txt-ssh").textContent = "OpenSSH: checked inside the app"; $("txt-key").textContent = "SSH key: checked inside the app"; return; }
@@ -244,6 +528,7 @@ async function refreshPc(){
     $("txt-key").textContent = pubkey ? "SSH key ready (made for VastDeck)" : "No VastDeck SSH key yet";
     $("btn-key-make").hidden = !!pubkey || !st.ssh;
     $("btn-key-copy").hidden = !pubkey;
+    guideDirty = true; if(tab === "manual") renderGuide();
   }catch(e){ $("txt-ssh").textContent = "Check failed: " + msg(e); }
   refreshApi();
 }
@@ -284,17 +569,9 @@ async function ensurePc(){
 function renderAccount(){
   const others = account.filter(i => i.id && i.id !== conn.id);
   const box = $("acct"); box.innerHTML = ""; $("acct-wrap").hidden = !others.length;
-  others.forEach(i => {
-    const row = document.createElement("div"); row.className = "offer";
-    const info = document.createElement("div"); info.className = "grow";
-    const b = document.createElement("b"); b.textContent = "#" + i.id + (i.gpu ? " · " + i.gpu : "");
-    const sm = document.createElement("small");
-    sm.textContent = [i.status || "starting", i.dph ? "$" + Number(i.dph).toFixed(3) + "/hr" : "", i.label ? "label: " + i.label : ""].filter(Boolean).join(" · ");
-    info.appendChild(b); info.appendChild(sm);
-    const btn = document.createElement("button"); btn.className = "btn sm"; btn.textContent = "Use";
-    btn.onclick = () => guarded("Switch instance", async () => { await adopt(i); act("Now following instance #" + i.id + ".", "good"); });
-    row.appendChild(info); row.appendChild(btn); box.appendChild(row);
-  });
+  others.forEach(i => box.appendChild(resultRow("#" + i.id + (i.gpu ? " · " + i.gpu : ""),
+    [i.status || "starting", i.dph ? "$" + Number(i.dph).toFixed(3) + "/hr" : "", i.label ? "label: " + i.label : ""].filter(Boolean).join(" · "),
+    "Use", () => guarded("Switch instance", async () => { await adopt(i); act("Now following instance #" + i.id + ".", "good"); }))));
 }
 async function forgetHostKeys(){
   const list = conn.addrs.length ? conn.addrs : (conn.host ? [{host: conn.host, port: conn.port}] : []);
@@ -339,7 +616,7 @@ async function syncAccount(opts){
   saveConn(); renderAccount();
   return account;
 }
-// Quiet background sync when the Connect tab opens (at most twice a minute).
+// Quiet background sync when the Deck tab opens (at most twice a minute).
 let syncAgain = false;
 async function autoSync(force){
   if(!inApp || busy) return;
@@ -370,25 +647,33 @@ async function tick(){
   }catch(e){}
 }
 
-// ---------------------------------------------------------------- Connect: offers and renting
+// ---------------------------------------------------------------- Deck: offers and renting
 let offerPlan = null;
 function clearOffers(){ $("offers").innerHTML = ""; $("txt-offers").hidden = true; offerPlan = null; }
+// The offer search as chosen in the options. `relaxed` drops the speed and
+// reliability wishes (used only when the untouched defaults find nothing).
+function offerFilter(p, relaxed){
+  return {gpuNames: p.g.vast, numGpus: p.n, disk: p.disk, maxDph: opt.maxDph > 0 ? Number(opt.maxDph) : null,
+          minDown: relaxed ? 0 : Number(opt.minDown) || 0, minReliability: relaxed ? 0 : Number(opt.minRel) || 0,
+          countries: (REGIONS[opt.region] || REGIONS.any).codes, datacenter: !!opt.dc, direct: !relaxed, sort: opt.sort};
+}
 function renderOffers(list, relaxed, p){
   const box = $("offers"); box.innerHTML = "";
   list.forEach((o, n) => {
-    const row = document.createElement("div"); row.className = "offer";
-    const info = document.createElement("div"); info.className = "grow";
-    const b = document.createElement("b");
-    b.textContent = (o.gpu_name || "GPU") + " · $" + Number(o.dph_total || 0).toFixed(3) + "/hr";
-    if(n === 0 && !relaxed){ const tag = document.createElement("span"); tag.className = "pill"; tag.textContent = "Best match"; b.appendChild(tag); }
-    const sm = document.createElement("small");
-    // Rough time to download the model at the host's speed (with a third added for overhead).
+    const row = el("div", "offer"), info = el("div", "grow");
+    const b = el("b", null, (o.num_gpus > 1 ? o.num_gpus + "× " : "") + (o.gpu_name || "GPU") + " · $" + Number(o.dph_total || 0).toFixed(3) + "/hr");
+    if(n === 0 && !relaxed && opt.sort === "price") b.appendChild(el("span", "pill", "Best match"));
+    if(o.datacenter) b.appendChild(el("span", "pill", "Datacenter"));
+    // Rough time to download the model at the host's speed (with a third added for
+    // overhead), and what the host charges for that much data.
     const mins = o.inet_down > 0 ? Math.max(1, Math.round(p.need * 8000 / o.inet_down / 60 * 1.3)) : 0;
-    sm.textContent = [o.geolocation,
-      o.inet_down ? Math.round(o.inet_down) + " Mbps down" + (mins ? " (model in about " + mins + " min)" : "") : "",
-      o.reliability ? "reliability " + (o.reliability * 100).toFixed(1) + "%" : ""].filter(Boolean).join(" · ");
+    const dl = o.down_cost > 0 ? p.need * o.down_cost : 0;
+    const sm = el("small", null, [o.geolocation,
+      o.inet_down ? Math.round(o.inet_down) + " Mbps down" + (mins ? " (model in about " + mins + " min" + (dl >= 0.1 ? ", $" + dl.toFixed(2) + " for the data" : "") + ")" : "") : "",
+      o.reliability ? "reliability " + (o.reliability * 100).toFixed(1) + "%" : "",
+      o.vram_gb ? (o.vram_gb * (o.num_gpus || 1)) + " GB GPU memory" : ""].filter(Boolean).join(" · "));
     info.appendChild(b); info.appendChild(sm);
-    const btn = document.createElement("button"); btn.className = "btn sm"; btn.textContent = "Rent";
+    const btn = el("button", "btn sm", "Rent"); btn.type = "button";
     confirmClick(btn, "Click again: billing starts", () => guarded("Renting", () => rentAndLaunch(o)));
     row.appendChild(info); row.appendChild(btn); box.appendChild(row);
   });
@@ -396,27 +681,32 @@ function renderOffers(list, relaxed, p){
 async function findOffers(){
   clearOffers();
   if(conn.id) throw "You already have instance #" + conn.id + ". Destroy it first, or press Provision & launch to continue with it.";
-  if(!(await refreshApi())) throw "Save your Vast API key first (step 2).";
+  if(!(await refreshApi())) throw "Save your Vast API key first (step 3).";
   const p = Object.assign({}, plan);
   const c = await refreshCredit();
   if(c != null && c <= 0) throw "Your Vast credit is $" + c.toFixed(2) + ". Add credit in the Vast console (Billing), then try again.";
-  act("Searching Vast for " + p.g.name + " offers…", "step");
-  // First ask for dependable hosts with fast internet; only if there are none, any verified host.
-  // (If Vast rejects the stricter question itself, fall through to the plain one.)
-  let relaxed = false, offers = [];
-  try{ offers = await inv("vast_search", {gpuNames: p.g.vast, disk: p.disk, strict: true}); }catch(e){ offers = []; }
+  act("Searching Vast for " + p.n + "× " + p.g.name + " offers…", "step");
+  let relaxed = false, offers = [], failed = null;
+  try{ offers = (await inv("vast_search", {filter: offerFilter(p, false)})) || []; }catch(e){ failed = e; }
   checkCancel();
-  if(!offers || !offers.length){ relaxed = true; offers = await inv("vast_search", {gpuNames: p.g.vast, disk: p.disk, strict: false}); }
+  // The speed and reliability wishes are VastDeck's own defaults. When they are
+  // untouched and nothing matches, show what there is instead of nothing. Wishes
+  // the user typed in are never loosened behind their back.
+  const defaults = Number(opt.minDown) === OPT0.minDown && Number(opt.minRel) === OPT0.minRel;
+  if(!offers.length && defaults){ relaxed = true; failed = null; offers = (await inv("vast_search", {filter: offerFilter(p, true)})) || []; }
+  if(failed) throw failed;
   checkCancel();
-  const note = $("txt-offers");
-  if(!offers || !offers.length){
-    note.hidden = false;
-    note.textContent = "No matching offers right now. Try another GPU on the Deck tab, or rent in the Vast console and paste the SSH line below.";
+  const n = $("txt-offers");
+  if(!offers.length){
+    n.hidden = false;
+    n.textContent = defaults && !(opt.maxDph > 0) && opt.region === "any" && !opt.dc
+      ? "No matching offers right now. Try another GPU above, or rent in the Vast console and paste the SSH line below."
+      : "No offers match these options right now. Loosen them (price, region, download speed or reliability) and search again.";
     act("No offers found.", "err"); return;
   }
   offerPlan = p; renderOffers(offers, relaxed, p);
-  if(relaxed){ note.hidden = false; note.textContent = "Only hosts with slower internet or a lower reliability score are free right now. They work, but the model download can take longer."; }
-  act(offers.length + " offer(s) found, cheapest first. Pick one to rent.", "good");
+  if(relaxed){ n.hidden = false; n.textContent = "Only hosts with slower internet or a lower reliability score are free right now. They work, but the model download can take longer."; }
+  act(offers.length + " offer(s) found. Pick one to rent.", "good");
 }
 function onstartScript(){
   // Runs every time the container starts: make the settings visible to ssh
@@ -431,14 +721,13 @@ async function attachKey(){
 }
 async function rentAndLaunch(offer){
   const p = offerPlan;
-  if(!p) throw "The choice on the Deck tab changed. Press Find offers again.";
-  if(p.s !== "ollama") throw "Automatic launch supports the Ollama stack for now. Switch Stack to Ollama on the Deck tab.";
+  if(!p) throw "Your model, GPU or options changed. Press Find offers again.";
   if(conn.id) throw "You already have instance #" + conn.id + ". Destroy it first, or press Provision & launch to continue with it.";
   const pk = await ensurePc();
   act("Adding this PC's public key to your Vast account…", "step");
   await inv("vast_add_key", {pubkey: pk});
   checkCancel();
-  act("Renting " + (offer.gpu_name || "the GPU") + " at $" + Number(offer.dph_total || 0).toFixed(3) + "/hr…", "step");
+  act("Renting " + (offer.num_gpus > 1 ? offer.num_gpus + "× " : "") + (offer.gpu_name || "the GPU") + " at $" + Number(offer.dph_total || 0).toFixed(3) + "/hr…", "step");
   let id = null;
   try{
     id = await inv("vast_create", {
@@ -467,7 +756,7 @@ async function rentAndLaunch(offer){
 // Waits until Vast reports the instance as running with an SSH address.
 // `resume`: the instance was stopped and is being started again.
 async function waitRunning(opts){
-  const t0 = Date.now(); let last = "", fails = 0, errSeen = 0, hinted = false, missing = 0;
+  const t0 = Date.now(); let last = "", fails = 0, errSeen = 0, told = false, missing = 0;
   while(Date.now() - t0 < 25 * 60 * 1000){
     checkCancel();
     let i;
@@ -496,7 +785,7 @@ async function waitRunning(opts){
     const waited = Date.now() - t0;
     if(st === "exited" || st === "scheduling"){
       if(!opts.resume && st === "exited" && waited > 180000) throw "The instance has shown 'exited' for 3 minutes instead of starting. Destroy it and try another offer (or press Provision & launch to keep waiting).";
-      if(opts.resume && waited > 180000 && !hinted){ hinted = true;
+      if(opts.resume && waited > 180000 && !told){ told = true;
         act("Still not running. A stopped instance can only start again when its GPU is free; someone else may be using it now. You can keep waiting, or Cancel, destroy it and rent a new one.", "dim"); }
     }
     await nap(8000);
@@ -521,7 +810,7 @@ async function waitSsh(){
       act("SSH works" + (a.kind === "direct" ? " (direct connection)" : a.kind === "relay" ? " (through Vast's relay)" : "") + (out ? ": " + String(out).split("\n").pop() : "") + ".", "good");
       return;
     }catch(e){
-      err = msg(e); checkCancel();
+      err = msg(e); checkCancel(); hintFor(err);
       if(/permission denied/i.test(err) && conn.id && pubkey && !attached){
         attached = true; await attachKey();
         actProgress("This PC's key was not on the instance yet. Added it; trying again…");
@@ -535,16 +824,18 @@ async function waitSsh(){
   let hint = "";
   if(/permission denied/i.test(err)) hint = conn.id
     ? " The instance does not accept this PC's key."
-    : " For an instance rented by hand, add this PC's key first: Copy public key (step 1), then paste it under Keys in the Vast console and on the instance's SSH key button.";
+    : " For an instance rented by hand, add this PC's key first: Copy public key (step 2), then follow steps A1 and A6 on the Manual tab.";
   throw "SSH did not come up: " + err + "." + hint;
 }
 
-// ---------------------------------------------------------------- Connect: remote scripts and tunnel
-let gpuFit = "";
-// Runs a script on the instance and waits for its exit code.
+// ---------------------------------------------------------------- Deck: remote scripts and tunnel
+let gpuFit = "", tools = "", ollamaVer = "";
+// Runs a script on the instance and waits for its exit code. The script travels
+// over the same connection as input, so it is wrapped to keep any command in it
+// from reading (and swallowing) the rest of the script.
 async function runRemote(id, script){
   const done = waitDone(id);
-  try{ await inv("remote_run", {host: conn.host, port: conn.port, script, id}); }
+  try{ await inv("remote_run", {host: conn.host, port: conn.port, script: "{\n" + script + "\n} < /dev/null\n", id}); }
   catch(e){ delete waiters[id]; throw e; }
   const code = await done; checkCancel();
   return code;
@@ -557,9 +848,10 @@ function prepScript(p){
   const need = Math.max(0, Math.round(p.need || 0)), chat = parseInt(conn.chatPort, 10) || 8080;
   return [
     'MODEL="' + model + '"; NEED=' + need + '; CHAT_FIRST=' + chat,
+    'touch ~/.no_auto_tmux 2>/dev/null',
     'echo "== Disk =="; df -h / | tail -1',
     'echo "== GPU =="; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>&1 | head -4',
-    // Where is Ollama listening?
+    // Where is Ollama listening? (On Vast's own template 11434 is a login proxy.)
     'P=""',
     '[ -n "$OLLAMA_HOST" ] && P="${OLLAMA_HOST##*:}"',
     '[ -z "$P" ] && [ -r /etc/environment ] && P=$(grep -m1 "^OLLAMA_HOST=" /etc/environment | sed "s/.*://; s/[^0-9]//g")',
@@ -570,6 +862,7 @@ function prepScript(p){
     'if [ -z "$ok" ]; then echo "Ollama is not answering on port $P."; if [ -r /var/log/openwebui.log ]; then echo "Last lines of the start-up log:"; tail -n 15 /var/log/openwebui.log; fi; exit 3; fi',
     'echo "VASTDECK_OLLAMA_PORT=$P"',
     'export OLLAMA_HOST="127.0.0.1:$P"',
+    'echo "VASTDECK_OLLAMA_VERSION=$(ollama --version 2>/dev/null | grep -o "[0-9][0-9.]*" | head -1)"',
     // Warn early when the disk is too small for the download.
     'if ! ollama list 2>/dev/null | grep -q -F "$MODEL"; then',
     '  FREE=$(df -BG --output=avail "${OLLAMA_MODELS:-$HOME/.ollama}" 2>/dev/null | tail -1 | tr -dc 0-9)',
@@ -579,6 +872,9 @@ function prepScript(p){
     'echo "== Downloading the model (large; progress below) =="',
     'n=0; until ollama pull "$MODEL"; do n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times."; exit 4; fi; echo "Download interrupted. Trying again ($n of 2)..."; sleep 5; done',
     'echo "== Models on the instance =="; ollama list',
+    // Tools in a chat app (web search, GitHub, memory) need the model to report
+    // tool support; a too-old Ollama loses it.
+    'if ollama show "$MODEL" 2>/dev/null | sed -n "/Capabilities/,/^$/p" | grep -qw tools; then echo "VASTDECK_TOOLS=yes"; else echo "VASTDECK_TOOLS=no"; fi',
     // Load it now, so the first chat message does not wait for it and a model
     // that does not fit this GPU shows up here instead of in the chat.
     'echo "== Loading the model into the GPU (can take a minute or two) =="',
@@ -607,12 +903,12 @@ const PREP_FAIL = {
 async function prepare(p){
   p = p || plan;
   if(!conn.host) throw "No instance address yet.";
-  if(p.s !== "ollama") throw "Prepare supports the Ollama stack for now. Switch Stack to Ollama on the Deck tab.";
   act("Preparing the instance: downloading and loading " + p.m.name + "…", "step");
-  conn.chatFound = true; gpuFit = "";
+  conn.chatFound = true; gpuFit = ""; tools = ""; ollamaVer = "";
   const code = await runRemote("prep", prepScript(p));
   if(code !== 0) throw (PREP_FAIL[code] || "The preparation stopped with code " + code + ".") + " Details are above and in the Log tab.";
   if(gpuFit === "partial") act("Note: the model does not fit completely in this GPU's memory, so part of it runs on the CPU and replies will be slow. A bigger GPU (or a smaller model) fixes this.", "err");
+  if(tools === "no") act("Note: Ollama on the instance" + (ollamaVer ? " (version " + ollamaVer + ")" : "") + " reports no tool support for this model. Plain chat works. If you use tools in the chat (web search, GitHub, memory) and this model should support them, Ollama is too old: press Update Ollama, then Prepare again.", "dim");
   act("Instance is prepared: the model is downloaded and loaded.", "good");
 }
 function healthScript(){
@@ -620,30 +916,68 @@ function healthScript(){
     'echo "== GPU =="; nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader 2>&1 | head -4',
     'echo "== Disk =="; df -h / | tail -1',
     'P=' + (parseInt(conn.ollamaPort, 10) || 11434) + '; C=' + (parseInt(conn.chatPort, 10) || 8080),
-    'echo "== Ollama (port $P) =="; curl -s -m 4 "http://127.0.0.1:$P/api/version" || echo "not answering"; echo',
+    'echo "== Ollama (port $P) =="; ollama --version 2>&1 | head -1; curl -s -m 4 "http://127.0.0.1:$P/api/version" || echo "not answering"; echo',
     'echo "== Loaded models =="; OLLAMA_HOST="127.0.0.1:$P" ollama ps 2>&1',
     'echo "== Chat UI (port $C) =="; curl -s -m 4 -o /dev/null -w "HTTP %{http_code}\\n" "http://127.0.0.1:$C/" || echo "not answering"'
   ].join("\n");
 }
+// Brings Ollama on the instance up to date and restarts it (the model file stays).
+// This is the block from the runbook that took an instance from 0.11 to 0.40.
+function updateScript(){
+  return [
+    'export DEBIAN_FRONTEND=noninteractive',
+    'echo "== Before =="; ollama --version 2>&1 | head -1',
+    'echo "== Installing the current Ollama =="',
+    'apt-get update -qq && apt-get install -y -qq zstd curl',
+    'curl -fsSL https://ollama.com/install.sh | sh || { echo "The Ollama installer failed."; exit 7; }',
+    'echo "== Restarting Ollama =="',
+    'if supervisorctl status ollama >/dev/null 2>&1; then supervisorctl restart ollama',
+    'else',
+    // A server started by hand only gets the settings of this shell, so read the
+    // ones the instance was rented with (context length, KV cache, port) first.
+    '  if [ -r /etc/environment ]; then while IFS= read -r l; do case "$l" in OLLAMA_*=*) k=${l%%=*}; v=${l#*=}; v=${v#\\"}; v=${v%\\"}; export "$k=$v";; esac; done < /etc/environment; fi',
+    '  pkill -f "ollama serve"; sleep 2; nohup ollama serve > /tmp/ollama.log 2>&1 & sleep 5',
+    'fi',
+    'echo "== After =="; ollama --version 2>&1 | head -1'
+  ].join("\n");
+}
 let keeperBusy = false, keeperFails = 0;
+const tunnelArgs = (chatPort, apiPort) => ({host: conn.host, port: conn.port, ollamaPort: conn.ollamaPort, chatPort: conn.chatPort,
+                                            localChatPort: chatPort, localApiPort: apiPort, lan: lanOn()});
+// Tells what the "other devices" switch came to after the tunnel opened. The
+// backend adds the firewall rule first and shares the port only when that worked.
+function lanReport(info){
+  if(!lanOn()) return;
+  const port = info.local_chat;
+  if(!info.shared) act("The chat is not shared with your network: " + (info.share_note || "the port could not be opened to the network.") + " It still works on this PC. Switch the sharing off and on to try again.", "err");
+  else act(info.lan_ip
+    ? "Other devices on your network can open the chat at http://" + info.lan_ip + ":" + port + " (it asks for its own login)."
+    : "The chat is shared with your network, but this PC's network address could not be found. Look it up in your network settings and add :" + port + ".", "good");
+}
+// Windows only: takes away the firewall rule that sharing added (asks for permission).
+async function removeLanRule(){
+  if(os !== "windows") return;
+  try{ if(await inv("lan_rule_remove")) act("The Windows Firewall rule for the shared chat port is removed.", "dim"); }
+  catch(e){ act(msg(e), "err"); }
+}
 async function openTunnel(){
   readPorts();
   while(keeperBusy) await sleep(200);
   if(conn.sshOk !== conn.host + ":" + conn.port) await waitSsh();
   act("Opening the tunnel…", "step");
-  const info = await inv("tunnel_start", {host: conn.host, port: conn.port, ollamaPort: conn.ollamaPort, chatPort: conn.chatPort,
-                                          localChatPort: conn.localChat, localApiPort: 11434});
-  conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.wantTunnel = true; keeperFails = 0; saveConn();
-  let note = "";
-  if(info.local_chat !== conn.localChat) note += " Port " + conn.localChat + " is in use on this PC, so the chat uses " + info.local_chat + ".";
-  if(info.local_api !== 11434) note += " Port 11434 is in use on this PC (another Ollama?), so the model API uses " + info.local_api + ".";
-  act("Tunnel open: chat at http://localhost:" + info.local_chat + ", model API at http://localhost:" + info.local_api + "." + note, "good");
+  const info = await inv("tunnel_start", tunnelArgs(conn.localChat, 11434));
+  conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; conn.wantTunnel = true; keeperFails = 0; saveConn();
+  let extra = "";
+  if(info.local_chat !== conn.localChat) extra += " Port " + conn.localChat + " is in use on this PC, so the chat uses " + info.local_chat + ".";
+  if(info.local_api !== 11434) extra += " Port 11434 is in use on this PC (another Ollama?), so the model API uses " + info.local_api + ".";
+  act("Tunnel open: chat at http://localhost:" + info.local_chat + ", model API at http://localhost:" + info.local_api + "." + extra, "good");
+  lanReport(info);
   pollTunnel();
 }
-const chatUrl = () => "http://localhost:" + (conn.liveChat || conn.localChat);
+const chatUrl = () => "http://localhost:" + chatPortNow();
 // Waits until the chat UI answers through the tunnel (so the browser does not open on an error page).
 async function waitChat(){
-  const port = conn.liveChat || conn.localChat;
+  const port = chatPortNow();
   for(let n = 0; n < 40; n++){
     if(await inv("local_http_ready", {port})) return true;
     actProgress("Waiting for the chat UI to answer…"); await nap(2000);
@@ -677,17 +1011,15 @@ async function resumeInstance(p){
     await waitRunning({});
   }else act("Instance #" + conn.id + " is running. Continuing with it.", "step");
   await attachKey();
-  if(p.s !== "ollama"){ act("The instance is running. Automatic preparation supports the Ollama stack only; switch Stack to Ollama on the Deck tab to use it.", "dim"); return; }
   await launchChain(p);
 }
 // The whole workflow behind "Provision & launch".
 async function provision(){
-  if(plan.s !== "ollama") throw "Automatic launch supports the Ollama stack for now. Switch Stack to Ollama on the Deck tab (the vLLM command above is ready to copy).";
   const p = Object.assign({}, plan);
   await ensurePc();
   const key = await refreshApi();
   if(!conn.id && conn.host && !key){ act("Using the instance you pasted.", "step"); await launchChain(p); return; }
-  if(!key) throw "Save your Vast API key first (step 2 on this tab), or paste an SSH line in step 3 if you rented by hand.";
+  if(!key) throw "Save your Vast API key first (step 3), or paste an SSH line in step 4 if you rented by hand.";
   await syncAccount({adopt:true});
   checkCancel();
   if(conn.id){ await resumeInstance(p); return; }
@@ -698,9 +1030,9 @@ async function provision(){
 // (a network hiccup, the PC waking from sleep), opens it again.
 async function pollTunnel(){
   if(!inApp) return;
+  const show = up => { $("i-tunnel").textContent = tunnelText(up); $("btn-i-tunnel").textContent = up ? "Close tunnel" : "Open tunnel"; };
   let up = false; try{ up = await inv("tunnel_status"); }catch(e){}
-  $("i-tunnel").textContent = up ? "open · chat on localhost:" + (conn.liveChat || conn.localChat) : (conn.wantTunnel && conn.host ? "reconnecting…" : "closed");
-  $("btn-i-tunnel").textContent = up ? "Close tunnel" : "Open tunnel";
+  show(up);
   if(up){ keeperFails = 0; return; }
   if(!conn.wantTunnel || !conn.host || busy || keeperBusy) return;
   keeperBusy = true;
@@ -714,17 +1046,17 @@ async function pollTunnel(){
     }
     if(busy) return;
     act("The tunnel dropped. Reconnecting…", "step");
-    const info = await inv("tunnel_start", {host: conn.host, port: conn.port, ollamaPort: conn.ollamaPort, chatPort: conn.chatPort,
-                                            localChatPort: conn.liveChat || conn.localChat, localApiPort: conn.liveApi || 11434});
-    conn.liveChat = info.local_chat; conn.liveApi = info.local_api; keeperFails = 0; saveConn();
+    const info = await inv("tunnel_start", tunnelArgs(chatPortNow(), conn.liveApi || 11434));
+    const was = conn.shared;
+    conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; keeperFails = 0; saveConn();
     act("Tunnel is back: chat at http://localhost:" + info.local_chat + ".", "good");
+    if(lanOn() && !(was && info.shared)) lanReport(info);
   }catch(e){
     if(++keeperFails >= 5){ conn.wantTunnel = false; saveConn(); act("Could not reopen the tunnel after 5 tries (" + msg(e) + "). Press Open tunnel to try again.", "err"); }
   }finally{
     keeperBusy = false;
     let now = false; try{ now = await inv("tunnel_status"); }catch(e){}
-    $("i-tunnel").textContent = now ? "open · chat on localhost:" + (conn.liveChat || conn.localChat) : (conn.wantTunnel && conn.host ? "reconnecting…" : "closed");
-    $("btn-i-tunnel").textContent = now ? "Close tunnel" : "Open tunnel";
+    show(now);
   }
 }
 async function stopInstance(){
@@ -750,6 +1082,153 @@ function parseSshLine(t){
     if(hp){ host = hp[1]; port = parseInt(hp[2], 10); } }
   return host && port > 0 && port < 65536 ? {host, port} : null;
 }
+// The SSH-line box exists on both tabs; both feed the same instance state.
+function wireSshLine(inputId, noteId){
+  $(inputId).addEventListener("input", e => {
+    if(tookSecret(e.target, noteId)) return;
+    const t = e.target.value, r = parseSshLine(t);
+    if(r){
+      note(noteId, "Read port " + r.port + " and host " + r.host + ".");
+      if(r.host === conn.host && r.port === conn.port) return;
+      if(busy){ note(noteId, "Wait for the current step to finish (or press Cancel), then paste the line again.", "warn"); return; }
+      conn.wantTunnel = false; inv("tunnel_stop").catch(() => {});
+      Object.assign(conn, CONN0, {addrs:[], host: r.host, port: r.port, status:"pasted by hand", ollamaPort:11434, chatPort:8080});
+      saveConn(); renderAccount(); forgetHostKeys(); pollTunnel(); autoSync(true);
+    }else if(t.trim()) note(noteId, "No port and host found. It should look like: ssh -p 12345 root@ssh4.vast.ai", "warn");
+    else note(noteId, "");
+  });
+}
+
+// ---------------------------------------------------------------- Manual: the guide
+// Steps, fixes and rules come from manual.js. Values in the commands are filled in
+// from the choice above and from "Your values"; a missing one is marked, and its
+// command cannot be copied until it is there.
+let guideDirty = true;
+const guide = {view: store.get("vd.guide.view", "all"), done: store.get("vd.guide.done", {})};
+const WHEN = {once:"one time", instance:"each new instance", session:"each session"};
+const NEEDS = {sshPort:["the SSH line", "in-line-m"], sshHost:["the SSH line", "in-line-m"], pubKey:["the public SSH key", "m-pubkey"],
+               ollamaPort:["the Ollama port", "m-ollama"], model:["a model", null]};
+const manualPub = () => (store.get("vd.guide.pub", "") || pubkey || "").trim();
+function guideValues(){
+  const p = mplan || computePlan(pick.stack);
+  return {model: p.id || "", ctx: String(p.ctx), disk: String(p.disk), need: String(Math.round(p.need)), kv: p.g.opt.kv, gpuName: p.g.name, count: String(p.n),
+          sshPort: conn.port ? String(conn.port) : "", sshHost: conn.host || "", ollamaPort: conn.ollamaPort ? String(conn.ollamaPort) : "",
+          pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : ""};
+}
+// Writes text into `node`: {name} becomes the value (marked when missing) and
+// `text` becomes code. Returns the names of the values that are still missing.
+function fill(node, text, vals, plain){
+  const missing = [];
+  String(text).split(/(`[^`]*`)/).forEach(part => {
+    const code = !plain && part.length > 1 && part[0] === "`" && part[part.length - 1] === "`";
+    const target = code ? node.appendChild(el("code")) : node;
+    (code ? part.slice(1, -1) : part).split(/(\{[A-Za-z]+\})/).forEach(bit => {
+      const k = /^\{([A-Za-z]+)\}$/.exec(bit);
+      if(k && Object.prototype.hasOwnProperty.call(vals, k[1])){
+        const v = vals[k[1]];
+        target.appendChild(el("span", "val" + (v ? "" : " missing"), v || "‹" + k[1] + "›"));
+        if(!v && !missing.includes(k[1])) missing.push(k[1]);
+      }else if(bit) target.appendChild(document.createTextNode(bit));
+    });
+  });
+  return missing;
+}
+const stepShown = s => (!s.stack || s.stack === mplan.s) &&
+  (guide.view === "all" || (guide.view === "instance" && s.when !== "once") || (guide.view === "session" && s.when === "session"));
+let guideSig = "";
+function renderGuide(){
+  guideDirty = false;
+  const vals = guideValues(), root = $("steps");
+  // Nothing that the guide shows has changed: leave it (and any focus in it) alone.
+  const sig = JSON.stringify([vals, guide.view, guide.done, mplan.s]);
+  if(sig === guideSig && root.childNodes.length) return;
+  guideSig = sig; root.innerHTML = "";
+  let total = 0, got = 0;
+  GUIDE_PARTS.forEach(part => {
+    const steps = GUIDE_STEPS.filter(s => s.part === part.key && stepShown(s));
+    if(!steps.length) return;
+    const sec = el("section", "part"), head = el("header", "phead");
+    head.appendChild(el("span", "pletter", part.key.toUpperCase()));
+    const ht = el("div"); ht.appendChild(el("h2", null, part.title)); ht.appendChild(el("p", null, part.text)); head.appendChild(ht);
+    const done = steps.filter(s => guide.done[s.id]).length;
+    head.appendChild(el("span", "pcount", done + " / " + steps.length));
+    total += steps.length; got += done;
+    sec.appendChild(head);
+    steps.forEach(s => {
+      const art = el("article", "gstep" + (guide.done[s.id] ? " done" : "")), tick = el("label", "tick"), cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = !!guide.done[s.id];
+      cb.onchange = () => { if(cb.checked) guide.done[s.id] = true; else delete guide.done[s.id]; store.set("vd.guide.done", guide.done); renderGuide(); };
+      tick.appendChild(cb); tick.appendChild(el("span", "num", s.id.replace(/v$/, "").toUpperCase()));
+      const body = el("div", "sbody"), sh = el("div", "shead");
+      sh.appendChild(el("h3", null, s.title)); sh.appendChild(el("span", "when wh-" + s.when, WHEN[s.when]));
+      body.appendChild(sh);
+      s.body.forEach(it => {
+        if(it.stack && it.stack !== mplan.s) return;
+        if(it.p){ fill(body.appendChild(el("p")), it.p, vals); }
+        else if(it.note){ fill(body.appendChild(el("p", "gnote")), it.note, vals); }
+        else if(it.expect){ const p = body.appendChild(el("p", "expect")); p.appendChild(el("b", null, "You should see ")); fill(p, it.expect, vals); }
+        else if(it.rows){
+          const wrap = body.appendChild(el("div", "kvwrap"));
+          if(it.where) wrap.appendChild(el("span", "where w-" + it.where, GUIDE_WHERE[it.where]));
+          const tb = wrap.appendChild(el("table", "gkv"));
+          it.rows.forEach(r => { const tr = tb.appendChild(el("tr")); tr.appendChild(el("th", null, r[0])); fill(tr.appendChild(el("td")), r[1], vals); });
+        }else if(it.cmd){
+          const box = body.appendChild(el("div", "gcmd")), bar = box.appendChild(el("div", "cmdbar"));
+          bar.appendChild(el("span", "where w-" + it.where, GUIDE_WHERE[it.where]));
+          const status = bar.appendChild(el("span", "status")), btn = bar.appendChild(el("button", "copy", "Copy")); btn.type = "button";
+          const pre = box.appendChild(el("pre")), missing = fill(pre, it.cmd, vals, true);
+          btn.onclick = () => {
+            if(missing.length){
+              const need = NEEDS[missing[0]] || [missing[0], null];
+              status.textContent = "Fill in " + need[0] + " first"; if(need[1]){ $(need[1]).focus(); }
+              setTimeout(() => { status.textContent = ""; }, 4000); return;
+            }
+            copy(pre.textContent); btn.textContent = "Copied"; btn.classList.add("done");
+            setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1600);
+          };
+        }
+      });
+      art.appendChild(tick); art.appendChild(body); sec.appendChild(art);
+    });
+    root.appendChild(sec);
+  });
+  $("prog").textContent = got + " of " + total + " steps done";
+  $("bar").style.width = (total ? Math.round(got / total * 100) : 0) + "%";
+  seg("seg-view", [{key:"all", name:"Full setup"}, {key:"instance", name:"New instance"}, {key:"session", name:"Daily session"}], guide.view,
+      k => { guide.view = k; store.set("vd.guide.view", k); renderGuide(); });
+}
+function renderFixes(){
+  const f = $("in-fix").value.trim().toLowerCase(), box = $("fixes"), vals = guideValues(); box.innerHTML = "";
+  GUIDE_FIXES.filter(x => !f || (x.err + " " + x.when + " " + x.fix).toLowerCase().includes(f)).forEach(x => {
+    const row = box.appendChild(el("div", "fix")), th = row.appendChild(el("div", "ferr", x.err));
+    th.appendChild(el("span", null, x.when)); fill(row.appendChild(el("div", "ffix")), x.fix, vals);
+  });
+  if(!box.childNodes.length) box.appendChild(el("p", "hint", "No fix listed for that. Turn on Diagnostic detail on the Log tab, repeat the step, and save the log."));
+}
+function wireManual(){
+  wireSshLine("in-line-m", "txt-line-m");
+  $("m-ollama").addEventListener("change", () => { const v = parseInt($("m-ollama").value, 10); if(v > 0 && v < 65536){ conn.ollamaPort = v; saveConn(); } });
+  const pk = $("m-pubkey"); pk.value = store.get("vd.guide.pub", "");
+  pk.addEventListener("input", () => {
+    if(tookSecret(pk, "txt-guard")){ store.set("vd.guide.pub", ""); renderGuide(); return; }
+    const v = pk.value.replace(/[\r\n]+/g, " ").replace(/[^A-Za-z0-9+\/=@ ._\-]/g, "").trim();
+    note("txt-guard", v && !/^ssh-/.test(v) ? "A public key line starts with ssh-, for example ssh-ed25519 AAAA…" : "", "warn");
+    store.set("vd.guide.pub", v); renderGuide();
+  });
+  $("in-fix").addEventListener("input", renderFixes);
+  const untick = keep => { GUIDE_STEPS.forEach(s => { if(!keep(s)) delete guide.done[s.id]; }); store.set("vd.guide.done", guide.done); renderGuide(); };
+  $("reset-session").onclick = () => untick(s => s.when !== "session");
+  $("reset-instance").onclick = () => {
+    untick(s => s.when === "once");
+    // A new instance has a new address. One VastDeck follows keeps its own.
+    if(!conn.id && conn.host && !busy){ inv("tunnel_stop").catch(() => {}); clearConn(); $("in-line-m").value = ""; $("in-line").value = "";
+      note("txt-line-m", "Cleared the SSH address. Paste the new instance's SSH line."); }
+  };
+  confirmClick($("reset-all"), "Click again to untick all", () => untick(() => false));
+  $("btn-copy-cmd").onclick = () => { copy(lastCmd); toast("Commands copied."); };
+  GUIDE_RULES.forEach(r => $("rules").appendChild(el("li", null, r)));
+  renderFixes();
+}
 
 // ---------------------------------------------------------------- closing the window
 function showQuit(){
@@ -771,18 +1250,47 @@ function wireQuit(){
 }
 
 // ---------------------------------------------------------------- wiring
+function wireOptions(){
+  const fillSel = (id, items) => { const s = $(id); s.innerHTML = ""; items.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); }); };
+  fillSel("o-count", [1, 2, 4, 8].map(n => [String(n), String(n)]));
+  fillSel("o-ctx", [["0", "Auto"]].concat([8, 16, 32, 64, 128, 256].map(k => [String(k * 1024), k + "K"])));
+  fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
+  fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
+  fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["reliability", "Most reliable"]]);
+  const num = (id, lo, hi, d) => { const v = parseFloat($(id).value); return isFinite(v) && v >= lo && v <= hi ? v : d; };
+  const read = () => {
+    opt.count = parseInt($("o-count").value, 10) || 1;
+    opt.disk = Math.round(num("o-disk", 10, 4000, 0));
+    opt.ctx = parseInt($("o-ctx").value, 10) || 0;
+    if(!$("o-build").disabled) opt.build = $("o-build").value;
+    opt.maxDph = num("o-max", 0.01, 1000, 0);
+    opt.minDown = num("o-down", 0, 100000, 0);
+    opt.minRel = num("o-rel", 0, 100, 0);
+    opt.region = REGIONS[$("o-region").value] ? $("o-region").value : "any";
+    opt.sort = $("o-sort").value; opt.dc = $("o-dc").checked;
+    store.set("vd.opt", opt); clearOffers(); render();
+  };
+  ["o-count","o-disk","o-ctx","o-build","o-max","o-down","o-rel","o-region","o-sort","o-dc"].forEach(id => $(id).addEventListener("change", read));
+  $("btn-opt-reset").onclick = () => { Object.assign(opt, OPT0); store.set("vd.opt", opt); clearOffers(); render(); toast("Options are back to their defaults."); };
+}
 function wire(){
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
   document.querySelectorAll("[data-url]").forEach(b => b.onclick = () =>
     inv("open_url", {url: b.dataset.url}).catch(() => window.open(b.dataset.url, "_blank")));
+  wireOptions();
 
-  $("btn-save").onclick = () => { store.set("vd.pick", pick); toast("Saved. VastDeck will start with this choice."); };
+  const saveDefault = () => { savePick(); toast("Saved. VastDeck will start with this choice."); };
+  $("btn-save").onclick = saveDefault; $("btn-save-m").onclick = saveDefault;
   $("btn-launch").onclick = () => {
-    showTab("connect");
     if(!inApp){ toast("Provisioning runs inside the VastDeck app."); return; }
+    $("activity").scrollIntoView({block: "nearest"});
     guarded("Provision & launch", provision);
   };
   $("btn-cancel").onclick = () => { if(busy){ act("Cancelling…", "dim"); cancelJob(); } };
+  $("btn-model-search").onclick = searchModels;
+  $("in-model").addEventListener("keydown", e => { if(e.key === "Enter") searchModels(); });
+  $("in-model").addEventListener("input", () => { tookSecret($("in-model"), "txt-model"); });
+  $("in-gpu-filter").addEventListener("input", renderGpuList);
 
   $("btn-pc-check").onclick = refreshPc;
   $("btn-ssh-install").onclick = () => guarded("Install", async () => { act("Installing OpenSSH (Windows will ask for permission)…", "step"); const m = await inv("install_ssh"); act(m, "good"); await refreshPc(); });
@@ -806,30 +1314,32 @@ function wire(){
   confirmClick($("btn-api-forget"), "Click again to remove", () => guarded("Remove key", async () => { await inv("settings_set_key", {key: ""}); account = []; renderAccount(); await refreshApi(); }));
 
   $("btn-offers").onclick = () => guarded("Offer search", findOffers);
-  $("in-line").addEventListener("input", e => {
-    const t = e.target.value, note = $("txt-line");
-    const r = parseSshLine(t);
-    if(r){
-      note.textContent = "Read port " + r.port + " and host " + r.host + ". Now press Provision & launch, or use Prepare and Open tunnel.";
-      if(r.host === conn.host && r.port === conn.port) return;
-      if(busy){ note.textContent = "Wait for the current step to finish (or press Cancel), then paste the line again."; return; }
-      conn.wantTunnel = false; inv("tunnel_stop").catch(() => {});
-      Object.assign(conn, CONN0, {addrs:[], host: r.host, port: r.port, status:"pasted by hand", ollamaPort:11434, chatPort:8080});
-      saveConn(); renderAccount(); forgetHostKeys(); pollTunnel(); autoSync(true);
-    }else if(t.trim()){ note.textContent = "No port and host found. It should look like: ssh -p 12345 root@ssh4.vast.ai"; }
-    else{ note.textContent = ""; }
-  });
+  wireSshLine("in-line", "txt-line");
 
-  ["p-ollama","p-chat","p-local"].forEach(id => $(id).addEventListener("change", readPorts));
+  ["p-ollama","p-chat","p-local"].forEach(id => $(id).addEventListener("change", () => { readPorts(); renderConn(); }));
   $("opt-autochat").checked = store.get("vd.autochat", true);
   $("opt-autochat").onchange = () => store.set("vd.autochat", $("opt-autochat").checked);
+  // Sharing the chat with the local network: reopen an open tunnel so the change
+  // takes effect at once; otherwise it applies the next time the tunnel opens.
+  $("opt-lan").onchange = () => { const on = $("opt-lan").checked; guarded(on ? "Share chat on the network" : "Stop sharing the chat", async () => {
+    store.set("vd.lan", on); renderLan();
+    if(await inv("tunnel_status")) await openTunnel();
+    else act(on ? "The chat will be shared with your network when the tunnel opens." : "The chat is no longer shared with your network.", "dim");
+    if(!on) await removeLanRule();
+  }).then(ok => { if(!ok) renderLan(); }); };
   $("btn-i-refresh").onclick = () => guarded("Refresh", async () => { await syncAccount({adopt:true}); await refreshCredit(); pollTunnel(); });
   $("btn-i-prep").onclick = () => guarded("Prepare", async () => { await ensurePc(); await waitSsh(); await prepare(); });
+  const viaSsh = async () => { if(conn.sshOk !== conn.host + ":" + conn.port) await waitSsh(); };
   $("btn-i-health").onclick = () => guarded("Health check", async () => {
-    if(conn.sshOk !== conn.host + ":" + conn.port) await waitSsh();
-    act("Checking the instance…", "step"); const code = await runRemote("health", healthScript());
-    if(code !== 0) act("(exit code " + code + ")", "dim");
+    await viaSsh(); act("Checking the instance…", "step");
+    const code = await runRemote("health", healthScript()); if(code !== 0) act("(exit code " + code + ")", "dim");
   });
+  confirmClick($("btn-i-update"), "Click again: restarts Ollama", () => guarded("Update Ollama", async () => {
+    await viaSsh(); act("Updating Ollama on the instance. The model file stays; a loaded model is unloaded…", "step");
+    const code = await runRemote("update", updateScript());
+    if(code !== 0) throw "The update stopped with code " + code + ". Details are above and in the Log tab.";
+    act("Ollama is updated and running again. Press Prepare to load the model and check tool support.", "good");
+  }));
   $("btn-i-tunnel").onclick = () => guarded("Tunnel", async () => {
     if(await inv("tunnel_status")){ conn.wantTunnel = false; saveConn(); await inv("tunnel_stop"); act("Tunnel closed."); pollTunnel(); }
     else { await openTunnel(); }
@@ -840,15 +1350,16 @@ function wire(){
     else preempt("Stop", stopInstance);
   });
   confirmClick($("btn-i-destroy"), "Click again: deletes it", () => preempt("Destroy", destroyInstance));
-  const runCmd = () => guarded("Command", async () => {
+  const runCmd = () => { if(tookSecret($("in-cmd"), "txt-cmd")) return; note("txt-cmd", ""); guarded("Command", async () => {
     const c = $("in-cmd").value.trim(); if(!c) return;
     act("$ " + c, "step");
-    const code = await runRemote("cmd", c + "\n");
+    const code = await runRemote("cmd", c);
     if(code !== 0) act("(exit code " + code + ")", "dim"); $("in-cmd").value = "";
-  });
+  }); };
   $("btn-cmd").onclick = runCmd;
   $("in-cmd").addEventListener("keydown", e => { if(e.key === "Enter") runCmd(); });
-  wireQuit();
+  $("in-cmd").addEventListener("input", () => { tookSecret($("in-cmd"), "txt-cmd"); });
+  wireManual(); wireQuit();
 
   // Log tab
   const logPrefs = Object.assign({on:true, diag:false}, store.get("vd.log", {}));
@@ -875,17 +1386,24 @@ function showAdvisory(s){
 }
 
 async function init(){
-  render(); wire(); renderConn(); setBusyUi();
+  wire(); render(); renderConn(); setBusyUi();
   if(!inApp) return;
   T.event.listen("vd-log", e => appendLine($("log-out"), e.payload));
   T.event.listen("vd-out", e => {
     const p = e.payload, line = p.line || "";
-    const mo = /^VASTDECK_OLLAMA_PORT=(\d+)/.exec(line), mc = /^VASTDECK_CHAT_PORT=(\w+)/.exec(line), mg = /^VASTDECK_GPU=(\w+)/.exec(line);
-    if(mo){ conn.ollamaPort = parseInt(mo[1], 10); saveConn(); return; }
-    if(mc){ if(mc[1] === "none") conn.chatFound = false; else { conn.chatFound = true; conn.chatPort = parseInt(mc[1], 10) || conn.chatPort; } saveConn(); return; }
-    if(mg){ gpuFit = mg[1]; return; }
+    const mark = /^VASTDECK_([A-Z_]+)=(.*)$/.exec(line);
+    if(mark){
+      const k = mark[1], v = mark[2].trim();
+      if(k === "OLLAMA_PORT" && parseInt(v, 10) > 0){ conn.ollamaPort = parseInt(v, 10); saveConn(); }
+      else if(k === "CHAT_PORT"){ if(v === "none") conn.chatFound = false; else { conn.chatFound = true; conn.chatPort = parseInt(v, 10) || conn.chatPort; } saveConn(); }
+      else if(k === "GPU") gpuFit = v;
+      else if(k === "TOOLS") tools = v;
+      else if(k === "OLLAMA_VERSION") ollamaVer = v;
+      return;
+    }
     if(line === "VASTDECK_READY") return;
     if(p.replace) actProgress(line); else act(line, p.err && p.id === "tunnel" ? "err" : "");
+    hintFor(line);
   });
   T.event.listen("vd-done", e => { const w = waiters[e.payload.id]; if(w){ delete waiters[e.payload.id]; w(e.payload.code); } });
   T.event.listen("vd-close-asked", showQuit);
@@ -898,10 +1416,11 @@ async function init(){
       if (specs && specs.recommend_lite) showAdvisory(specs);
     }
   } catch (e) { /* not in app context */ }
-  // Pick up where the last session left off: instance status first, then the tunnel.
+  // Pick up where the last session left off: this PC, instance status, then the tunnel.
   // Not awaited: a slow or unreachable Vast must not hold up the rest of the start.
   setInterval(pollTunnel, 10000);
   setInterval(tick, 60000);
+  refreshPc();
   autoSync(true).then(pollTunnel, pollTunnel);
 }
 init();
