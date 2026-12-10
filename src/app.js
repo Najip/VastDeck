@@ -1312,7 +1312,7 @@ const forOs = x => !x.os || x.os.includes(guideOs());
 const OPTIONAL = new Set(["keyOpt"]);
 const WHEN = {once:"one time", instance:"each new instance", session:"each session"};
 const NEEDS = {sshPort:["the SSH line", "in-line-m"], sshHost:["the SSH line", "in-line-m"], pubKey:["the public SSH key", "m-pubkey"],
-               ollamaPort:["the Ollama port", "m-ollama"], model:["a model", null]};
+               ollamaPort:["the Ollama port", "m-ollama"], model:["a model", null], webHost:["the web address", "m-web"]};
 const manualPub = () => (store.get("vd.guide.pub", "") || pubkey || "").trim();
 function guideValues(){
   const p = mplan || computePlan(pick.stack);
@@ -1322,7 +1322,10 @@ function guideValues(){
   const keyOpt = !own || o === "android" ? "" : o === "windows" ? ' -i "$env:USERPROFILE\\.ssh\\vastdeck_ed25519"' : " -i ~/.ssh/vastdeck_ed25519";
   return {model: p.id || "", ctx: String(p.ctx), disk: String(p.disk), need: String(Math.round(p.need)), kv: p.g.opt.kv, gpuName: p.g.name, count: String(p.n),
           sshPort: conn.port ? String(conn.port) : "", sshHost: conn.host || "", ollamaPort: conn.ollamaPort ? String(conn.ollamaPort) : "",
-          pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : "", keyOpt};
+          pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : "", keyOpt,
+          // Part D: the chat on this device (part C's app on a PC, the instance's
+          // own chat through the tunnel on a phone), and the address it gets.
+          webPort: o === "android" ? "8080" : "3000", webHost: store.get("vd.guide.web", "")};
 }
 // Writes text into `node`: {name} becomes the value (marked when missing) and
 // `text` becomes code. Returns the names of the values that are still missing.
@@ -1426,6 +1429,14 @@ function wireManual(){
     const v = pk.value.replace(/[\r\n]+/g, " ").replace(/[^A-Za-z0-9+\/=@ ._\-]/g, "").trim();
     note("txt-guard", v && !/^ssh-/.test(v) ? "A public key line starts with ssh-, for example ssh-ed25519 AAAA…" : "", "warn");
     store.set("vd.guide.pub", v); renderGuide();
+  });
+  // Part D's address: a host name only (a pasted https://… link is trimmed to it).
+  const wh = $("m-web"); wh.value = store.get("vd.guide.web", "");
+  wh.addEventListener("input", () => {
+    if(tookSecret(wh, "txt-web-m")){ store.set("vd.guide.web", ""); renderGuide(); return; }
+    const v = wh.value.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[\/?#].*$/, "").replace(/[^a-z0-9.\-]/g, "");
+    note("txt-web-m", v && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v) ? "A web address looks like chat.your-domain.com." : "", "warn");
+    store.set("vd.guide.web", v); renderGuide();
   });
   $("in-fix").addEventListener("input", renderFixes);
   const untick = keep => { GUIDE_STEPS.forEach(s => { if(!keep(s)) delete guide.done[s.id]; }); store.set("vd.guide.done", guide.done); renderGuide(); };

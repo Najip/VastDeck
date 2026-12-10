@@ -501,8 +501,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const t = await open(browser, {});
     await t.page.click('[data-tab="manual"]');
     const nSteps = () => t.page.locator('#steps .gstep').count();
-    ok((await nSteps()) === 15, 'full setup shows 15 steps for the Ollama stack: ' + await nSteps());
-    ok((await t.text('prog')) === '0 of 15 steps done', 'progress starts at zero');
+    ok((await nSteps()) === 18, 'full setup shows 18 steps for the Ollama stack: ' + await nSteps());
+    ok((await t.text('prog')) === '0 of 18 steps done', 'progress starts at zero');
     const layout = () => t.page.evaluate(() => { const l = document.querySelector('.cols.manual > .col:first-child').getBoundingClientRect(),
       g = document.getElementById('guide-col'), r = g.getBoundingClientRect();
       return {left: Math.round(l.bottom), guide: Math.round(r.bottom), inner: g.scrollHeight > g.clientHeight + 100, overflow: getComputedStyle(g).overflowY}; });
@@ -540,29 +540,43 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok((await tunnel.locator('pre').innerText()) === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'with a key of your own the tunnel command names no key file');
     await t.page.fill('#m-pubkey', '-----BEGIN OPENSSH PRIVATE KEY----- abc');
     ok((await t.page.inputValue('#m-pubkey')) === '' && /looks like a key or token/.test(await t.text('txt-guard')), 'a private key is cleared at once');
+    // part D: the chat on the web, by hand
+    const d1 = t.page.locator('#steps .gstep', {hasText: 'Install cloudflared'});
+    ok((await d1.locator('pre').innerText()) === 'winget install --id Cloudflare.cloudflared', 'part D installs cloudflared with winget');
+    const d2 = t.page.locator('#steps .gstep', {hasText: 'Your own address: set it up'});
+    await d2.locator('.copy').click();
+    ok((await d2.locator('.status').innerText()) === 'Fill in the web address first' && await t.page.evaluate(() => document.activeElement.id === 'm-web'), 'the own address waits for its web address');
+    await t.page.fill('#m-web', 'https://Chat.Example.com/');
+    ok((await d2.locator('pre').innerText()).endsWith('cloudflared tunnel route dns vastdeck-chat chat.example.com'), 'a pasted link is trimmed to its host name and filled in');
+    const d3 = await t.page.locator('#steps .gstep', {hasText: 'Put the chat on the web'}).locator('pre').allInnerTexts();
+    ok(d3[0] === 'cloudflared tunnel --url http://127.0.0.1:3000' && d3[1] === 'cloudflared tunnel run --url http://127.0.0.1:3000 vastdeck-chat',
+       'the quick link and the own address lead to the chat app on port 3000: ' + d3.join(' | '));
+    ok(/https:\/\/chat\.example\.com/.test(await t.page.locator('#steps .gstep', {hasText: 'Put the chat on the web'}).innerText()), 'and say where the chat is then');
+    await t.page.fill('#m-web', 'cfut_abcdefghijklmnopqrstuvwxyz0123456789');
+    ok((await t.page.inputValue('#m-web')) === '' && /looks like a key or token/.test(await t.text('txt-web-m')), 'a token pasted as the address is cleared at once');
     // ticks, views, resets
     await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('.tick input').check();
     await t.page.locator('#steps .gstep', {hasText: 'Rent the instance'}).locator('.tick input').check();
-    ok((await t.text('prog')) === '2 of 15 steps done', 'ticks are counted');
+    ok((await t.text('prog')) === '2 of 18 steps done', 'ticks are counted');
     await t.page.locator('#seg-view button', {hasText: 'Daily session'}).click();
-    ok((await nSteps()) === 6 && (await t.text('prog')) === '1 of 6 steps done', 'Daily session shows the 6 session steps (with starting Open WebUI)');
+    ok((await nSteps()) === 7 && (await t.text('prog')) === '1 of 7 steps done', 'Daily session shows the 7 session steps (with starting Open WebUI and the web)');
     await t.page.locator('#seg-view button', {hasText: 'New instance'}).click();
-    ok((await nSteps()) === 12, 'New instance hides the one-time steps: ' + await nSteps());
+    ok((await nSteps()) === 13, 'New instance hides the one-time steps: ' + await nSteps());
     await t.page.click('#reset-session');
-    ok((await t.text('prog')) === '1 of 12 steps done', 'Untick session steps keeps the instance ticks');
+    ok((await t.text('prog')) === '1 of 13 steps done', 'Untick session steps keeps the instance ticks');
     await t.page.click('#reset-instance');
-    ok((await t.text('prog')) === '0 of 12 steps done' && (await t.page.inputValue('#m-addr')) === '', 'Reset for a new instance unticks and clears the pasted address');
+    ok((await t.text('prog')) === '0 of 13 steps done' && (await t.page.inputValue('#m-addr')) === '', 'Reset for a new instance unticks and clears the pasted address');
     await t.page.locator('#seg-view button', {hasText: 'Full setup'}).click();
     // vLLM stack
     await t.page.locator('#seg-stack button', {hasText: 'vLLM'}).click();
-    ok((await nSteps()) === 13 && (await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).count()) === 1, 'vLLM swaps the Ollama steps for its own: ' + await nSteps());
+    ok((await nSteps()) === 16 && (await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).count()) === 1, 'vLLM swaps the Ollama steps for its own: ' + await nSteps());
     ok((await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).locator('pre').innerText()).startsWith('vllm serve OBLITERATUS/Qwen4-35B-A3B-OBLITERATED'), 'vLLM command filled in');
     ok((await t.text('cmd')).startsWith('vllm serve') && (await t.page.locator('#plan .row').first().innerText()).includes('safetensors'), 'plan card follows the stack');
     await t.page.click('#btn-copy-cmd'); ok((await t.page.locator('#toast').innerText()) === 'Commands copied.', 'Copy commands works');
     await t.page.locator('#seg-stack button', {hasText: 'Ollama'}).click();
     // fixes and rules
     let fixes = await t.page.locator('#fixes .fix').allInnerTexts();
-    ok(fixes.length === 16 && (await t.page.locator('#rules li').count()) === 5, 'fixes and safety rules are listed: ' + fixes.length);
+    ok(fixes.length === 20 && (await t.page.locator('#rules li').count()) === 5, 'fixes and safety rules are listed: ' + fixes.length);
     ok(fixes.some(x => /The term 'ssh' is not recognized/.test(x)) && !fixes.some(x => /docker/i.test(x)), 'Windows gets PowerShell fixes and no Docker ones');
     await t.page.fill('#in-fix', 'tools');
     const fx = await t.page.locator('#fixes .fix').allInnerTexts();
@@ -590,15 +604,21 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
       const fixes = (await t.page.locator('#fixes .fix').allInnerTexts()).join(' | ');
       if(osName === "android"){
         ok(cmd === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:11434 -L 8080:localhost:8080' && where === label, osName + ': Termux tunnel also reaches the instance chat: ' + cmd);
-        ok(partC === 0 && steps === 12, osName + ': no "chat app on your own PC" part: ' + steps + ' steps');
+        ok(partC === 0 && steps === 15, osName + ': no "chat app on your own PC" part: ' + steps + ' steps');
         ok(/pkg install openssh/.test(fixes) && !/docker|PowerShell|uv tool/i.test(fixes), osName + ': Termux fixes only');
       }else{
         ok(cmd === 'ssh -i ~/.ssh/vastdeck_ed25519 -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:11434' && where === label, osName + ': ' + where + ': ' + cmd);
-        ok(test === 'curl -s http://localhost:11434/api/tags' && partC === 1 && steps === 15, osName + ': plain curl and its own part C');
+        ok(test === 'curl -s http://localhost:11434/api/tags' && partC === 1 && steps === 18, osName + ': plain curl and its own part C');
         const c = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).innerText();
         if(osName === "linux") ok(/docker run/.test(c) && /-e HOST=127\.0\.0\.1 -e PORT=3000/.test(c) && /docker API/.test(fixes) && !/PowerShell/.test(fixes), 'linux: Open WebUI in Docker on port 3000, Docker fixes');
         else ok(/uv tool install --python 3\.11 open-webui/.test(c) && /--port 3000/.test(c) && !/docker/i.test(c + fixes), 'macos: Open WebUI through uv, no Docker');
       }
+      // part D: cloudflared installed the system's own way, serving the chat on this device
+      const cfd = await t.page.locator('#steps .gstep', {hasText: 'Install cloudflared'}).locator('pre').innerText();
+      const web = await t.page.locator('#steps .gstep', {hasText: 'Put the chat on the web'}).locator('pre').first().innerText();
+      const how = {linux: /cloudflared-linux-amd64\.deb\nsudo dpkg -i cloudflared\.deb$/, macos: /^brew install cloudflared$/, android: /^pkg install cloudflared$/}[osName];
+      ok(how.test(cfd) && web === 'cloudflared tunnel --url http://127.0.0.1:' + (osName === 'android' ? 8080 : 3000),
+         osName + ': part D: ' + cfd.split('\n').pop() + ' | ' + web);
       ok(t.errors.length === 0, osName + ': no page errors ' + t.errors.join(' | '));
       await t.ctx.close();
     }

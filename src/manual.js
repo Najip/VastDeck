@@ -23,7 +23,8 @@ const GUIDE_WHERE = {
 const GUIDE_PARTS = [
   {key:"a", title:"Rent and prepare the GPU", text:"Repeat for every new instance. A destroyed instance loses its model and its SSH setup."},
   {key:"b", title:"Run a session", text:"The short loop for every day you use it."},
-  {key:"c", title:"Chat app on your own PC", text:"Optional. Keeps chats, settings and any tokens on your PC; the rented machine then runs only the model. Open WebUI runs on port 3000 here, so it never clashes with VastDeck's own tunnel on 8080."}
+  {key:"c", title:"Chat app on your own PC", text:"Optional. Keeps chats, settings and any tokens on your PC; the rented machine then runs only the model. Open WebUI runs on port 3000 here, so it never clashes with VastDeck's own tunnel on 8080."},
+  {key:"d", title:"The chat on the web", text:"Optional. Puts the chat on the internet through Cloudflare, with cloudflared running on this device (never on the rented machine). Make your own account in the chat first: the first account made in it becomes its administrator. On the Deck tab, card 6 does all of this by itself."}
 ];
 
 // `when`: "once" (one time), "instance" (each new instance) or "session" (each session).
@@ -210,7 +211,37 @@ fi`},
       ["Context Length", "`{ctx}`"],
       ["Function Calling", "`Native`. Tools and memory need this."],
       ["Think / Reasoning", "Off. Turn it on only for hard problems."]]},
-    {note:"The tunnel (step B2) must be running, or the model list stays empty."}]}
+    {note:"The tunnel (step B2) must be running, or the model list stays empty."}]},
+
+  // Part D: the chat on the web through cloudflared on this device. {webPort} is
+  // the chat on this device: the chat app from part C on a PC, the instance's
+  // own chat (brought by the tunnel) on a phone.
+  {id:"d1", part:"d", when:"once", title:"Install cloudflared", body:[
+    {where:"pc", cmd:{
+      windows:"winget install --id Cloudflare.cloudflared",
+      macos:"brew install cloudflared",
+      linux:"curl -fsSLo cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb\nsudo dpkg -i cloudflared.deb",
+      android:"pkg install cloudflared"}},
+    {os:["windows"], note:"Open a new PowerShell window afterwards, so it finds cloudflared."},
+    {os:["macos"], note:"This uses Homebrew (brew.sh)."},
+    {os:["linux"], note:"For Debian and Ubuntu on an x64 PC. Cloudflare's downloads page has the package for other systems."},
+    {note:"An email list (step D3) needs cloudflared 2026.9.2 or newer; `cloudflared --version` shows yours."}]},
+
+  {id:"d2", part:"d", when:"once", title:"Your own address: set it up", body:[
+    {p:"Only for an address on your own domain, which needs the domain in a Cloudflare account. The login opens Cloudflare in the browser (in Termux, open the link it prints): pick the domain there."},
+    {where:"pc", cmd:"cloudflared tunnel login\ncloudflared tunnel create vastdeck-chat\ncloudflared tunnel route dns vastdeck-chat {webHost}"},
+    {note:"The tunnel's key file stays in the .cloudflared folder in your home folder: keep it private. A name that is already in use in Cloudflare is not replaced."}]},
+
+  {id:"d3", part:"d", when:"session", title:"Put the chat on the web", body:[
+    {p:"Either a quick link, which needs no account:"},
+    {where:"pc", cmd:"cloudflared tunnel --url http://127.0.0.1:{webPort}"},
+    {expect:"a random `https://….trycloudflare.com` address. It changes every time and is meant for trying things out."},
+    {note:"To let only certain people in, add `--allowed-mail you@example.com` (several: separated by commas). Cloudflare then asks each visitor for a code sent to one of those addresses."},
+    {p:"Or your own address from step D2:"},
+    {where:"pc", cmd:"cloudflared tunnel run --url http://127.0.0.1:{webPort} vastdeck-chat"},
+    {expect:"`Registered tunnel connection`, four times. The chat is then at https://{webHost}."},
+    {note:{android:"Port 8080 is the instance's own chat, which the tunnel (step B2) brings to this phone. Ctrl+C takes it off the web.",
+           other:"Port 3000 is the chat app from part C. Ctrl+C takes it off the web."}}]}
 ];
 
 // `match` marks fixes VastDeck can recognise in what the instance or ssh prints;
@@ -261,7 +292,16 @@ const GUIDE_FIXES = [
   {os:["linux"], err:"permission denied while trying to connect to the docker API", when:"on your PC",
    fix:"Your user is not in the docker group yet: `sudo usermod -aG docker $USER`, then `newgrp docker`."},
   {os:["linux"], err:"Conflict. The container name \"/open-webui\" is already in use", when:"docker run",
-   fix:"The container already exists. The block in step C2 checks first and starts the existing one."}
+   fix:"The container already exists. The block in step C2 checks first and starts the existing one."},
+  {os:["windows"], err:"cloudflared : The term 'cloudflared' is not recognized", when:"PowerShell, part D",
+   fix:"PowerShell has not read the new PATH yet. Close the window and open a new one."},
+  {err:"An A, AAAA, or CNAME record with that host already exists", when:"step D2, route dns",
+   fix:"That name is already used in your domain's DNS at Cloudflare. Pick another name under Your values, or delete that record in Cloudflare first."},
+  {err:"Error 1033 on the web address", when:"browser, part D",
+   fix:"cloudflared is not running for that address. Run the own-address command in step D3 again and leave its window open."},
+  {err:"Bad gateway (502) on the web address", when:"browser, part D",
+   fix:{android:"cloudflared runs, but nothing answers on port 8080 here. Open the tunnel first (step B2).",
+        other:"cloudflared runs, but nothing answers on port 3000 here. Start the chat app first (part C)."}}
 ];
 
 const GUIDE_RULES = [

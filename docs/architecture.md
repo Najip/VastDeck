@@ -166,6 +166,13 @@ the PC is set up without WSL (Open WebUI through uv on Windows and macOS, Docker
 Linux, on port 3000 so it never clashes with the tunnel's 8080). Steps, items and
 fixes that only apply to some systems say so in `manual.js`.
 
+Part D puts the chat on the web by hand, with cloudflared on this device (winget,
+Homebrew, Cloudflare's .deb or Termux's package): a quick link, optionally for listed
+email addresses, or an address on the user's own domain through `cloudflared tunnel
+login`, `create` and `route dns`. It serves the chat app from part C (port 3000) on a
+PC and the instance's own chat through the tunnel (8080) on a phone. No command
+holds a token: the login keeps its key file in the user's `.cloudflared` folder.
+
 ## Android module
 
 On Android VastDeck is a root module for KernelSU, APatch or Magisk (`android/`;
