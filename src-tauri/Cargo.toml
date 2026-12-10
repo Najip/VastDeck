@@ -1,0 +1,32 @@
+[package]
+name = "vastdeck"
+version = "0.1.0"
+description = "GUI controller for renting a Vast.ai GPU and running your own Qwen chat"
+authors = ["Najip Ali Munajat"]
+license = "MIT"
+repository = "https://github.com/Najip/VastDeck"
+edition = "2021"
+rust-version = "1.77.2"
+
+# A lib target is required so the same code builds for desktop and Android (mobile
+# entry point lives in run()). main.rs just calls vastdeck_lib::run().
+[lib]
+name = "vastdeck_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Small binary for low-spec machines.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
