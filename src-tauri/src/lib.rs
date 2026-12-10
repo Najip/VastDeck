@@ -1,10 +1,16 @@
 use serde::Serialize;
 use sysinfo::System;
 
+// Edition is fixed at build time: the Full build is compiled with --features full,
+// the default (no features) build is Lite. The UI reads this so it labels itself
+// correctly and only the Full edition shows the "use Lite" advisory.
+const EDITION: &str = if cfg!(feature = "full") { "Full" } else { "Lite" };
+
 #[derive(Serialize)]
 struct AppInfo {
     name: &'static str,
     version: &'static str,
+    edition: &'static str,
 }
 
 #[derive(Serialize)]
@@ -17,7 +23,7 @@ struct Specs {
 
 #[tauri::command]
 fn app_info() -> AppInfo {
-    AppInfo { name: "VastDeck", version: env!("CARGO_PKG_VERSION") }
+    AppInfo { name: "VastDeck", version: env!("CARGO_PKG_VERSION"), edition: EDITION }
 }
 
 // Reads cores + RAM so the UI can suggest the Lite edition on a weak machine.
@@ -42,7 +48,7 @@ fn detect_specs() -> Specs {
 //   open_tunnel / close_tunnel  (SSH from the user's own shell)
 //   vast_list / vast_create / vast_destroy  (Vast.ai API)
 //   check_deps / install_dep    (dependency doctor: winget / apt / brew)
-//   launch_chat / fetch_catalog
+//   launch_chat / fetch_catalog / save_profile / list_profiles
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()

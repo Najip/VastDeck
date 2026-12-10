@@ -44,21 +44,26 @@
   .cmd .flag{color:var(--accent)} .cmd .str{color:var(--accent2)}
   .foot{display:flex;gap:10px;margin-top:16px}
   .btn{flex:1;text-align:center;padding:11px;border-radius:10px;font-size:13.5px;font-weight:600;
-    border:1px solid var(--border);cursor:pointer}
+    border:1px solid var(--border);cursor:pointer;user-select:none}
   .btn.primary{background:linear-gradient(135deg,var(--accent),#6a63ff);color:#fff;border:0}
   .btn.ghost{background:transparent;color:var(--txt)}
+  .btn:active{transform:translateY(1px)}
   .edtag{margin-left:auto;font-size:11px;color:var(--muted)}
   .note{color:var(--muted);font-size:11.5px;margin-top:16px;text-align:center}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);
+    background:#161c2b;border:1px solid var(--border);color:var(--txt);
+    padding:10px 16px;border-radius:10px;font-size:12.5px;max-width:560px;
+    box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;
+    transition:opacity .2s;z-index:50}
+  .toast.show{opacity:1}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div class="logo">V</div>
-    <div>
-      <h1>VastDeck</h1>
-    </div>
-    <div class="edtag" id="edtag">Full edition</div>
+    <div><h1>VastDeck</h1></div>
+    <div class="edtag" id="edtag"></div>
   </header>
   <div class="tag">Rent a GPU, run your own Qwen chat — point, click, connect.</div>
 
@@ -67,8 +72,7 @@
       <h2>Choose</h2>
       <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
       <div class="field"><label>GPU</label><div class="seg" id="seg-gpu"></div></div>
-      <div class="field"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
-      <div class="field" style="margin-bottom:0"><label>Edition</label><div class="seg" id="seg-ed"></div></div>
+      <div class="field" style="margin-bottom:0"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
     </section>
 
     <section class="card plan">
@@ -76,13 +80,14 @@
       <div id="plan"></div>
       <div class="cmd" id="cmd"></div>
       <div class="foot">
-        <div class="btn primary">Provision &amp; launch</div>
-        <div class="btn ghost">Save profile</div>
+        <div class="btn primary" id="btn-launch">Provision &amp; launch</div>
+        <div class="btn ghost" id="btn-save">Save profile</div>
       </div>
     </section>
   </div>
   <div class="note">Orchestration only — no bundled engine. Engines, frontends and models are credited to their owners.</div>
 </div>
+<div class="toast" id="toast"></div>
 
 <script>
 // Mirrors catalog.json so the UI runs standalone; the app also pulls the live
@@ -99,11 +104,12 @@ const CAT = {
     {key:"h200",name:"H200",vram:141,arch:"hopper",cost:"3.30–4.80",fp4:false,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp8"}},
     {key:"b200",name:"B200",vram:180,arch:"blackwell",cost:"7.50–10.00",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp4"}}
   ],
-  stacks:[{key:"ollama",name:"Ollama"},{key:"vllm",name:"vLLM"}],
-  eds:[{key:"lite",name:"Lite"},{key:"full",name:"Full"}]
+  stacks:[{key:"ollama",name:"Ollama"},{key:"vllm",name:"vLLM"}]
 };
-const state={model:"q4",gpu:"pro6000",stack:"vllm",ed:"full"};
+const state={model:"q4",gpu:"pro6000",stack:"vllm"};
+let lastCmd="";
 const $=id=>document.getElementById(id);
+
 function seg(elId,items,sel,on){
   const el=$(elId); el.innerHTML="";
   items.forEach(it=>{const b=document.createElement("button");
@@ -111,16 +117,16 @@ function seg(elId,items,sel,on){
     b.onclick=()=>on(it.key); el.appendChild(b);});
 }
 function roundUp10(n){return Math.ceil(n/10)*10;}
+
 function render(){
   const m=CAT.models.find(x=>x.key===state.model),
         g=CAT.gpus.find(x=>x.key===state.gpu),
-        s=state.stack, ed=state.ed;
+        s=state.stack;
   const prec=g.opt.prec, size=m.sizeGB[prec]||m.sizeGB.fp8;
   const ctx=Math.min(m.defaultCtx,g.opt.maxCtx);
   const disk=Math.max(40, roundUp10(size+15));
   const id = s==="vllm"?m.vllm:m.ollama;
   const kctx=(ctx/1024)+"K";
-  $("edtag").textContent=(ed==="full"?"Full":"Lite")+" edition";
   $("plan").innerHTML=`
     <div class="row"><span class="k">Model</span><span class="v">${m.name}<span class="pill">${s==="vllm"?"safetensors":"GGUF"}</span></span></div>
     <div class="row"><span class="k">Context (num_ctx)</span><span class="v">${ctx.toLocaleString()} <span class="pill">${kctx}</span></span></div>
@@ -131,12 +137,17 @@ function render(){
     <div class="row"><span class="k">Est. cost</span><span class="v">$${g.cost}/hr</span></div>`;
   const c=$("cmd");
   if(s==="vllm"){
+    const parts=["vllm serve "+id,"  --max-model-len "+ctx];
+    if(prec==="fp4") parts.push("  --quantization modelopt_fp4");
+    parts.push("  --gpu-memory-utilization "+g.opt.mem,"  --kv-cache-dtype fp8");
+    lastCmd=parts.join("\n");
     c.innerHTML=`<span class="flag">vllm</span> serve <span class="str">${id}</span>`+
       `\n  <span class="flag">--max-model-len</span> ${ctx}`+
       (prec==="fp4"?`\n  <span class="flag">--quantization</span> modelopt_fp4`:"")+
       `\n  <span class="flag">--gpu-memory-utilization</span> ${g.opt.mem}`+
       `\n  <span class="flag">--kv-cache-dtype</span> fp8`;
   }else{
+    lastCmd="OLLAMA_KV_CACHE_TYPE="+g.opt.kv+" ollama serve\nollama run "+id+"\n  -- /set parameter num_ctx "+ctx;
     c.innerHTML=`<span class="flag">OLLAMA_KV_CACHE_TYPE</span>=<span class="str">${g.opt.kv}</span> ollama serve`+
       `\n<span class="flag">ollama</span> run <span class="str">${id}</span>`+
       `\n  <span class="flag">--</span> /set parameter num_ctx ${ctx}`;
@@ -144,30 +155,50 @@ function render(){
   seg("seg-model",CAT.models,state.model,k=>{state.model=k;render();});
   seg("seg-gpu",CAT.gpus,state.gpu,k=>{state.gpu=k;render();});
   seg("seg-stack",CAT.stacks,state.stack,k=>{state.stack=k;render();});
-  seg("seg-ed",CAT.eds,state.ed,k=>{state.ed=k;render();});
 }
 render();
-</script>
-<script>
-// Spec-check advisory (in-app only): suggest Lite on a weak machine, never block.
-(async function () {
-  if (!window.__TAURI__) return;
-  try {
-    const s = await window.__TAURI__.core.invoke("detect_specs");
-    if (!s || !s.recommend_lite) return;
-    const bar = document.createElement("div");
-    bar.style.cssText = "display:flex;gap:10px;align-items:center;margin:0 0 16px;" +
-      "padding:10px 14px;background:#2a2410;border:1px solid #6b5a1f;border-radius:10px;" +
-      "color:#f0d9a0;font-size:12.5px";
-    bar.innerHTML =
-      '<span style="flex:1">This PC (' + s.ram_gb + ' GB RAM) runs <b>VastDeck Lite</b> more smoothly.</span>' +
-      '<a href="https://github.com/Najip/VastDeck/releases" style="color:#9fd0ff;text-decoration:none;font-weight:600">Get Lite</a>' +
-      '<span id="vd-dismiss" style="cursor:pointer;color:#8b93a7">Continue</span>';
-    const wrap = document.querySelector(".wrap");
-    wrap.insertBefore(bar, wrap.children[2]);
-    bar.querySelector("#vd-dismiss").onclick = () => bar.remove();
-  } catch (e) { /* not in app context */ }
+
+let toastTimer;
+function toast(msg){
+  const t=$("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("show"),3400);
+}
+function copy(text){
+  try{ if(navigator.clipboard){ navigator.clipboard.writeText(text); return; } }catch(e){}
+  const ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta);
+  ta.select(); try{document.execCommand("copy");}catch(e){} ta.remove();
+}
+$("btn-launch").onclick=()=>{
+  copy(lastCmd);
+  toast("Serve command copied. One-click provisioning is coming — for now paste it into your instance shell.");
+};
+$("btn-save").onclick=()=>{ toast("Saving profiles arrives with the backend step."); };
+
+// In-app only: label the real edition and show the Lite advisory on Full only.
+(async function init(){
+  if(!window.__TAURI__) return;
+  try{
+    const info = await window.__TAURI__.core.invoke("app_info");
+    if(info && info.edition){
+      $("edtag").textContent = info.edition + " edition";
+      if(info.edition === "Full"){
+        const s = await window.__TAURI__.core.invoke("detect_specs");
+        if(s && s.recommend_lite) showAdvisory(s);
+      }
+    }
+  }catch(e){ /* not in app context */ }
 })();
+function showAdvisory(s){
+  const bar=document.createElement("div");
+  bar.style.cssText="display:flex;gap:10px;align-items:center;margin:0 0 16px;padding:10px 14px;"+
+    "background:#2a2410;border:1px solid #6b5a1f;border-radius:10px;color:#f0d9a0;font-size:12.5px";
+  bar.innerHTML='<span style="flex:1">This PC ('+s.ram_gb+' GB RAM) runs <b>VastDeck Lite</b> more smoothly.</span>'+
+    '<a href="https://github.com/Najip/VastDeck/releases" style="color:#9fd0ff;text-decoration:none;font-weight:600">Get Lite</a>'+
+    '<span id="vd-dismiss" style="cursor:pointer;color:#8b93a7">Continue</span>';
+  const wrap=document.querySelector(".wrap");
+  wrap.insertBefore(bar, wrap.children[2]);
+  bar.querySelector("#vd-dismiss").onclick=()=>bar.remove();
+}
 </script>
 </body>
 </html>

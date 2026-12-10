@@ -25,6 +25,10 @@ sysinfo = "0.33"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[features]
+# Full is the superset build; default (no features) is Lite.
+full = []
+
 # Small binary for low-spec machines.
 [profile.release]
 opt-level = "s"
