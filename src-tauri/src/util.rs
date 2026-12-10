@@ -581,22 +581,41 @@ pub fn url_ok_to_open(url: &str) -> bool {
 }
 
 /// The GKI kernel family ("KMI") of a kernel release string, for example
-/// "6.1.118-android14-11-g8f1a2b3c4d5e" gives "android14-6.1". None for kernels
-/// that are not GKI (no "-androidNN-" part) or that VastDeck does not support.
+/// The kernel families whose kernel part may fit this kernel release, in the order
+/// to try them: those made for its version ("6.1" of "6.1.176-..."), the Android
+/// branch it names first ("android14" in "6.1.118-android14-11-g..."). The kernel
+/// part itself decides (android/kmi/match.h); a kernel built under a name of its
+/// own ("6.1.176-Najip") names no branch, so there its version decides. `have`
+/// lists the families present; only those CI builds count.
 #[cfg(any(feature = "cli", test))]
-pub fn gki_kmi(release: &str) -> Option<String> {
-    // The same list CI builds the kernel part for.
+pub fn gki_candidates(release: &str, have: &[String]) -> Vec<String> {
     const FAMILIES: &str = include_str!("../../android/kmi/families");
-    let mut parts = release.trim().split('-');
-    let ver = parts.next()?;
-    let mut nums = ver.split('.');
-    let (major, minor) = (nums.next()?, nums.next()?);
-    if major.is_empty() || minor.is_empty() || !major.chars().chain(minor.chars()).all(|c| c.is_ascii_digit()) {
-        return None;
+    let rel = release.trim();
+    let mut nums = rel.split('.');
+    let (Some(major), Some(minor)) = (nums.next(), nums.next()) else { return Vec::new() };
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let ver = format!("{major}.{minor}");
+    if !digits(major) || !digits(minor) || !rel.strip_prefix(&ver).is_some_and(|r| r.starts_with('.')) {
+        return Vec::new();
     }
-    let android = parts.find(|p| p.strip_prefix("android").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))?;
-    let kmi = format!("{android}-{major}.{minor}");
-    FAMILIES.lines().any(|line| line.trim() == kmi).then_some(kmi)
+    let parts: Vec<&str> = rel.split('-').collect();
+    let branch = (1..parts.len().saturating_sub(1))
+        .map(|i| parts[i])
+        .find(|p| p.strip_prefix("android").is_some_and(digits))
+        .map(|b| format!("{b}-"));
+    let suffix = format!("-{ver}");
+    let mut out: Vec<String> = have
+        .iter()
+        .filter(|h| h.ends_with(&suffix) && FAMILIES.lines().any(|line| line.trim() == h.as_str()))
+        .cloned()
+        .collect();
+    // The family the release names first, then the newest branch first.
+    out.sort_by(|a, b| {
+        let named = |f: &String| branch.as_deref().is_some_and(|br| f.starts_with(br));
+        named(b).cmp(&named(a)).then(b.cmp(a))
+    });
+    out.dedup();
+    out
 }
 
 /// Decodes standard base64 (with or without padding). The WebUI hands its
@@ -1319,24 +1338,33 @@ mod tests {
 
     #[test]
     fn gki_kernel_families() {
-        assert_eq!(gki_kmi("6.1.118-android14-11-g8f1a2b3c4d5e").as_deref(), Some("android14-6.1"));
-        assert_eq!(gki_kmi("5.10.209-android12-9-00001-gabcdef").as_deref(), Some("android12-5.10"));
-        assert_eq!(gki_kmi("5.15.149-android13-8-gdeadbeef-ab12345").as_deref(), Some("android13-5.15"));
-        assert_eq!(gki_kmi("6.6.50-android15-8-g1-4k").as_deref(), Some("android15-6.6"));
-        assert_eq!(gki_kmi("6.12.23-android16-5-gabc").as_deref(), Some("android16-6.12"));
-        assert_eq!(gki_kmi("6.18.2-android17-0-gabc\n").as_deref(), Some("android17-6.18"));
-        // every family in android/kmi/families is well formed and recognised
-        for family in include_str!("../../android/kmi/families").lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let have: Vec<String> = include_str!("../../android/kmi/families")
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+            .collect();
+        let c = |r: &str| gki_candidates(r, &have);
+        assert_eq!(c("6.1.118-android14-11-g8f1a2b3c4d5e"), ["android14-6.1"]);
+        assert_eq!(c("5.10.209-android12-9-00001-gabcdef"), ["android12-5.10", "android13-5.10"]);
+        assert_eq!(c("5.10.209-android13-4-gabc"), ["android13-5.10", "android12-5.10"]);
+        assert_eq!(c("5.15.149-android13-8-gdeadbeef-ab12345"), ["android13-5.15", "android14-5.15"]);
+        assert_eq!(c("6.6.50-android15-8-g1-4k"), ["android15-6.6"]);
+        assert_eq!(c("6.12.23-android16-5-gabc"), ["android16-6.12"]);
+        assert_eq!(c("6.18.2-android17-0-gabc\n"), ["android17-6.18"]);
+        // a kernel built under a name of its own: its version picks the parts to try
+        assert_eq!(c("6.1.176-Najip\n"), ["android14-6.1"]);
+        assert_eq!(c("5.10.236-perf"), ["android13-5.10", "android12-5.10"]);
+        // every family in android/kmi/families is found first for its own kernels
+        for family in &have {
             let (android, ver) = family.split_once('-').expect(family);
-            assert_eq!(gki_kmi(&format!("{ver}.1-{android}-0-gabc")).as_deref(), Some(family));
+            assert_eq!(c(&format!("{ver}.1-{android}-0-gabc"))[0], *family);
         }
-        // not GKI, or not a supported family
-        assert_eq!(gki_kmi("4.19.191-26062022"), None);
-        assert_eq!(gki_kmi("4.14.186-perf+"), None);
-        assert_eq!(gki_kmi("5.4.210-qgki-g123"), None);
-        assert_eq!(gki_kmi("5.10.100-android11-x"), None);
-        assert_eq!(gki_kmi("6.1.0-android"), None);
-        assert_eq!(gki_kmi(""), None);
+        // only families that are present and that CI builds count
+        assert!(gki_candidates("6.1.176-Najip", &["android15-6.6".to_string(), "android9-6.1".to_string()]).is_empty());
+        // older kernels and odd names
+        for r in ["4.19.191-26062022", "4.14.186-perf+", "5.4.210-qgki-g123", "6.1", "6.1-x", "x.y.z", ""] {
+            assert!(c(r).is_empty(), "{r}");
+        }
     }
 
     #[test]

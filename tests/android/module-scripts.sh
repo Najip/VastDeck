@@ -59,5 +59,45 @@ unzip -p "$T/m.zip" webroot/icon.png | head -c 8 | od -An -c | grep -q "P   N   
 unzip -p "$T/m.zip" webroot/index.html | grep -q 'rel="icon" type="image/png" href="icon.png"'; ok $? "the page uses it too"
 rm -rf "$T"
 
+echo "6. the kernel check at install"
+# The kernel part's own family check, built as a program, stands in for the kernel.
+M=$(mktemp -d)
+cc -O2 -o "$M/kmi-match" "$ROOT/tests/android/kmi-match-test.c"; ok $? "the kernel part's family check builds as a program"
+"$M/kmi-match"; ok $? "and passes its table"
+gate() {  # $1: real kernel release; $2: "no" when the kernel refuses every part; rest: families in the zip
+  T=$(mktemp -d)
+  mkdir -p "$T/mod/bin" "$T/proc/sys/kernel"
+  echo "$1" > "$T/proc/sys/kernel/osrelease"
+  for f in "${@:3}"; do mkdir -p "$T/mod/kmi/$f"; echo ko > "$T/mod/kmi/$f/vastdeck.ko"; done
+  sh -c '
+    PROC="$2" MATCH="$3" LOADS="$4"
+    KSU=true ARCH=arm64 API=34 MODPATH="$1" KSU_HAS_HOT_INSTALL=true VD_TEST_PROC="$2"
+    ui_print() { echo "$1"; }
+    abort() { echo "$1"; exit 1; }
+    set_perm_recursive() { :; }
+    mkdir() { :; }
+    chmod() { :; }
+    insmod() {  # the part stays loaded only when its family fits the real release
+      fam=${1%/vastdeck.ko}; fam=${fam##*/}
+      echo "tried $fam"
+      [ "$LOADS" != no ] && [ ! -e "$PROC/vastdeck" ] && "$MATCH" "$(cat "$PROC/sys/kernel/osrelease")" "$fam" \
+        && echo "vastdeck $fam" > "$PROC/vastdeck" && echo "loaded $fam"
+    }
+    . "$5"
+  ' sh "$T/mod" "$T/proc" "$M/kmi-match" "$2" "$ROOT/android/module/customize.sh"
+  rm -rf "$T"
+}
+out=$(gate "6.1.176-Najip" yes android14-6.1 android15-6.6)
+echo "$out" | grep -qx "loaded android14-6.1"; ok $? "a kernel built under its own name (6.1.176-Najip) gets the 6.1 part"
+echo "$out" | grep -q "^!"; [ $? != 0 ]; ok $? "and installs"
+echo "$out" | grep -q "tried android15-6.6"; [ $? != 0 ]; ok $? "parts for other versions are not tried"
+out=$(gate "5.10.209-android13-4-gabc" yes android12-5.10 android13-5.10)
+echo "$out" | grep -qx "loaded android13-5.10" && ! echo "$out" | grep -q "^!"; ok $? "of two parts for 5.10, the one for the branch the kernel names stays loaded"
+out=$(gate "4.19.191-perf+" yes android12-5.10 android14-6.1)
+echo "$out" | grep -qx "! VastDeck does not support this device. (code 1)" && ! echo "$out" | grep -q "^tried"; ok $? "an older kernel is refused with code 1, nothing tried"
+out=$(gate "6.1.176-Najip" no android14-6.1)
+echo "$out" | grep -qx "! VastDeck does not support this device. (code 2)"; ok $? "a part the kernel refuses means code 2"
+rm -rf "$M"
+
 echo
 if [ "$fail" = 0 ]; then echo "ALL CHECKS PASSED"; else echo "$fail CHECK(S) FAILED"; exit 1; fi

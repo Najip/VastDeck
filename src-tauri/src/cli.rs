@@ -28,7 +28,7 @@
 //!   vastdeck-cli version
 
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
-use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_kmi, url_ok_to_open};
+use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_candidates, url_ok_to_open};
 use crate::basics::{local_http_ready, settings_set_key, settings_status};
 use crate::{api_key, build_label, cloudflare, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
@@ -325,36 +325,52 @@ const UNSUPPORTED: &str = "VastDeck does not support this device.";
 
 #[cfg(feature = "gate")]
 fn gate(app: &AppHandle) -> Result<(), String> {
+    // The kernel's real name: what uname shows can be made to say another.
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    let kmi = gki_kmi(&release).ok_or(UNSUPPORTED)?;
-    let want = format!("vastdeck {kmi}");
-    let present = || std::fs::read_to_string("/proc/vastdeck").map(|s| s.trim() == want).unwrap_or(false);
+    let dir = app.bin_dir().join("..").join("kmi");
+    let have: Vec<String> = std::fs::read_dir(&dir)
+        .map(|d| d.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    let families = gki_candidates(&release, &have);
+    let present = || {
+        std::fs::read_to_string("/proc/vastdeck")
+            .ok()
+            .and_then(|s| s.trim().strip_prefix("vastdeck ").map(str::to_string))
+            .is_some_and(|k| families.contains(&k))
+    };
+    if families.is_empty() {
+        return Err(UNSUPPORTED.into());
+    }
     if present() {
         return Ok(());
     }
-    let ko = app.bin_dir().join("..").join("kmi").join(&kmi).join("vastdeck.ko");
     // A load that never finished (the phone restarted while loading) is not tried
     // again until the module is installed anew, so it can never loop.
     let marker = app.home().join(".kmi-loading");
-    if !ko.is_file() || marker.exists() {
+    if marker.exists() {
         return Err(UNSUPPORTED.into());
     }
-    let _ = std::fs::write(&marker, &kmi);
-    let loaded = Command::new("insmod").arg(&ko).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    let _ = std::fs::remove_file(&marker);
-    log(app, false, format!("kernel check for {kmi}: {}", if loaded.map(|s| s.success()).unwrap_or(false) { "loaded" } else { "not loaded" }));
-    if present() {
-        Ok(())
-    } else {
-        Err(UNSUPPORTED.into())
+    for kmi in &families {
+        let ko = dir.join(kmi).join("vastdeck.ko");
+        if !ko.is_file() {
+            continue;
+        }
+        let _ = std::fs::write(&marker, kmi);
+        let loaded = Command::new("insmod").arg(&ko).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = std::fs::remove_file(&marker);
+        log(app, false, format!("kernel check for {kmi}: {}", if loaded.map(|s| s.success()).unwrap_or(false) { "loaded" } else { "not loaded" }));
+        if present() {
+            return Ok(());
+        }
     }
+    Err(UNSUPPORTED.into())
 }
 
 #[cfg(not(feature = "gate"))]
 fn gate(_app: &AppHandle) -> Result<(), String> {
     // Only release builds check the kernel. Use the KMI helper so builds without the
     // check still compile it.
-    let _ = gki_kmi;
+    let _ = gki_candidates;
     Ok(())
 }
 

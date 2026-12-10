@@ -9,14 +9,24 @@ mkdir -p "$DATA"
 chmod 700 "$DATA"
 
 # Release builds only run on supported devices. The check is loaded right here,
-# so it needs no reboot either.
+# so it needs no reboot either. The kernel's real version picks the kernel parts
+# to try (uname can be made to show another); the part itself decides whether it
+# fits. Code 1: none was made for this kernel; code 2: none fitted.
+# (VD_TEST_PROC is for tests/android/module-scripts.sh only.)
 if [ -d "$MODPATH/kmi" ]; then
-  KMI=$(uname -r | sed -n 's/^\([0-9]*\.[0-9]*\)\..*-\(android[0-9]*\)-.*/\2-\1/p')
-  KO="$MODPATH/kmi/$KMI/vastdeck.ko"
-  [ -n "$KMI" ] && [ -f "$KO" ] || abort "! VastDeck does not support this device."
+  P=${VD_TEST_PROC:-/proc}
+  VER=$(sed -n 's/^\([0-9]*\.[0-9]*\)\..*/\1/p' "$P/sys/kernel/osrelease" 2>/dev/null)
   rm -f "$DATA/.kmi-loading"
-  grep -qx "vastdeck $KMI" /proc/vastdeck 2>/dev/null || insmod "$KO" 2>/dev/null
-  grep -qx "vastdeck $KMI" /proc/vastdeck 2>/dev/null || abort "! VastDeck does not support this device."
+  CODE=1
+  for KO in "$MODPATH"/kmi/*-"$VER"/vastdeck.ko; do
+    [ -n "$VER" ] && [ -f "$KO" ] || continue
+    KMI=${KO%/vastdeck.ko}
+    KMI=${KMI##*/}
+    CODE=2
+    grep -qx "vastdeck $KMI" "$P/vastdeck" 2>/dev/null || insmod "$KO" 2>/dev/null
+    if grep -qx "vastdeck $KMI" "$P/vastdeck" 2>/dev/null; then CODE=0; break; fi
+  done
+  [ "$CODE" = 0 ] || abort "! VastDeck does not support this device. (code $CODE)"
 fi
 
 set_perm_recursive "$MODPATH/bin" 0 0 0755 0755
