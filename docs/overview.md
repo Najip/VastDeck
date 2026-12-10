@@ -28,6 +28,11 @@ Two editions per platform; exact min/recommended specs live in [catalog.json](..
 | **Full** | 8 GB+ desktop, modern Android | Lite + Vast instance manager, cost meter, one-click provision, dependency doctor, catalog auto-update, config export/import |
 | **Android (rooted)** | Magisk / KernelSU / APatch phones | Full + always-on tunnel (survives Doze), boot autostart, system-wide endpoint — shipped as a root module with WebUI |
 
+**Packaging:** Full ships as an **installer with an uninstaller** (NSIS/MSI on Windows,
+`.dmg` on macOS, `.deb`/AppImage on Linux). Lite ships **portable only** — a
+run-from-folder binary that writes nothing to the system; a portable build of Full is
+available too.
+
 Platforms: **Windows, Linux, macOS, Android**.
 
 ## Why Tauri v2

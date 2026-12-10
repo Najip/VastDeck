@@ -148,5 +148,26 @@ function render(){
 }
 render();
 </script>
+<script>
+// Spec-check advisory (in-app only): suggest Lite on a weak machine, never block.
+(async function () {
+  if (!window.__TAURI__) return;
+  try {
+    const s = await window.__TAURI__.core.invoke("detect_specs");
+    if (!s || !s.recommend_lite) return;
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex;gap:10px;align-items:center;margin:0 0 16px;" +
+      "padding:10px 14px;background:#2a2410;border:1px solid #6b5a1f;border-radius:10px;" +
+      "color:#f0d9a0;font-size:12.5px";
+    bar.innerHTML =
+      '<span style="flex:1">This PC (' + s.ram_gb + ' GB RAM) runs <b>VastDeck Lite</b> more smoothly.</span>' +
+      '<a href="https://github.com/Najip/VastDeck/releases" style="color:#9fd0ff;text-decoration:none;font-weight:600">Get Lite</a>' +
+      '<span id="vd-dismiss" style="cursor:pointer;color:#8b93a7">Continue</span>';
+    const wrap = document.querySelector(".wrap");
+    wrap.insertBefore(bar, wrap.children[2]);
+    bar.querySelector("#vd-dismiss").onclick = () => bar.remove();
+  } catch (e) { /* not in app context */ }
+})();
+</script>
 </body>
 </html>

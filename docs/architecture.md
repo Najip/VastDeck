@@ -11,10 +11,23 @@
 - **Versioning** (`.github/scripts/`, `VERSION`) — `base_version.sh` / `version_code.sh`,
   mirrored from the author's module repos; drives releases and the in-app update check.
 
+## Config & profiles
+
+Settings, profiles and saved instances live in a single JSON store
+(`tauri-plugin-store`) — light and atomic, chosen over a database for the low-spec
+target. Installed builds write to the OS app-config dir; **portable** builds write
+beside the executable, so nothing touches the system.
+
 ## Instance access
 
 Default path is your own shell (WSL on Windows) over SSH. The Jupyter web terminal is an
 optional fallback toggle — the goal is to not depend on Jupyter at all.
+
+## Spec check
+
+On launch the app reads the machine's cores and RAM (`detect_specs`) and, if they fall
+below Full's recommended 6 cores / 16 GB, suggests the Lite edition. Advisory only — the
+user can continue with Full. Thresholds come from `catalog.json` (`specCheck`).
 
 ## Updates
 

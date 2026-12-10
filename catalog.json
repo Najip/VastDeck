@@ -88,17 +88,30 @@
     "overheadGB": 15,
     "minGB": 40
   },
+  "storage": {
+    "format": "json",
+    "engine": "tauri-plugin-store",
+    "installed": "OS app-config dir",
+    "portable": "beside the executable (portable mode)",
+    "note": "Single JSON store for settings, profiles and saved instances — light and atomic; chosen over a database for the low-spec target."
+  },
+  "specCheck": {
+    "recommendLiteBelow": { "cores": 6, "ramGB": 16 },
+    "note": "If the machine is below this, VastDeck suggests the Lite edition; the user can still proceed with Full."
+  },
   "editions": {
     "desktop": {
       "lite": {
         "min": { "cpu": "dual-core x64", "ram": "4 GB", "disk": "500 MB free", "os": "Win10 1809+ / modern Linux / macOS 11+" },
         "recommended": { "cpu": "quad-core x64", "ram": "8 GB", "disk": "1 GB free" },
-        "features": "model/GPU/stack chooser, SSH tunnel to instance, health checks, launch chat"
+        "features": "model/GPU/stack chooser, SSH tunnel to instance, health checks, launch chat",
+        "package": "portable only (run-from-folder, no install)"
       },
       "full": {
         "min": { "cpu": "quad-core x64", "ram": "8 GB", "disk": "1 GB free" },
         "recommended": { "cpu": "6-core+ x64", "ram": "16 GB", "disk": "2 GB free" },
-        "features": "Lite + Vast instance manager (API), cost meter, one-click provision, dependency doctor, catalog auto-update, profile/config save + export/import"
+        "features": "Lite + Vast instance manager (API), cost meter, one-click provision, dependency doctor, catalog auto-update, profile/config save + export/import",
+        "package": "installer with uninstaller (also available portable)"
       }
     },
     "android": {
