@@ -1,31 +1,66 @@
 mod ssh;
+mod util;
 mod vast;
 
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::System;
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 // Edition is fixed at build time: the Full build is compiled with --features full,
 // the default (no features) build is Lite. The UI reads this so it labels itself
 // correctly and only the Full edition shows the "use Lite" advisory.
 const EDITION: &str = if cfg!(feature = "full") { "Full" } else { "Lite" };
 
+// CI sets VASTDECK_BUILD_TAG to the build's tag (for example v0.1.0-canary-1a2b3c4)
+// so one test build can be told apart from the next. A local build has no tag and
+// shows the plain crate version.
+const BUILD_TAG: Option<&str> = option_env!("VASTDECK_BUILD_TAG");
+
+pub fn build_label() -> String {
+    match BUILD_TAG.map(str::trim) {
+        Some(t) if !t.is_empty() => t.trim_start_matches('v').to_string(),
+        _ => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
 const LOG_CAP: usize = 5000;
 
 pub struct LogState {
     enabled: bool,
     diagnostic: bool,
-    lines: Vec<String>,
+    lines: VecDeque<String>,
 }
 
 pub struct AppState {
+    /// The SSH tunnel process, while one is open (or being opened).
     pub tunnel: Mutex<Option<Child>>,
+    /// Only one tunnel may be starting at a time.
+    pub tunnel_gate: Mutex<()>,
+    /// Scripts running on the instance right now, by id, so they can be cancelled.
+    pub jobs: Mutex<HashMap<String, Arc<Mutex<Child>>>>,
     pub log: Mutex<LogState>,
+    /// True while an instance is billing: closing the window then asks first.
+    pub close_guard: AtomicBool,
+    pub close_asked: Mutex<Option<Instant>>,
+}
+
+/// Runs slow work (network calls, child processes) on the blocking thread pool, so
+/// neither the window nor the async runtime is held up while it waits.
+pub async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("An internal task failed: {e}"))?
 }
 
 // ---------- time helpers (no date crate: keeps the binary small) ----------
@@ -76,12 +111,18 @@ pub fn log(app: &AppHandle, diag: bool, msg: impl AsRef<str>) {
             msg.as_ref()
         );
         if l.lines.len() >= LOG_CAP {
-            l.lines.remove(0);
+            l.lines.pop_front();
         }
-        l.lines.push(line.clone());
+        l.lines.push_back(line.clone());
         line
     };
     let _ = app.emit("vd-log", line);
+}
+
+fn log_lines(app: &AppHandle) -> Vec<String> {
+    let state = app.state::<AppState>();
+    let lines = state.log.lock().map(|l| l.lines.iter().cloned().collect()).unwrap_or_default();
+    lines
 }
 
 #[tauri::command]
@@ -98,9 +139,7 @@ fn log_config(app: AppHandle, enabled: bool, diagnostic: bool) {
 
 #[tauri::command]
 fn log_get(app: AppHandle) -> Vec<String> {
-    let state = app.state::<AppState>();
-    let lines = state.log.lock().map(|l| l.lines.clone()).unwrap_or_default();
-    lines
+    log_lines(&app)
 }
 
 #[tauri::command]
@@ -112,28 +151,27 @@ fn log_clear(app: AppHandle) {
 }
 
 /// Writes the log to a text file in the Downloads folder and returns its path.
-#[tauri::command(async)]
-fn log_save(app: AppHandle) -> Result<String, String> {
-    let lines = log_get(app.clone());
-    let dir = app
-        .path()
-        .download_dir()
-        .or_else(|_| data_dir(&app).map_err(|e| tauri::Error::Io(std::io::Error::other(e))))
-        .map_err(|e| e.to_string())?;
-    let (y, m, d, h, mi, s) = utc_parts(epoch_secs());
-    let path = dir.join(format!("vastdeck-log-{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}.txt"));
-    let mut out = format!(
-        "VastDeck {} ({} edition) on {} {}\nSaved {y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC, {} lines\n\n",
-        env!("CARGO_PKG_VERSION"),
-        EDITION,
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        lines.len()
-    );
-    out.push_str(&lines.join("\n"));
-    out.push('\n');
-    std::fs::write(&path, out).map_err(|e| format!("Could not write the log file: {e}"))?;
-    Ok(path.to_string_lossy().to_string())
+#[tauri::command]
+async fn log_save(app: AppHandle) -> Result<String, String> {
+    blocking(move || {
+        let lines = log_lines(&app);
+        let dir = app.path().download_dir().map_err(|e| e.to_string()).or_else(|_| data_dir(&app))?;
+        let (y, m, d, h, mi, s) = utc_parts(epoch_secs());
+        let path = dir.join(format!("vastdeck-log-{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}.txt"));
+        let mut out = format!(
+            "VastDeck {} ({} edition) on {} {}\nSaved {y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC, {} lines\n\n",
+            build_label(),
+            EDITION,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            lines.len()
+        );
+        out.push_str(&lines.join("\n"));
+        out.push('\n');
+        std::fs::write(&path, out).map_err(|e| format!("Could not write the log file: {e}"))?;
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
 }
 
 // ---------- settings ----------
@@ -164,7 +202,9 @@ fn settings_read(app: &AppHandle) -> Value {
     data_dir(app)
         .ok()
         .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        // Anything that is not a JSON object (a damaged file) counts as empty settings.
+        .filter(|v| v.is_object())
         .unwrap_or_else(|| json!({}))
 }
 
@@ -185,33 +225,39 @@ struct SettingsStatus {
     data_dir: String,
 }
 
-#[tauri::command(async)]
-fn settings_status(app: AppHandle) -> SettingsStatus {
-    let key = api_key(&app).unwrap_or_default();
-    let hint: String = key.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
-    SettingsStatus {
-        has_key: !key.is_empty(),
-        key_hint: hint,
-        portable: is_portable(),
-        data_dir: data_dir(&app).map(|d| d.to_string_lossy().to_string()).unwrap_or_default(),
-    }
+#[tauri::command]
+async fn settings_status(app: AppHandle) -> Result<SettingsStatus, String> {
+    blocking(move || {
+        let key = api_key(&app).unwrap_or_default();
+        let hint: String = key.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        Ok(SettingsStatus {
+            has_key: !key.is_empty(),
+            key_hint: hint,
+            portable: is_portable(),
+            data_dir: data_dir(&app).map(|d| d.to_string_lossy().to_string()).unwrap_or_default(),
+        })
+    })
+    .await
 }
 
 /// Saves (or, with an empty string, removes) the Vast API key. The key is kept in
 /// settings.json on this computer and is never written to the log.
-#[tauri::command(async)]
-fn settings_set_key(app: AppHandle, key: String) -> Result<(), String> {
-    let key = key.trim().to_string();
-    if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("That does not look like an API key (it contains spaces).".into());
-    }
-    let mut s = settings_read(&app);
-    s["vast_api_key"] = json!(key);
-    let path = data_dir(&app)?.join("settings.json");
-    std::fs::write(&path, serde_json::to_string_pretty(&s).unwrap_or_default())
-        .map_err(|e| format!("Could not save settings: {e}"))?;
-    log(&app, false, if key.is_empty() { "Vast API key removed" } else { "Vast API key saved" });
-    Ok(())
+#[tauri::command]
+async fn settings_set_key(app: AppHandle, key: String) -> Result<(), String> {
+    blocking(move || {
+        let key = key.trim().to_string();
+        if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err("That does not look like an API key (it contains spaces).".into());
+        }
+        let mut s = settings_read(&app);
+        s["vast_api_key"] = json!(key);
+        let path = data_dir(&app)?.join("settings.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&s).unwrap_or_default())
+            .map_err(|e| format!("Could not save settings: {e}"))?;
+        log(&app, false, if key.is_empty() { "Vast API key removed" } else { "Vast API key saved" });
+        Ok(())
+    })
+    .await
 }
 
 // ---------- app info ----------
@@ -219,7 +265,7 @@ fn settings_set_key(app: AppHandle, key: String) -> Result<(), String> {
 #[derive(Serialize)]
 struct AppInfo {
     name: &'static str,
-    version: &'static str,
+    version: String,
     edition: &'static str,
     os: &'static str,
 }
@@ -234,12 +280,7 @@ struct Specs {
 
 #[tauri::command]
 fn app_info() -> AppInfo {
-    AppInfo {
-        name: "VastDeck",
-        version: env!("CARGO_PKG_VERSION"),
-        edition: EDITION,
-        os: std::env::consts::OS,
-    }
+    AppInfo { name: "VastDeck", version: build_label(), edition: EDITION, os: std::env::consts::OS }
 }
 
 // Reads cores + RAM so the UI can suggest the Lite edition on a weak machine.
@@ -248,8 +289,10 @@ fn app_info() -> AppInfo {
 fn detect_specs() -> Specs {
     let mut sys = System::new();
     sys.refresh_memory();
-    // sysinfo (>= 0.30) reports memory in bytes.
-    let ram_gb = sys.total_memory() / (1024 * 1024 * 1024);
+    // sysinfo (>= 0.30) reports memory in bytes. Round to the nearest GB: a PC sold
+    // as "16 GB" reports a little less than 16 (some is reserved for hardware), and
+    // rounding down would call it 15 GB and wrongly suggest Lite.
+    let ram_gb = (sys.total_memory() as f64 / (1024.0 * 1024.0 * 1024.0)).round() as u64;
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
     let recommend_lite = cores < 6 || ram_gb < 16;
     let reason = if recommend_lite {
@@ -262,28 +305,70 @@ fn detect_specs() -> Specs {
 
 /// Opens a web address in the user's own browser (the chat and the Vast console
 /// always open outside the app).
-#[tauri::command(async)]
-fn open_url(app: AppHandle, url: String) -> Result<(), String> {
-    let ok_scheme = url.starts_with("https://") || url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:");
-    if !ok_scheme || url.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'' || c.is_control()) {
-        return Err("Refusing to open that address.".into());
-    }
-    log(&app, true, format!("open in browser: {url}"));
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = Command::new("rundll32");
-        c.args(["url.dll,FileProtocolHandler", &url]);
-        c
-    } else if cfg!(target_os = "macos") {
-        let mut c = Command::new("open");
-        c.arg(&url);
-        c
-    } else {
-        let mut c = Command::new("xdg-open");
-        c.arg(&url);
-        c
+#[tauri::command]
+async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    blocking(move || {
+        let ok_scheme = url.starts_with("https://") || url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:");
+        if !ok_scheme || url.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'' || c.is_control()) {
+            return Err("Refusing to open that address.".into());
+        }
+        log(&app, true, format!("open in browser: {url}"));
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = Command::new("rundll32");
+            c.args(["url.dll,FileProtocolHandler", &url]);
+            c
+        } else if cfg!(target_os = "macos") {
+            let mut c = Command::new("open");
+            c.arg(&url);
+            c
+        } else {
+            let mut c = Command::new("xdg-open");
+            c.arg(&url);
+            c
+        };
+        ssh::quiet(&mut cmd);
+        cmd.spawn().map(|_| ()).map_err(|e| format!("Could not open the browser: {e}"))
+    })
+    .await
+}
+
+/// True when something answers HTTP on this PC's port (any status counts). Used to
+/// wait until the chat UI is reachable through the tunnel before opening the browser.
+#[tauri::command]
+async fn local_http_ready(port: u16) -> Result<bool, String> {
+    blocking(move || {
+        if port == 0 {
+            return Ok(false);
+        }
+        // no_proxy: a system-wide proxy must never be asked for a localhost address.
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| format!("Could not start the HTTP client: {e}"))?;
+        Ok(client.get(format!("http://127.0.0.1:{port}/")).send().is_ok())
+    })
+    .await
+}
+
+// ---------- closing the window ----------
+// While an instance is billing, the first click on the window's close button does
+// not close the app: the UI asks whether to destroy or stop the instance first. A
+// second click within half a minute always closes, so the window can never get
+// stuck open.
+
+#[tauri::command]
+fn close_guard(app: AppHandle, active: bool) {
+    let state = app.state::<AppState>();
+    state.close_guard.store(active, Ordering::Relaxed);
+    if let Ok(mut t) = state.close_asked.lock() {
+        *t = None;
     };
-    ssh::quiet(&mut cmd);
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Could not open the browser: {e}"))
+}
+
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    app.exit(0);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -293,12 +378,35 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .manage(AppState {
             tunnel: Mutex::new(None),
-            log: Mutex::new(LogState { enabled: true, diagnostic: false, lines: Vec::new() }),
+            tunnel_gate: Mutex::new(()),
+            jobs: Mutex::new(HashMap::new()),
+            log: Mutex::new(LogState { enabled: true, diagnostic: false, lines: VecDeque::new() }),
+            close_guard: AtomicBool::new(false),
+            close_asked: Mutex::new(None),
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.close_guard.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Ok(mut asked) = state.close_asked.lock() else { return };
+                let again = asked.map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false);
+                if again {
+                    return; // second click: close for real
+                }
+                *asked = Some(Instant::now());
+                api.prevent_close();
+                let _ = window.emit("vd-close-asked", ());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
             detect_specs,
             open_url,
+            local_http_ready,
+            close_guard,
+            app_quit,
             settings_status,
             settings_set_key,
             log_config,
@@ -311,9 +419,11 @@ pub fn run() {
             ssh::ssh_forget,
             ssh::ssh_test,
             ssh::remote_run,
+            ssh::remote_cancel,
             ssh::tunnel_start,
             ssh::tunnel_stop,
             ssh::tunnel_status,
+            vast::vast_user,
             vast::vast_instances,
             vast::vast_instance,
             vast::vast_search,
@@ -327,14 +437,10 @@ pub fn run() {
         .expect("error while building VastDeck");
 
     app.run(|handle, event| {
-        // Never leave an SSH tunnel running after the window is closed.
+        // Never leave an SSH tunnel or a remote script's ssh process running after
+        // the window is closed.
         if let RunEvent::Exit = event {
-            let state = handle.state::<AppState>();
-            let child = state.tunnel.lock().ok().and_then(|mut t| t.take());
-            if let Some(mut child) = child {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            ssh::kill_all(handle);
         }
     });
 }

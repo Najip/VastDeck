@@ -78,6 +78,15 @@ input:focus{outline:1px solid var(--accent)}
   height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 .out .step{color:var(--accent)} .out .good{color:var(--accent2)} .out .err{color:var(--bad)} .out .dim{color:var(--muted)}
 #log-out{height:420px}
+.cardhead{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.cardhead h2{margin:0}
+.cardhead .job{flex:1;min-width:0;color:var(--accent);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chk{display:flex;gap:7px;align-items:center;font-size:12.5px;color:var(--muted);margin-top:12px;cursor:pointer}
+.modal{position:fixed;inset:0;background:rgba(4,6,10,.72);display:grid;place-items:center;z-index:40;padding:20px}
+.modal .box{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:20px;max-width:520px;width:100%;
+  box-shadow:0 12px 40px rgba(0,0,0,.55)}
+.modal h2{font-size:15px;margin:0 0 10px}
+.modal p{font-size:13px;line-height:1.55;margin:0}
 .checks{display:flex;gap:18px;align-items:center;flex-wrap:wrap;font-size:13px;margin-bottom:12px}
 .checks label{display:flex;gap:7px;align-items:center;cursor:pointer}
 .note{color:var(--muted);font-size:11.5px;margin-top:16px;text-align:center}

@@ -2,11 +2,14 @@
 //! app's key pair, running scripts on the instance and holding the tunnel open.
 //! VastDeck ships no SSH code of its own.
 
-use crate::{data_dir, log, AppState};
+use crate::util::{ssh_opt_path, LineSplitter};
+use crate::{blocking, data_dir, log, AppState};
 use serde::Serialize;
 use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -98,7 +101,13 @@ fn base_args(app: &AppHandle, host: &str, port: u16) -> Result<Vec<String>, Stri
         "-o".into(),
         "StrictHostKeyChecking=accept-new".into(),
         "-o".into(),
-        format!("UserKnownHostsFile={}", known_hosts(app)?),
+        // ssh splits this value on spaces, so a profile folder with a space in its
+        // name needs the quoting that ssh_opt_path adds.
+        format!("UserKnownHostsFile={}", ssh_opt_path(&known_hosts(app)?)),
+        "-o".into(),
+        // Errors only: hides the "Permanently added ... to the list of known hosts"
+        // notice and the per-connection chatter of an open tunnel.
+        "LogLevel=ERROR".into(),
         "-o".into(),
         "ConnectTimeout=20".into(),
         "-o".into(),
@@ -121,115 +130,149 @@ pub struct SshStatus {
     pubkey: String,
 }
 
-#[tauri::command(async)]
-pub fn ssh_status(app: AppHandle) -> SshStatus {
-    let st = SshStatus {
-        ssh: which("ssh"),
-        keygen: which("ssh-keygen"),
-        key_exists: key_path().exists(),
-        pubkey: read_pubkey(),
-    };
-    log(&app, true, format!("ssh check: ssh={:?} keygen={:?} key={}", st.ssh, st.keygen, st.key_exists));
-    st
+#[tauri::command]
+pub async fn ssh_status(app: AppHandle) -> Result<SshStatus, String> {
+    blocking(move || {
+        let st = SshStatus {
+            ssh: which("ssh"),
+            keygen: which("ssh-keygen"),
+            key_exists: key_path().exists(),
+            pubkey: read_pubkey(),
+        };
+        log(&app, true, format!("ssh check: ssh={:?} keygen={:?} key={}", st.ssh, st.keygen, st.key_exists));
+        Ok(st)
+    })
+    .await
 }
 
 /// Creates the VastDeck key pair if it does not exist and returns the public key.
-#[tauri::command(async)]
-pub fn ensure_key(app: AppHandle) -> Result<String, String> {
-    if !key_path().exists() {
-        let keygen = which("ssh-keygen").ok_or("ssh-keygen was not found. Install OpenSSH first.")?;
-        let dir = home().join(".ssh");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-        let out = quiet(Command::new(keygen).args([
-            "-t",
-            "ed25519",
-            "-C",
-            "vastdeck",
-            "-N",
-            "",
-            "-q",
-            "-f",
-            &key_path().to_string_lossy(),
-        ]))
-        .output()
-        .map_err(|e| format!("Could not run ssh-keygen: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("ssh-keygen failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+#[tauri::command]
+pub async fn ensure_key(app: AppHandle) -> Result<String, String> {
+    blocking(move || {
+        let keygen = which("ssh-keygen");
+        if !key_path().exists() {
+            let keygen = keygen.as_deref().ok_or("ssh-keygen was not found. Install OpenSSH first.")?;
+            let dir = home().join(".ssh");
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+            let out = quiet(Command::new(keygen).args([
+                "-t",
+                "ed25519",
+                "-C",
+                "vastdeck",
+                "-N",
+                "",
+                "-q",
+                "-f",
+                &key_path().to_string_lossy(),
+            ]))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Could not run ssh-keygen: {e}"))?;
+            if !out.status.success() {
+                return Err(format!("ssh-keygen failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            }
+            log(&app, false, "created a new SSH key pair for VastDeck");
+        } else if read_pubkey().is_empty() {
+            // The private key is there but its .pub file was deleted: rebuild it.
+            if let Some(keygen) = keygen.as_deref() {
+                let out = quiet(Command::new(keygen).args(["-y", "-f", &key_path().to_string_lossy()]))
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| format!("Could not run ssh-keygen: {e}"))?;
+                let pk = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if out.status.success() && pk.starts_with("ssh-") {
+                    let _ = std::fs::write(format!("{}.pub", key_path().display()), format!("{pk} vastdeck\n"));
+                    log(&app, false, "rebuilt the missing public key file");
+                }
+            }
         }
-        log(&app, false, "created a new SSH key pair for VastDeck");
-    }
-    let pk = read_pubkey();
-    if pk.is_empty() { Err("The public key file is missing.".into()) } else { Ok(pk) }
+        let pk = read_pubkey();
+        if pk.is_empty() { Err("The public key file is missing.".into()) } else { Ok(pk) }
+    })
+    .await
 }
 
 /// Windows only: installs the OpenSSH client that ships with Windows as an
 /// optional feature. Windows shows its own administrator prompt for this.
-#[tauri::command(async)]
-pub fn install_ssh(app: AppHandle) -> Result<String, String> {
-    if which("ssh").is_some() {
-        return Ok("OpenSSH is already installed.".into());
-    }
-    #[cfg(windows)]
-    {
-        log(&app, false, "installing the Windows OpenSSH client (Windows will ask for permission)");
-        let inner = "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList \
-                     '-NoProfile','-Command','Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0'";
-        let status = quiet(Command::new("powershell").args(["-NoProfile", "-Command", inner]))
-            .status()
-            .map_err(|e| format!("Could not start the installer: {e}"))?;
+#[tauri::command]
+pub async fn install_ssh(app: AppHandle) -> Result<String, String> {
+    blocking(move || {
         if which("ssh").is_some() {
-            log(&app, false, "OpenSSH client installed");
-            return Ok("OpenSSH installed.".into());
+            return Ok("OpenSSH is already installed.".into());
         }
-        log(&app, false, format!("OpenSSH install did not complete (exit {:?})", status.code()));
-        Err("OpenSSH was not installed. If you declined the Windows prompt, try again; otherwise add it by hand in Settings > Apps > Optional features > OpenSSH Client.".into())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = &app;
-        Err("Install OpenSSH with your system's package manager (for example: sudo apt install openssh-client).".into())
-    }
+        #[cfg(windows)]
+        {
+            log(&app, false, "installing the Windows OpenSSH client (Windows will ask for permission)");
+            let inner = "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList \
+                         '-NoProfile','-Command','Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0'";
+            let status = quiet(Command::new("powershell").args(["-NoProfile", "-Command", inner]))
+                .stdin(Stdio::null())
+                .status()
+                .map_err(|e| format!("Could not start the installer: {e}"))?;
+            if which("ssh").is_some() {
+                log(&app, false, "OpenSSH client installed");
+                return Ok("OpenSSH installed.".into());
+            }
+            log(&app, false, format!("OpenSSH install did not complete (exit {:?})", status.code()));
+            Err("OpenSSH was not installed. If you declined the Windows prompt, try again; otherwise add it by hand in Settings > Apps > Optional features > OpenSSH Client.".into())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &app;
+            Err("Install OpenSSH with your system's package manager (for example: sudo apt install openssh-client).".into())
+        }
+    })
+    .await
 }
 
 /// Forgets the remembered host key for one host and port. Vast reuses addresses
 /// for new instances, and a stale entry would block the connection.
-#[tauri::command(async)]
-pub fn ssh_forget(app: AppHandle, host: String, port: u16) -> Result<(), String> {
-    if !valid_host(&host) {
-        return Err("The SSH host does not look right.".into());
-    }
-    let Some(keygen) = which("ssh-keygen") else { return Ok(()) };
-    let kh = known_hosts(&app)?;
-    if !std::path::Path::new(&kh).exists() {
-        return Ok(());
-    }
-    let _ = quiet(Command::new(keygen).args(["-R", &format!("[{host}]:{port}"), "-f", &kh]))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    Ok(())
+#[tauri::command]
+pub async fn ssh_forget(app: AppHandle, host: String, port: u16) -> Result<(), String> {
+    blocking(move || {
+        if !valid_host(&host) {
+            return Err("The SSH host does not look right.".into());
+        }
+        let Some(keygen) = which("ssh-keygen") else { return Ok(()) };
+        let kh = known_hosts(&app)?;
+        if !std::path::Path::new(&kh).exists() {
+            return Ok(());
+        }
+        let _ = quiet(Command::new(keygen).args(["-R", &format!("[{host}]:{port}"), "-f", &kh]))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        Ok(())
+    })
+    .await
 }
 
 /// Quick connection check: logs in and runs one harmless command.
-#[tauri::command(async)]
-pub fn ssh_test(app: AppHandle, host: String, port: u16) -> Result<String, String> {
-    let mut args = base_args(&app, &host, port)?;
-    args.push("echo vastdeck-ok; uname -sr".into());
-    log(&app, true, format!("ssh test: {host}:{port}"));
-    let out = quiet(Command::new(ssh_bin()?).args(&args))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not run ssh: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    if out.status.success() && stdout.contains("vastdeck-ok") {
-        log(&app, false, format!("ssh to {host}:{port} works"));
-        Ok(stdout.trim().to_string())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let last = err.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("no answer").trim().to_string();
-        log(&app, true, format!("ssh test failed: {last}"));
-        Err(last)
-    }
+#[tauri::command]
+pub async fn ssh_test(app: AppHandle, host: String, port: u16) -> Result<String, String> {
+    blocking(move || {
+        let mut args = base_args(&app, &host, port)?;
+        args.push("echo vastdeck-ok; uname -sr".into());
+        log(&app, true, format!("ssh test: {host}:{port}"));
+        let out = quiet(Command::new(ssh_bin()?).args(&args))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Could not run ssh: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        if out.status.success() && stdout.contains("vastdeck-ok") {
+            log(&app, false, format!("ssh to {host}:{port} works"));
+            // Only the lines from our own command: a login banner may come first.
+            let tail = stdout.split("vastdeck-ok").last().unwrap_or("").trim().to_string();
+            Ok(tail)
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let last = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("no answer").trim().to_string();
+            log(&app, true, format!("ssh test failed ({host}:{port}): {last}"));
+            Err(last)
+        }
+    })
+    .await
 }
 
 #[derive(Serialize, Clone)]
@@ -246,174 +289,271 @@ struct Done {
     code: i32,
 }
 
-/// Removes terminal colour/cursor escape sequences so progress bars read as text.
-fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for n in chars.by_ref() {
-                    if n.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-        } else if !c.is_control() || c == '\t' {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// Forwards a process's output to the UI line by line. A line ended by a carriage
-/// return is a progress update: it replaces the previous one and is rate-limited.
+/// Forwards a process's output to the UI line by line. Progress redraws (a line
+/// ended by a carriage return, or drawn with cursor escapes as `ollama pull` does)
+/// replace the previous progress line and are rate-limited by LineSplitter, so a
+/// long download cannot flood the window or the log.
 fn pump<R: Read + Send + 'static>(mut reader: R, app: AppHandle, id: String, err: bool) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut buf = [0u8; 4096];
-        let mut cur: Vec<u8> = Vec::new();
-        let mut last_progress: Option<Instant> = None;
-        let flush = |cur: &mut Vec<u8>, replace: bool, last_progress: &mut Option<Instant>| {
-            if cur.is_empty() {
-                return;
-            }
-            let line = strip_ansi(&String::from_utf8_lossy(cur));
-            cur.clear();
-            if line.trim().is_empty() {
-                return;
-            }
-            if replace {
-                if last_progress.map(|t| t.elapsed() < Duration::from_millis(400)).unwrap_or(false) {
-                    return;
+        let mut split = LineSplitter::new(Duration::from_millis(400));
+        let send = |lines: Vec<crate::util::Emit>, at_end: bool| {
+            for e in lines {
+                // Progress updates stay out of the log, except the final one.
+                if !e.replace || at_end {
+                    log(&app, true, format!("[{id}] {}", e.line));
                 }
-                *last_progress = Some(Instant::now());
-            } else {
-                log(&app, true, format!("[{id}] {line}"));
+                let _ = app.emit("vd-out", OutLine { id: id.clone(), line: e.line, replace: e.replace, err });
             }
-            let _ = app.emit("vd-out", OutLine { id: id.clone(), line, replace, err });
         };
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    for &b in &buf[..n] {
-                        match b {
-                            b'\n' => flush(&mut cur, false, &mut last_progress),
-                            b'\r' => flush(&mut cur, true, &mut last_progress),
-                            _ => cur.push(b),
-                        }
-                    }
-                }
+                Ok(n) => send(split.feed(&buf[..n], Instant::now()), false),
             }
         }
-        flush(&mut cur, false, &mut last_progress);
+        send(split.finish(Instant::now()), true);
     })
 }
 
 /// Runs a shell script on the instance. Returns at once; output arrives as
 /// "vd-out" events and the exit code as a "vd-done" event, both tagged with `id`.
-#[tauri::command(async)]
-pub fn remote_run(app: AppHandle, host: String, port: u16, script: String, id: String) -> Result<(), String> {
-    let mut args = base_args(&app, &host, port)?;
-    args.push("bash -s".into());
-    let mut child = quiet(Command::new(ssh_bin()?).args(&args))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not run ssh: {e}"))?;
-    log(&app, false, format!("[{id}] started on {host}:{port}"));
-    if let Some(mut stdin) = child.stdin.take() {
-        // Dropping stdin afterwards tells the remote shell the script is complete.
-        let _ = stdin.write_all(script.replace("\r\n", "\n").as_bytes());
-    }
-    let t_out = child.stdout.take().map(|s| pump(s, app.clone(), id.clone(), false));
-    let t_err = child.stderr.take().map(|s| pump(s, app.clone(), id.clone(), true));
-    thread::spawn(move || {
-        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-        if let Some(t) = t_out {
-            let _ = t.join();
+/// While it runs it can be stopped with `remote_cancel`.
+#[tauri::command]
+pub async fn remote_run(app: AppHandle, host: String, port: u16, script: String, id: String) -> Result<(), String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if state.jobs.lock().map(|j| j.contains_key(&id)).unwrap_or(false) {
+            return Err("That step is already running.".into());
         }
-        if let Some(t) = t_err {
-            let _ = t.join();
+        let mut args = base_args(&app, &host, port)?;
+        args.push("bash -s".into());
+        let mut child = quiet(Command::new(ssh_bin()?).args(&args))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not run ssh: {e}"))?;
+        log(&app, false, format!("[{id}] started on {host}:{port}"));
+        if let Some(mut stdin) = child.stdin.take() {
+            // Dropping stdin afterwards tells the remote shell the script is complete.
+            let _ = stdin.write_all(script.replace("\r\n", "\n").as_bytes());
         }
-        log(&app, false, format!("[{id}] finished with exit code {code}"));
-        let _ = app.emit("vd-done", Done { id, code });
-    });
-    Ok(())
+        let t_out = child.stdout.take().map(|s| pump(s, app.clone(), id.clone(), false));
+        let t_err = child.stderr.take().map(|s| pump(s, app.clone(), id.clone(), true));
+        let child = Arc::new(Mutex::new(child));
+        if let Ok(mut jobs) = state.jobs.lock() {
+            jobs.insert(id.clone(), child.clone());
+        }
+        let app2 = app.clone();
+        thread::spawn(move || {
+            // Poll instead of a blocking wait, so remote_cancel can reach the child.
+            let code = loop {
+                let step = child.lock().map(|mut c| c.try_wait());
+                match step {
+                    Ok(Ok(Some(status))) => break status.code().unwrap_or(-1),
+                    Ok(Ok(None)) => thread::sleep(Duration::from_millis(150)),
+                    _ => break -1,
+                }
+            };
+            if let Some(t) = t_out {
+                let _ = t.join();
+            }
+            if let Some(t) = t_err {
+                let _ = t.join();
+            }
+            let state = app2.state::<AppState>();
+            if let Ok(mut jobs) = state.jobs.lock() {
+                jobs.remove(&id);
+            };
+            log(&app2, false, format!("[{id}] finished with exit code {code}"));
+            let _ = app2.emit("vd-done", Done { id, code });
+        });
+        Ok(())
+    })
+    .await
 }
 
-/// Opens the SSH tunnel: local 11434 -> Ollama on the instance, and a local port
-/// -> the chat UI on the instance. Replaces any tunnel already open.
-#[tauri::command(async)]
-pub fn tunnel_start(
+/// Stops a script started with `remote_run` by ending its ssh process. Returns
+/// true when there was one to stop. The "vd-done" event still follows.
+#[tauri::command]
+pub fn remote_cancel(app: AppHandle, id: String) -> bool {
+    let state = app.state::<AppState>();
+    let job = state.jobs.lock().ok().and_then(|j| j.get(&id).cloned());
+    match job {
+        Some(child) => {
+            if let Ok(mut c) = child.lock() {
+                let _ = c.kill();
+            }
+            log(&app, false, format!("[{id}] cancelled"));
+            true
+        }
+        None => false,
+    }
+}
+
+/// True when this PC's port is taken: something already answers on it, or it
+/// cannot be bound (Windows reserves some port ranges for Hyper-V and WSL).
+fn port_taken(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
+        return true;
+    }
+    TcpListener::bind(addr).is_err()
+}
+
+/// The wanted port, or the next free one above it (never `avoid`).
+fn free_port(want: u16, avoid: u16) -> Option<u16> {
+    (want..=want.saturating_add(25)).find(|p| *p != avoid && *p != 0 && !port_taken(*p))
+}
+
+#[derive(Serialize)]
+pub struct TunnelInfo {
+    /// Port on this PC that leads to the model API (Ollama) on the instance.
+    local_api: u16,
+    /// Port on this PC that leads to the chat UI on the instance.
+    local_chat: u16,
+}
+
+/// Opens the SSH tunnel: a local port -> Ollama on the instance, and a local port
+/// -> the chat UI on the instance. Replaces any tunnel already open. When a wanted
+/// local port is busy the next free one is used, and the ports actually in use are
+/// returned. Returns only once the tunnel really accepts connections.
+#[tauri::command]
+pub async fn tunnel_start(
     app: AppHandle,
     host: String,
     port: u16,
     ollama_port: u16,
     chat_port: u16,
     local_chat_port: u16,
-) -> Result<(), String> {
-    tunnel_stop(app.clone());
-    if ollama_port == 0 || chat_port == 0 || local_chat_port == 0 {
-        return Err("A port number is missing.".into());
-    }
-    let mut args: Vec<String> = vec![
-        "-N".into(),
-        "-o".into(),
-        "ExitOnForwardFailure=yes".into(),
-        "-L".into(),
-        format!("11434:localhost:{ollama_port}"),
-        "-L".into(),
-        format!("{local_chat_port}:localhost:{chat_port}"),
-    ];
-    args.extend(base_args(&app, &host, port)?);
-    let mut child = quiet(Command::new(ssh_bin()?).args(&args))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not run ssh: {e}"))?;
-    if let Some(stderr) = child.stderr.take() {
-        pump(stderr, app.clone(), "tunnel".into(), true);
-    }
-    // A tunnel that cannot bind its ports or log in exits within a moment.
-    thread::sleep(Duration::from_millis(3500));
-    if let Ok(Some(status)) = child.try_wait() {
-        log(&app, false, format!("tunnel closed right away (exit {:?})", status.code()));
-        return Err("The tunnel closed right away. Usual causes: another program already uses the local port, or the instance is not ready. The Log tab has the exact message.".into());
-    }
-    log(&app, false, format!("tunnel open: localhost:11434 -> Ollama {ollama_port}, localhost:{local_chat_port} -> chat {chat_port}"));
-    let state = app.state::<AppState>();
-    if let Ok(mut t) = state.tunnel.lock() {
-        *t = Some(child);
-    };
-    Ok(())
+    local_api_port: u16,
+) -> Result<TunnelInfo, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let _gate = state.tunnel_gate.lock().map_err(|_| "The tunnel is busy.".to_string())?;
+        stop_tunnel(&app, false);
+        if ollama_port == 0 || chat_port == 0 || local_chat_port == 0 || local_api_port == 0 {
+            return Err("A port number is missing.".into());
+        }
+        let tail = base_args(&app, &host, port)?;
+        let bin = ssh_bin()?;
+        let local_api = free_port(local_api_port, 0)
+            .ok_or_else(|| format!("No free port near {local_api_port} on this PC for the model API."))?;
+        let local_chat = free_port(local_chat_port, local_api)
+            .ok_or_else(|| format!("No free port near {local_chat_port} on this PC for the chat."))?;
+        let mut args: Vec<String> = vec![
+            "-N".into(),
+            "-o".into(),
+            "ExitOnForwardFailure=yes".into(),
+            "-L".into(),
+            // 127.0.0.1 on the instance side: "localhost" there can mean IPv6 first,
+            // where neither Ollama nor the chat UI listens.
+            format!("{local_api}:127.0.0.1:{ollama_port}"),
+            "-L".into(),
+            format!("{local_chat}:127.0.0.1:{chat_port}"),
+        ];
+        args.extend(tail);
+        let mut child = quiet(Command::new(bin).args(&args))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not run ssh: {e}"))?;
+        if let Some(stderr) = child.stderr.take() {
+            pump(stderr, app.clone(), "tunnel".into(), true);
+        }
+        // Keep the process where tunnel_stop can find it while it is still connecting.
+        if let Ok(mut t) = state.tunnel.lock() {
+            *t = Some(child);
+        }
+        // ssh starts listening on the local ports only after it has logged in, so a
+        // successful local connection means the tunnel is really up.
+        let chat_addr = SocketAddr::from(([127, 0, 0, 1], local_chat));
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            {
+                let mut t = state.tunnel.lock().map_err(|_| "The tunnel is busy.".to_string())?;
+                match t.as_mut().map(|c| c.try_wait()) {
+                    None => return Err("The tunnel was closed while it was connecting.".into()),
+                    Some(Ok(None)) => {}
+                    Some(status) => {
+                        *t = None;
+                        let code = status.ok().flatten().and_then(|s| s.code());
+                        log(&app, false, format!("tunnel did not open (ssh exit {code:?})"));
+                        return Err("The tunnel could not be opened: the instance refused the connection or is not ready. The lines above (and the Log tab) have the exact message.".into());
+                    }
+                }
+            }
+            if TcpStream::connect_timeout(&chat_addr, Duration::from_millis(300)).is_ok() {
+                break;
+            }
+            if Instant::now() > deadline {
+                stop_tunnel(&app, false);
+                return Err("The tunnel did not come up within 45 seconds. Check your internet connection and that the instance is running.".into());
+            }
+            thread::sleep(Duration::from_millis(300));
+        }
+        log(&app, false, format!("tunnel open: localhost:{local_api} -> Ollama {ollama_port}, localhost:{local_chat} -> chat {chat_port}"));
+        Ok(TunnelInfo { local_api, local_chat })
+    })
+    .await
 }
 
-#[tauri::command]
-pub fn tunnel_stop(app: AppHandle) {
+fn stop_tunnel(app: &AppHandle, announce: bool) {
     let state = app.state::<AppState>();
     let child = state.tunnel.lock().ok().and_then(|mut t| t.take());
     if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
-        log(&app, false, "tunnel closed");
+        if announce {
+            log(app, false, "tunnel closed");
+        }
     }
+}
+
+#[tauri::command]
+pub fn tunnel_stop(app: AppHandle) {
+    stop_tunnel(&app, true);
 }
 
 /// True while the tunnel process is still running.
 #[tauri::command]
 pub fn tunnel_status(app: AppHandle) -> bool {
     let state = app.state::<AppState>();
-    let Ok(mut t) = state.tunnel.lock() else { return false };
-    let alive = match t.as_mut() {
-        Some(child) => matches!(child.try_wait(), Ok(None)),
-        None => false,
+    let mut ended = None;
+    let alive = {
+        let Ok(mut t) = state.tunnel.lock() else { return false };
+        let alive = match t.as_mut() {
+            Some(child) => match child.try_wait() {
+                Ok(None) => true,
+                other => {
+                    ended = Some(other.ok().flatten().and_then(|s| s.code()));
+                    false
+                }
+            },
+            None => false,
+        };
+        if !alive {
+            *t = None;
+        }
+        alive
     };
-    if !alive {
-        *t = None;
+    if let Some(code) = ended {
+        log(&app, false, format!("tunnel closed by itself (ssh exit {code:?})"));
     }
     alive
+}
+
+/// Ends the tunnel and every running remote script. Called when the app exits.
+pub fn kill_all(app: &AppHandle) {
+    stop_tunnel(app, false);
+    let state = app.state::<AppState>();
+    let jobs: Vec<Arc<Mutex<std::process::Child>>> =
+        state.jobs.lock().map(|j| j.values().cloned().collect()).unwrap_or_default();
+    for child in jobs {
+        if let Ok(mut c) = child.lock() {
+            let _ = c.kill();
+        };
+    }
 }

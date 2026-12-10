@@ -91,6 +91,7 @@
             <div class="row"><span class="k">Status</span><span class="v" id="i-status">—</span></div>
             <div class="row"><span class="k">SSH address</span><span class="v" id="i-addr">—</span></div>
             <div class="row"><span class="k">Cost</span><span class="v" id="i-cost">—</span></div>
+            <div class="row"><span class="k">Vast credit</span><span class="v" id="i-credit">—</span></div>
             <div class="row"><span class="k">Tunnel</span><span class="v" id="i-tunnel">closed</span></div>
           </div>
           <div class="ports">
@@ -98,11 +99,13 @@
             <div><label>Chat port (instance)</label><input type="number" id="p-chat" min="1" max="65535" /></div>
             <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
           </div>
+          <label class="chk"><input type="checkbox" id="opt-autochat" checked /> Open the chat in my browser when it is ready</label>
           <div class="btns">
             <button class="btn sm" id="btn-i-refresh">Refresh</button>
             <button class="btn sm" id="btn-i-prep">Prepare (pull model)</button>
             <button class="btn sm" id="btn-i-tunnel">Open tunnel</button>
             <button class="btn sm" id="btn-i-chat">Open chat</button>
+            <button class="btn sm" id="btn-i-health">Check health</button>
           </div>
           <div class="btns">
             <button class="btn sm" id="btn-i-stop">Stop instance</button>
@@ -110,10 +113,14 @@
             <button class="btn sm" data-url="https://cloud.vast.ai/instances/">View in Vast console</button>
           </div>
           <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk.</p>
+          <div id="acct-wrap" hidden>
+            <div class="or">Also on your Vast account:</div>
+            <div id="acct"></div>
+          </div>
         </section>
 
         <section class="card">
-          <h2>Activity</h2>
+          <div class="cardhead"><h2>Activity</h2><span class="job" id="txt-job"></span><button class="btn sm" id="btn-cancel" hidden>Cancel</button></div>
           <div class="out" id="activity"></div>
           <div class="inrow" style="margin-top:10px">
             <input type="text" id="in-cmd" placeholder="Run a command on the instance, e.g. nvidia-smi" autocomplete="off" spellcheck="false" />
@@ -141,6 +148,20 @@
   </section>
 
   <div class="note">Orchestration only — no bundled engine. Engines, frontends and models are credited to their owners.</div>
+</div>
+<!-- Shown when the window is closed while an instance is still billing -->
+<div class="modal" id="quit" hidden>
+  <div class="box">
+    <h2>Before you go</h2>
+    <p id="quit-txt"></p>
+    <div class="btns">
+      <button class="btn sm danger" id="quit-destroy">Destroy it and quit</button>
+      <button class="btn sm" id="quit-stop">Stop it and quit</button>
+      <button class="btn sm" id="quit-leave">Quit, leave it running</button>
+      <button class="btn sm" id="quit-stay">Back to VastDeck</button>
+    </div>
+    <p class="hint" id="quit-err"></p>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>

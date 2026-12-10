@@ -16,9 +16,11 @@ drives are credited in [CREDITS.md](CREDITS.md).
    it for you) and creates its own SSH key.
 3. Paste your Vast.ai API key and save it. It stays on your computer.
 4. On the **Deck** tab pick **model + GPU**, then click **Provision & launch** and
-   choose one of the offers. VastDeck rents it, downloads the model, opens the tunnel
-   and opens the chat in your browser.
-5. When you finish, click **Destroy instance** so billing stops.
+   choose one of the offers. VastDeck rents it, downloads and loads the model, opens
+   the tunnel and opens the chat in your browser. Press the button again later and it
+   continues with the instance you already have.
+5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
+   about it when you close the window while an instance is still running.
 
 Prefer to rent by hand? Use **Open Vast console**, then paste the instance's SSH line
 into the Connect tab.
