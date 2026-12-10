@@ -22,6 +22,9 @@ VastDeck claims no affiliation with or endorsement by any of them.
 - **LibreChat** — MIT. https://github.com/danny-avila/LibreChat
 - **Msty** — proprietary (optional, paid). https://msty.app
 
+## System tools
+- **OpenSSH** — BSD-style licence. https://www.openssh.com (VastDeck uses the copy on your system)
+
 ## Framework
 - **Tauri** — MIT / Apache-2.0. https://tauri.app
 

@@ -4,201 +4,145 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>VastDeck</title>
-<style>
-  :root{
-    --bg:#0b0e14; --panel:#121724; --panel2:#0f1420; --border:#222a3a;
-    --txt:#e6e9ef; --muted:#8b93a7; --accent:#4c8dff; --accent2:#3ddc97;
-    --chip:#1a2132; --chipOn:#1f3a63; --warn:#f0b357; --radius:12px;
-  }
-  *{box-sizing:border-box}
-  html,body{margin:0;background:var(--bg);color:var(--txt);
-    font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    -webkit-font-smoothing:antialiased}
-  .wrap{max-width:980px;margin:0 auto;padding:22px 20px 28px}
-  header{display:flex;align-items:center;gap:12px;margin-bottom:4px}
-  .logo{width:34px;height:34px;border-radius:9px;
-    background:linear-gradient(135deg,var(--accent),#7b5bff);
-    display:grid;place-items:center;font-weight:800;color:#fff;font-size:17px}
-  h1{font-size:20px;margin:0;letter-spacing:.2px}
-  .tag{color:var(--muted);font-size:13px;margin:2px 0 18px 46px}
-  .grid{display:grid;grid-template-columns:1.05fr 1fr;gap:16px}
-  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
-  .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin:0 0 12px}
-  .field{margin-bottom:14px}
-  .field > label{display:block;font-size:12px;color:var(--muted);margin-bottom:7px}
-  .seg{display:flex;flex-wrap:wrap;gap:7px}
-  .seg button{background:var(--chip);border:1px solid var(--border);color:var(--txt);
-    padding:7px 11px;border-radius:9px;font-size:12.5px;cursor:pointer;transition:.12s}
-  .seg button:hover{border-color:#39466a}
-  .seg button[aria-pressed="true"]{background:var(--chipOn);border-color:var(--accent);color:#fff}
-  .plan .row{display:flex;justify-content:space-between;align-items:baseline;
-    padding:9px 0;border-bottom:1px dashed var(--border);font-size:13.5px}
-  .plan .row:last-child{border-bottom:0}
-  .plan .k{color:var(--muted)}
-  .plan .v{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
-  .pill{display:inline-block;background:var(--panel2);border:1px solid var(--border);
-    border-radius:7px;padding:2px 7px;font-size:12px;color:var(--accent2);margin-left:6px}
-  .cmd{margin-top:14px;background:#070a10;border:1px solid var(--border);border-radius:9px;
-    padding:11px 12px;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-    font-size:11.5px;color:#cdd6e6;line-height:1.55;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
-  .cmd .flag{color:var(--accent)} .cmd .str{color:var(--accent2)}
-  .foot{display:flex;gap:10px;margin-top:16px}
-  .btn{flex:1;text-align:center;padding:11px;border-radius:10px;font-size:13.5px;font-weight:600;
-    border:1px solid var(--border);cursor:pointer;user-select:none}
-  .btn.primary{background:linear-gradient(135deg,var(--accent),#6a63ff);color:#fff;border:0}
-  .btn.ghost{background:transparent;color:var(--txt)}
-  .btn:active{transform:translateY(1px)}
-  .edtag{margin-left:auto;font-size:11px;color:var(--muted)}
-  .note{color:var(--muted);font-size:11.5px;margin-top:16px;text-align:center}
-  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);
-    background:#161c2b;border:1px solid var(--border);color:var(--txt);
-    padding:10px 16px;border-radius:10px;font-size:12.5px;max-width:560px;
-    box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;pointer-events:none;
-    transition:opacity .2s;z-index:50}
-  .toast.show{opacity:1}
-</style>
+<link rel="stylesheet" href="app.css" />
 </head>
 <body>
 <div class="wrap">
   <header>
     <div class="logo">V</div>
     <div><h1>VastDeck</h1></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="deck" aria-selected="true">Deck</button>
+      <button role="tab" data-tab="connect" aria-selected="false">Connect</button>
+      <button role="tab" data-tab="log" aria-selected="false">Log</button>
+    </nav>
     <div class="edtag" id="edtag"></div>
   </header>
   <div class="tag">Rent a GPU, run your own Qwen chat — point, click, connect.</div>
+  <div id="advisory-slot"></div>
 
-  <div class="grid">
-    <section class="card">
-      <h2>Choose</h2>
-      <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
-      <div class="field"><label>GPU</label><div class="seg" id="seg-gpu"></div></div>
-      <div class="field" style="margin-bottom:0"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
-    </section>
+  <!-- Deck: choose model, GPU and stack -->
+  <section id="tab-deck">
+    <div class="grid">
+      <section class="card">
+        <h2>Choose</h2>
+        <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
+        <div class="field"><label>GPU</label><div class="seg" id="seg-gpu"></div></div>
+        <div class="field" style="margin-bottom:0"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
+      </section>
+      <section class="card plan">
+        <h2>Your plan</h2>
+        <div id="plan"></div>
+        <div class="cmd" id="cmd"></div>
+        <div class="foot">
+          <button class="btn primary" id="btn-launch">Provision &amp; launch</button>
+          <button class="btn" id="btn-save">Save as default</button>
+        </div>
+      </section>
+    </div>
+  </section>
 
-    <section class="card plan">
-      <h2>Your plan</h2>
-      <div id="plan"></div>
-      <div class="cmd" id="cmd"></div>
-      <div class="foot">
-        <div class="btn primary" id="btn-launch">Provision &amp; launch</div>
-        <div class="btn ghost" id="btn-save">Save profile</div>
+  <!-- Connect: the guided workflow -->
+  <section id="tab-connect" hidden>
+    <div class="cols">
+      <div class="col">
+        <section class="card">
+          <h2>1 · This PC</h2>
+          <div class="line"><span class="dot" id="dot-ssh"></span><span class="grow" id="txt-ssh">OpenSSH: not checked yet</span>
+            <button class="btn sm" id="btn-ssh-install" hidden>Install OpenSSH</button></div>
+          <div class="line"><span class="dot" id="dot-key"></span><span class="grow" id="txt-key">SSH key: not checked yet</span>
+            <button class="btn sm" id="btn-key-make" hidden>Create key</button>
+            <button class="btn sm" id="btn-key-copy" hidden>Copy public key</button></div>
+          <div class="btns"><button class="btn sm" id="btn-pc-check">Check again</button></div>
+        </section>
+
+        <section class="card">
+          <h2>2 · Vast account</h2>
+          <div class="line"><span class="dot" id="dot-api"></span><span class="grow" id="txt-api">API key: not saved</span></div>
+          <div class="inrow">
+            <input type="password" id="in-api" placeholder="Paste your Vast API key" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-api-save">Save</button>
+          </div>
+          <div class="btns">
+            <button class="btn sm" data-url="https://cloud.vast.ai/manage-keys/">Get an API key</button>
+            <button class="btn sm" data-url="https://cloud.vast.ai/create/">Open Vast console</button>
+            <button class="btn sm" id="btn-api-forget" hidden>Remove saved key</button>
+          </div>
+          <p class="hint">The key stays on this PC and is never written to the log.</p>
+        </section>
+
+        <section class="card">
+          <h2>3 · Get a GPU</h2>
+          <div class="line"><span class="grow" id="txt-want"></span></div>
+          <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-offers">Find offers</button></div>
+          <div id="offers"></div>
+          <p class="hint warn" id="txt-offers" hidden></p>
+          <div class="or">Or rent in the Vast console yourself, then paste the instance's SSH line here:</div>
+          <input type="text" id="in-line" placeholder="ssh -p 12345 root@ssh4.vast.ai -L 8080:localhost:8080" autocomplete="off" spellcheck="false" />
+          <p class="hint" id="txt-line"></p>
+        </section>
       </div>
+
+      <div class="col">
+        <section class="card">
+          <h2>4 · Instance</h2>
+          <div class="kv">
+            <div class="row"><span class="k">Instance</span><span class="v" id="i-id">none yet</span></div>
+            <div class="row"><span class="k">Status</span><span class="v" id="i-status">—</span></div>
+            <div class="row"><span class="k">SSH address</span><span class="v" id="i-addr">—</span></div>
+            <div class="row"><span class="k">Cost</span><span class="v" id="i-cost">—</span></div>
+            <div class="row"><span class="k">Tunnel</span><span class="v" id="i-tunnel">closed</span></div>
+          </div>
+          <div class="ports">
+            <div><label>Ollama port (instance)</label><input type="number" id="p-ollama" min="1" max="65535" /></div>
+            <div><label>Chat port (instance)</label><input type="number" id="p-chat" min="1" max="65535" /></div>
+            <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
+          </div>
+          <div class="btns">
+            <button class="btn sm" id="btn-i-refresh">Refresh</button>
+            <button class="btn sm" id="btn-i-prep">Prepare (pull model)</button>
+            <button class="btn sm" id="btn-i-tunnel">Open tunnel</button>
+            <button class="btn sm" id="btn-i-chat">Open chat</button>
+          </div>
+          <div class="btns">
+            <button class="btn sm" id="btn-i-stop">Stop instance</button>
+            <button class="btn sm danger" id="btn-i-destroy">Destroy instance</button>
+            <button class="btn sm" data-url="https://cloud.vast.ai/instances/">View in Vast console</button>
+          </div>
+          <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk.</p>
+        </section>
+
+        <section class="card">
+          <h2>Activity</h2>
+          <div class="out" id="activity"></div>
+          <div class="inrow" style="margin-top:10px">
+            <input type="text" id="in-cmd" placeholder="Run a command on the instance, e.g. nvidia-smi" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-cmd">Run</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- Log -->
+  <section id="tab-log" hidden>
+    <section class="card">
+      <h2>Log</h2>
+      <div class="checks">
+        <label><input type="checkbox" id="log-on" checked /> Logging</label>
+        <label><input type="checkbox" id="log-diag" /> Diagnostic detail</label>
+        <button class="btn sm" id="btn-log-save">Save log to file</button>
+        <button class="btn sm" id="btn-log-copy">Copy</button>
+        <button class="btn sm" id="btn-log-clear">Clear</button>
+      </div>
+      <div class="out" id="log-out"></div>
+      <p class="hint">Normal records each step and its result. Diagnostic also records every command, API call and line of output from the instance. Your API key and private SSH key are never logged. Saved logs go to your Downloads folder.</p>
     </section>
-  </div>
+  </section>
+
   <div class="note">Orchestration only — no bundled engine. Engines, frontends and models are credited to their owners.</div>
 </div>
 <div class="toast" id="toast"></div>
-
-<script>
-// Mirrors catalog.json so the UI runs standalone; the app also pulls the live
-// catalog.json to stay current. Keep these two in step.
-const CAT = {
-  models:[
-    {key:"q38",name:"Qwen3.8-27B",defaultCtx:65536,ollama:"huihui_ai/qwen3.8-abliterated",vllm:"huihui-ai/Huihui-Qwen3.8-27B-abliterated",sizeGB:{fp4:17,fp8:30,bf16:54}},
-    {key:"q4",name:"Qwen4-35B-A3B",defaultCtx:131072,ollama:"orcarouter/qwen4-35b-a3b-abliterated",vllm:"OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",sizeGB:{fp4:33,fp8:40,bf16:70}}
-  ],
-  gpus:[
-    {key:"5090",name:"RTX 5090",vram:32,arch:"blackwell",cost:"0.60–0.90",fp4:true,opt:{kv:"q4_0",mem:0.92,maxCtx:32768,prec:"fp8"}},
-    {key:"pro6000",name:"RTX PRO 6000",vram:96,arch:"blackwell",cost:"1.34–1.60",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:131072,prec:"fp4"}},
-    {key:"h100",name:"H100",vram:80,arch:"hopper",cost:"1.60–1.90",fp4:false,opt:{kv:"q8_0",mem:0.92,maxCtx:131072,prec:"fp8"}},
-    {key:"h200",name:"H200",vram:141,arch:"hopper",cost:"3.30–4.80",fp4:false,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp8"}},
-    {key:"b200",name:"B200",vram:180,arch:"blackwell",cost:"7.50–10.00",fp4:true,opt:{kv:"q8_0",mem:0.90,maxCtx:262144,prec:"fp4"}}
-  ],
-  stacks:[{key:"ollama",name:"Ollama"},{key:"vllm",name:"vLLM"}]
-};
-const state={model:"q4",gpu:"pro6000",stack:"vllm"};
-let lastCmd="";
-const $=id=>document.getElementById(id);
-
-function seg(elId,items,sel,on){
-  const el=$(elId); el.innerHTML="";
-  items.forEach(it=>{const b=document.createElement("button");
-    b.textContent=it.name; b.setAttribute("aria-pressed",it.key===sel);
-    b.onclick=()=>on(it.key); el.appendChild(b);});
-}
-function roundUp10(n){return Math.ceil(n/10)*10;}
-
-function render(){
-  const m=CAT.models.find(x=>x.key===state.model),
-        g=CAT.gpus.find(x=>x.key===state.gpu),
-        s=state.stack;
-  const prec=g.opt.prec, size=m.sizeGB[prec]||m.sizeGB.fp8;
-  const ctx=Math.min(m.defaultCtx,g.opt.maxCtx);
-  const disk=Math.max(40, roundUp10(size+15));
-  const id = s==="vllm"?m.vllm:m.ollama;
-  const kctx=(ctx/1024)+"K";
-  $("plan").innerHTML=`
-    <div class="row"><span class="k">Model</span><span class="v">${m.name}<span class="pill">${s==="vllm"?"safetensors":"GGUF"}</span></span></div>
-    <div class="row"><span class="k">Context (num_ctx)</span><span class="v">${ctx.toLocaleString()} <span class="pill">${kctx}</span></span></div>
-    <div class="row"><span class="k">Recommended disk</span><span class="v">${disk} GB</span></div>
-    <div class="row"><span class="k">Precision</span><span class="v">${prec.toUpperCase()}${g.fp4&&prec==="fp4"?' <span class="pill">Blackwell</span>':""}</span></div>
-    <div class="row"><span class="k">KV-cache quant</span><span class="v">${g.opt.kv}</span></div>
-    <div class="row"><span class="k">GPU memory util</span><span class="v">${Math.round(g.opt.mem*100)}%</span></div>
-    <div class="row"><span class="k">Est. cost</span><span class="v">$${g.cost}/hr</span></div>`;
-  const c=$("cmd");
-  if(s==="vllm"){
-    const parts=["vllm serve "+id,"  --max-model-len "+ctx];
-    if(prec==="fp4") parts.push("  --quantization modelopt_fp4");
-    parts.push("  --gpu-memory-utilization "+g.opt.mem,"  --kv-cache-dtype fp8");
-    lastCmd=parts.join("\n");
-    c.innerHTML=`<span class="flag">vllm</span> serve <span class="str">${id}</span>`+
-      `\n  <span class="flag">--max-model-len</span> ${ctx}`+
-      (prec==="fp4"?`\n  <span class="flag">--quantization</span> modelopt_fp4`:"")+
-      `\n  <span class="flag">--gpu-memory-utilization</span> ${g.opt.mem}`+
-      `\n  <span class="flag">--kv-cache-dtype</span> fp8`;
-  }else{
-    lastCmd="OLLAMA_KV_CACHE_TYPE="+g.opt.kv+" ollama serve\nollama run "+id+"\n  -- /set parameter num_ctx "+ctx;
-    c.innerHTML=`<span class="flag">OLLAMA_KV_CACHE_TYPE</span>=<span class="str">${g.opt.kv}</span> ollama serve`+
-      `\n<span class="flag">ollama</span> run <span class="str">${id}</span>`+
-      `\n  <span class="flag">--</span> /set parameter num_ctx ${ctx}`;
-  }
-  seg("seg-model",CAT.models,state.model,k=>{state.model=k;render();});
-  seg("seg-gpu",CAT.gpus,state.gpu,k=>{state.gpu=k;render();});
-  seg("seg-stack",CAT.stacks,state.stack,k=>{state.stack=k;render();});
-}
-render();
-
-let toastTimer;
-function toast(msg){
-  const t=$("toast"); t.textContent=msg; t.classList.add("show");
-  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("show"),3400);
-}
-function copy(text){
-  try{ if(navigator.clipboard){ navigator.clipboard.writeText(text); return; } }catch(e){}
-  const ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta);
-  ta.select(); try{document.execCommand("copy");}catch(e){} ta.remove();
-}
-$("btn-launch").onclick=()=>{
-  copy(lastCmd);
-  toast("Serve command copied. One-click provisioning is coming — for now paste it into your instance shell.");
-};
-$("btn-save").onclick=()=>{ toast("Saving profiles arrives with the backend step."); };
-
-// In-app only: label the real edition and show the Lite advisory on Full only.
-(async function init(){
-  if(!window.__TAURI__) return;
-  try{
-    const info = await window.__TAURI__.core.invoke("app_info");
-    if(info && info.edition){
-      $("edtag").textContent = info.edition + " edition";
-      if(info.edition === "Full"){
-        const s = await window.__TAURI__.core.invoke("detect_specs");
-        if(s && s.recommend_lite) showAdvisory(s);
-      }
-    }
-  }catch(e){ /* not in app context */ }
-})();
-function showAdvisory(s){
-  const bar=document.createElement("div");
-  bar.style.cssText="display:flex;gap:10px;align-items:center;margin:0 0 16px;padding:10px 14px;"+
-    "background:#2a2410;border:1px solid #6b5a1f;border-radius:10px;color:#f0d9a0;font-size:12.5px";
-  bar.innerHTML='<span style="flex:1">This PC ('+s.ram_gb+' GB RAM) runs <b>VastDeck Lite</b> more smoothly.</span>'+
-    '<a href="https://github.com/Najip/VastDeck/releases" style="color:#9fd0ff;text-decoration:none;font-weight:600">Get Lite</a>'+
-    '<span id="vd-dismiss" style="cursor:pointer;color:#8b93a7">Continue</span>';
-  const wrap=document.querySelector(".wrap");
-  wrap.insertBefore(bar, wrap.children[2]);
-  bar.querySelector("#vd-dismiss").onclick=()=>bar.remove();
-}
-</script>
+<script src="app.js"></script>
 </body>
 </html>

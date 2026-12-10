@@ -20,8 +20,25 @@ beside the executable, so nothing touches the system.
 
 ## Instance access
 
-Default path is your own shell (WSL on Windows) over SSH. The Jupyter web terminal is an
-optional fallback toggle — the goal is to not depend on Jupyter at all.
+VastDeck uses the system's own OpenSSH (`ssh`, `ssh-keygen`) — it ships no SSH code.
+On Windows it can install the built-in OpenSSH client when it is missing. It creates a
+dedicated key pair (`~/.ssh/vastdeck_ed25519`), registers the public half with Vast
+through the API, runs the preparation script on the instance over SSH, and holds the
+tunnel open (local 11434 to Ollama, local 8080 to the chat UI). The chat always opens
+in the user's own browser.
+
+## Vast.ai API
+
+`src-tauri/src/vast.rs` calls the Vast REST API directly (search offers, rent, poll
+status, stop, destroy, SSH keys), so no Vast CLI or Python is needed. The API key is
+kept in `settings.json` on the user's computer and is never logged. Renting by hand in
+the Vast console and pasting the SSH line remains available as a fallback.
+
+## Logging
+
+One log with an on/off switch and two levels: Normal (each step and its result) and
+Diagnostic (also every command, API call and line of instance output). **Save log**
+writes it to a text file in the Downloads folder.
 
 ## Spec check
 

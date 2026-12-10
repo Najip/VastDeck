@@ -12,11 +12,16 @@ drives are credited in [CREDITS.md](CREDITS.md).
 ## Quick start
 
 1. Download VastDeck for your OS (Lite or Full) from **Releases**.
-2. Open it — the dependency doctor installs anything missing (SSH client, Vast CLI).
-3. Add your Vast.ai API key in **Settings**.
-4. Pick **model + GPU + stack**. VastDeck fills in `num_ctx`, recommended disk, and the
-   per-GPU tuning.
-5. Click **Provision & launch**, then open the chat.
+2. Open the **Connect** tab. VastDeck checks for OpenSSH (on Windows it can install
+   it for you) and creates its own SSH key.
+3. Paste your Vast.ai API key and save it. It stays on your computer.
+4. On the **Deck** tab pick **model + GPU**, then click **Provision & launch** and
+   choose one of the offers. VastDeck rents it, downloads the model, opens the tunnel
+   and opens the chat in your browser.
+5. When you finish, click **Destroy instance** so billing stops.
+
+Prefer to rent by hand? Use **Open Vast console**, then paste the instance's SSH line
+into the Connect tab.
 
 ## Docs
 
