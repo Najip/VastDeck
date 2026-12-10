@@ -43,6 +43,7 @@ jobs:
       version_code: ${{ steps.m.outputs.version_code }}
       arches: ${{ steps.m.outputs.arches }}
       macos: ${{ steps.m.outputs.macos }}
+      installer: ${{ steps.m.outputs.installer }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,17 +79,19 @@ jobs:
           else
             MODE=ci; TAG="${BASE_VER}-canary-${SHORT_SHA}"
           fi
-          # Everyday pushes and pull requests build the test set: Windows x64 (Lite
-          # and Full) and the Android module. Windows arm64 and macOS join for
+          # Everyday pushes and pull requests build the test set: Windows x64 Lite
+          # and Full, both portable only (no installer), and the Android module
+          # (arm64). Windows arm64, the Full installer and macOS join for
           # pre-releases, releases and manually started runs (Run workflow, as is):
           # macOS minutes cost the most.
           if [[ "$MODE" == "ci" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
-            ARCHES='["x64"]'; MACOS=false
+            ARCHES='["x64"]'; MACOS=false; INSTALLER=false
           else
-            ARCHES='["x64","arm64"]'; MACOS=true
+            ARCHES='["x64","arm64"]'; MACOS=true; INSTALLER=true
           fi
           echo "arches=$ARCHES" >> "$GITHUB_OUTPUT"
           echo "macos=$MACOS"   >> "$GITHUB_OUTPUT"
+          echo "installer=$INSTALLER" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE"   >> "$GITHUB_OUTPUT"
           echo "tag=$TAG"     >> "$GITHUB_OUTPUT"
           echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
@@ -96,7 +99,8 @@ jobs:
 
   # Windows first; Linux returns once the Windows editions are solid.
   # Lite and Full are separate builds: Full is compiled with --features full and
-  # bundled as an NSIS installer (+ a portable exe); Lite is portable only.
+  # bundled as an NSIS installer (+ a portable exe); Lite is portable only. Test
+  # builds make the portable exe of each and skip the installer.
   build-windows:
     needs: [meta]
     strategy:
@@ -130,35 +134,53 @@ jobs:
 
       - name: Build (${{ matrix.edition }} / ${{ matrix.arch }})
         shell: bash
+        env:
+          INSTALLER: ${{ needs.meta.outputs.installer }}
         run: |
-          if [ "${{ matrix.edition }}" = "full" ]; then
+          if [ "${{ matrix.edition }}" = "full" ] && [ "$INSTALLER" = true ]; then
             cargo tauri build --target "$TRIPLE" --features full --bundles nsis
+          elif [ "${{ matrix.edition }}" = "full" ]; then
+            cargo tauri build --target "$TRIPLE" --features full --no-bundle
           else
             cargo tauri build --target "$TRIPLE" --no-bundle
           fi
 
-      - name: Collect (Full = installer + portable, Lite = portable)
+      - name: Collect (portable, and Full's installer outside test builds)
         shell: bash
+        env:
+          INSTALLER: ${{ needs.meta.outputs.installer }}
         run: |
           set -e
           VER="${{ needs.meta.outputs.tag }}"
           ARCH="${{ matrix.arch }}"
+          ED="${{ matrix.edition == 'full' && 'Full' || 'Lite' }}"
           REL="src-tauri/target/${TRIPLE}/release"
           OUT="dist"; mkdir -p "$OUT"
           # No "|| true": a missing file must fail the job instead of shipping half a build.
-          if [ "${{ matrix.edition }}" = "full" ]; then
-            cp "$REL"/bundle/nsis/*-setup.exe "$OUT/VastDeck-Full-${VER}-windows-${ARCH}-setup.exe"
-            cp "$REL"/vastdeck.exe            "$OUT/VastDeck-Full-${VER}-windows-${ARCH}-portable.exe"
-          else
-            cp "$REL"/vastdeck.exe            "$OUT/VastDeck-Lite-${VER}-windows-${ARCH}-portable.exe"
+          PORTABLE="$OUT/VastDeck-${ED}-${VER}-windows-${ARCH}-portable.exe"
+          cp "$REL"/vastdeck.exe "$PORTABLE"
+          echo "PORTABLE=$PORTABLE" >> "$GITHUB_ENV"
+          if [ "$ED" = Full ] && [ "$INSTALLER" = true ]; then
+            SETUP="$OUT/VastDeck-Full-${VER}-windows-${ARCH}-setup.exe"
+            cp "$REL"/bundle/nsis/*-setup.exe "$SETUP"
+            echo "SETUP=$SETUP" >> "$GITHUB_ENV"
           fi
           echo "Collected:"; ls -la "$OUT"
 
-      - name: Upload build artifacts
+      # Each file as it is, not wrapped in another zip.
+      - name: Upload the portable exe
         uses: actions/upload-artifact@v7
         with:
-          name: vastdeck-windows-${{ matrix.arch }}-${{ matrix.edition }}-${{ needs.meta.outputs.tag }}
-          path: dist/*
+          path: ${{ env.PORTABLE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the installer
+        if: env.SETUP != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.SETUP }}
+          archive: false
           if-no-files-found: error
 
       - name: Attach to release (pre / release only)
