@@ -80,8 +80,13 @@ through two searches, both against public catalogs and without any login:
   scores come from the UGI Leaderboard's public data file; a result gets one only
   when its name is that of a rated model, so an abliterated upload never inherits
   the score of the model it was made from. Most new models are not rated yet.
-- **GPUs**: Vast's public list of card names; the memory and current price of a
-  chosen card come from its cheapest offer.
+- **GPUs**: Vast's public list of GPU types, shown as a tree grouped the way Vast's
+  own search groups it (RTX by series, Datacenter, GTX, Quadro and so on). Types are
+  placed by the form of their names, so new ones find their place. One or more types,
+  or whole groups, make one choice: the memory of a card and the current price come
+  from current offers (`vast_gpu_infos`, one search for all of them), and the plan is
+  made for the smallest card, or for the Memory per GPU filter when it asks for more.
+  A choice that is exactly a built-in GPU's types uses the built-in, tuned settings.
 
 The offer search takes the options from the chooser (number of GPUs, disk, price
 limit, download speed, reliability, region, datacenter hosts, sort order) and from

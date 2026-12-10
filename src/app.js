@@ -220,7 +220,15 @@ const custom = {
 const allModels = () => CAT.models.concat(custom.models);
 const allGpus = () => CAT.gpus.concat(custom.gpus);
 const curModel = () => allModels().find(x => x.key === pick.model) || CAT.models[0];
-const curGpu = () => allGpus().find(x => x.key === pick.gpu) || CAT.gpus[0];
+// A choice of several GPU types is planned for its smallest card, or for the
+// "Memory per GPU at least" filter when that asks for more (up to its largest).
+function gpuEff(g){
+  const want = Number(opt.more.minGpuRam) || 0;
+  if(!g.custom || !(g.vramMax > g.vram) || want <= g.vram) return g;
+  const v = Math.min(g.vramMax, want);
+  return Object.assign({}, g, {vram: v, opt: gpuOpt(v)});
+}
+const curGpu = () => gpuEff(allGpus().find(x => x.key === pick.gpu) || CAT.gpus[0]);
 function savePick(){ store.set("vd.pick", pick); store.set("vd.opt", opt); store.set("vd.models", custom.models); store.set("vd.gpus", custom.gpus); }
 const roundUp10 = n => Math.ceil(n / 10) * 10;
 
@@ -314,7 +322,7 @@ function render(){
   pill("Download", (plan.build ? plan.build + " · " : "") + plan.need + " GB");
   pill("Context", plan.ctx.toLocaleString() + " (" + (plan.ctx / 1024) + "K)");
   pill("Disk", plan.disk + " GB");
-  if(plan.vram) pill("GPU memory", plan.vram + " GB" + (plan.n > 1 ? " (" + plan.n + " cards)" : ""));
+  if(plan.vram) pill("GPU memory", plan.vram + (g.vramMax > g.vram ? "–" + g.vramMax * plan.n : "") + " GB" + (plan.n > 1 ? " (" + plan.n + " cards)" : ""));
   pill("Est. cost", "$" + money(g.cost, plan.n) + "/hr");
   const fit = $("txt-fit"); let warn = "";
   if(plan.vram && plan.need > plan.vram * 0.97)
@@ -547,44 +555,146 @@ function addModel(m){
 }
 
 // ---------------------------------------------------------------- Deck: any other GPU
-// The five built-in GPUs carry tuned settings. Any other card Vast offers can be
-// added from Vast's own list; its settings are then derived from its memory.
-let gpuNames = null;
-function gpuFromVast(i){
-  const v = i.vram_gb || 0;
-  return {key: "g:" + i.name, name: i.name, vram: v, vast: [i.name], cost: i.min_dph ? Number(i.min_dph).toFixed(2) + "+" : "?", fp4: false, custom: true,
-          opt: {kv: v >= 40 ? "q8_0" : "q4_0", mem: 0.90, prec: "fp8",
-                maxCtx: v >= 90 ? 131072 : v >= 44 ? 65536 : v >= 22 ? 32768 : v >= 14 ? 16384 : 8192}};
+// The five built-in GPUs carry tuned settings. Any other GPU types Vast offers can
+// be chosen in a tree like Vast's own (one type, a few, or whole groups); the
+// settings then follow from the memory of the smallest card among them.
+let gpuNames = null, gpuTree = null;
+const gpuChosen = new Set(), gpuOpen = new Set();
+// Vast's GPU types grouped the way Vast's search groups them. A type goes to the
+// first rule that takes it, depth first (a group's own rule after its subgroups'),
+// so a type Vast adds later still finds its place, or lands in Other.
+const GPU_TREE = [
+  {label:"RTX", kids:[
+    {label:"RTX 5000 Series", re:/^RTX 50[5-9]0/},
+    {label:"RTX 4000 Series", re:/^RTX 40[5-9]0/},
+    {label:"RTX 3000 Series", re:/^RTX 30[5-9]0/},
+    {label:"RTX 2000 Series", re:/^RTX 20[5-9]0/},
+    {label:"RTX PRO Series", re:/^RTX (PRO\b|\d{4}D$)/},
+    {label:"RTX ADA Series", re:/^RTX \d{4} ?Ada\b/i},
+    {label:"RTX A Series", re:/^RTX A\d{4}/}]},
+  {label:"Datacenter", re:/^G?B\d{3}\b/, kids:[
+    {label:"A100", re:/^A100/},
+    {label:"H100", re:/^H100/},
+    {label:"H200", re:/^H200/},
+    {label:"A Series", re:/^A\d{1,3}(?!\d)/},
+    {label:"L Series", re:/^L\d/},
+    {label:"Tesla", re:/^(Tesla\b|T4G$)/}]},
+  {label:"DGX", re:/^(DGX\b|GB10$)/},
+  {label:"GTX", re:/^GTX (?!TITAN)/i},
+  {label:"Quadro", re:/^(Q RTX|Quadro)\b/},
+  {label:"Titan", re:/TITAN/i},
+  {label:"Other", re:/./}
+];
+// Bigger model numbers first; then Ti, Super, the plain card, a D version, a laptop.
+function gpuOrder(a, b){
+  const k = n => { const m = /\d+/.exec(n);
+    return [m ? parseInt(m[0], 10) : 0, (/\bTi\b/.test(n) ? 2 : 0) + (/[\d\s]S(\s|$)/.test(n) ? 1 : 0) - (/\dD\b/.test(n) ? 0.5 : 0) - (/laptop/i.test(n) ? 5 : 0)]; };
+  const [na, wa] = k(a), [nb, wb] = k(b);
+  return nb - na || wb - wa || a.localeCompare(b);
 }
-function renderGpuList(){
-  const box = $("gpu-list"); box.innerHTML = "";
-  const f = $("in-gpu-filter").value.trim().toLowerCase(), known = [].concat(...allGpus().map(g => g.vast));   // already in the chooser
-  const list = (gpuNames || []).filter(n => !known.includes(n) && (!f || n.toLowerCase().includes(f)));
-  list.slice(0, 80).forEach(n => { const b = el("button", "chip", n); b.type = "button"; b.onclick = () => useGpu(n, b); box.appendChild(b); });
-  if(!list.length) box.appendChild(el("span", "dimtxt", gpuNames ? "No GPU with that name." : ""));
+function gpuTreeBuild(names){
+  const mk = d => ({label: d.label, kids: (d.kids || []).map(mk), leaves: []});
+  const root = GPU_TREE.map(mk);
+  const place = (defs, nodes, n) => defs.some((d, i) => (d.kids && place(d.kids, nodes[i].kids, n)) || (d.re && d.re.test(n) && nodes[i].leaves.push(n)));
+  names.forEach(n => place(GPU_TREE, root, n));
+  const prune = nodes => nodes.filter(x => { x.kids = prune(x.kids); x.leaves.sort(gpuOrder); return x.kids.length || x.leaves.length; });
+  return prune(root);
+}
+const gpuLeaves = x => x.leaves.concat(...x.kids.map(gpuLeaves));
+const gpuAll = () => [].concat(...(gpuTree || []).map(gpuLeaves));
+// Draws the tree: groups fold (all unfolded while searching), checkboxes check
+// whole groups, a group's box shows some/all of it chosen.
+function renderGpuTree(){
+  const box = $("gpu-tree"); box.innerHTML = "";
+  const f = $("in-gpu-filter").value.trim().toLowerCase(), shown = n => !f || n.toLowerCase().includes(f);
+  const draw = (x, lvl, path) => {
+    const p = path + "/" + x.label, leaves = gpuLeaves(x).filter(shown);
+    if(!leaves.length) return;
+    const open = !!f || gpuOpen.has(p);
+    const row = el("div", "gt-row grp"); row.style.setProperty("--lvl", lvl); row._leaves = leaves;
+    const c = document.createElement("input"); c.type = "checkbox"; c.setAttribute("aria-label", x.label);
+    c.onchange = () => { const all = leaves.every(n => gpuChosen.has(n)); leaves.forEach(n => all ? gpuChosen.delete(n) : gpuChosen.add(n)); syncGpuTree(); };
+    const b = el("button", "gt-name", x.label); b.type = "button"; b.setAttribute("aria-expanded", open);
+    b.appendChild(el("span", "gt-n"));
+    b.onclick = () => { if(f) return; if(open) gpuOpen.delete(p); else gpuOpen.add(p); renderGpuTree(); };
+    row.append(c, b); box.appendChild(row);
+    if(!open) return;
+    x.leaves.filter(shown).forEach(n => {
+      const l = el("label", "gt-row"); l.style.setProperty("--lvl", lvl + 1);
+      const c2 = document.createElement("input"); c2.type = "checkbox"; c2.dataset.n = n;
+      c2.onchange = () => { if(c2.checked) gpuChosen.add(n); else gpuChosen.delete(n); syncGpuTree(); };
+      l.append(c2, document.createTextNode(n)); box.appendChild(l);
+    });
+    x.kids.forEach(k => draw(k, lvl + 1, p));
+  };
+  (gpuTree || []).forEach(x => draw(x, 0, ""));
+  if(!box.childNodes.length) box.appendChild(el("p", "dimtxt", gpuNames ? "No GPU type with that name." : ""));
+  syncGpuTree();
+}
+// Checkboxes and counts after a change, without drawing the tree again.
+function syncGpuTree(){
+  $("gpu-tree").querySelectorAll(".gt-row").forEach(r => {
+    const c = r.querySelector("input");
+    if(!r._leaves){ c.checked = gpuChosen.has(c.dataset.n); return; }
+    const k = r._leaves.filter(n => gpuChosen.has(n)).length, t = r._leaves.length, cnt = r.querySelector(".gt-n");
+    c.checked = k === t; c.indeterminate = k > 0 && k < t;
+    cnt.textContent = k ? k + "/" + t : String(t); cnt.classList.toggle("on", k > 0);
+  });
+  const n = gpuChosen.size;
+  $("txt-gpu-sel").textContent = n ? n + " GPU type" + (n === 1 ? "" : "s") + " chosen" : "None chosen";
+  $("btn-gpu-use").disabled = !n;
 }
 async function toggleGpuList(){
   const box = $("gpu-results");
   if(!box.hidden){ box.hidden = true; return; }
   if(!inApp){ note("txt-gpu", "The GPU list works inside the VastDeck app."); return; }
-  box.hidden = false;
   if(!gpuNames){
     note("txt-gpu", "Loading the GPU types Vast knows…");
-    try{ gpuNames = (await inv("vast_gpu_names")) || []; note("txt-gpu", gpuNames.length + " GPU types on Vast. Pick one to add it."); }
-    catch(e){ note("txt-gpu", msg(e), "warn"); box.hidden = true; return; }
+    try{ gpuNames = (await inv("vast_gpu_names")) || []; gpuTree = gpuTreeBuild(gpuNames); }
+    catch(e){ note("txt-gpu", msg(e), "warn"); return; }
   }
-  renderGpuList(); $("in-gpu-filter").focus();
+  // It opens with the current choice ticked, to change it or start over.
+  gpuChosen.clear(); curGpu().vast.forEach(n => { if(gpuNames.includes(n)) gpuChosen.add(n); });
+  $("in-gpu-filter").value = ""; box.hidden = false;
+  note("txt-gpu", gpuNames.length + " GPU types on Vast. Tick one or more, or whole groups, then Use these.");
+  renderGpuTree();
 }
-async function useGpu(name, btn){
-  btn.disabled = true; note("txt-gpu", "Looking up " + name + " on Vast…");
+// Settings for a GPU choice of a given card memory.
+const gpuOpt = v => ({kv: v >= 40 ? "q8_0" : "q4_0", mem: 0.90, prec: "fp8", maxCtx: v >= 90 ? 131072 : v >= 44 ? 65536 : v >= 22 ? 32768 : v >= 14 ? 16384 : 8192});
+// A short name for a choice: the group it is (RTX 4000 Series, H100), the type
+// itself, or the first ones and how many more.
+function gpuChoiceName(names){
+  if(names.length === 1) return names[0];
+  const find = nodes => { for(const x of nodes){ const l = gpuLeaves(x); if(l.length === names.length && l.every(n => names.includes(n))) return x.label;
+    const r = find(x.kids); if(r) return r; } return ""; };
+  return find(gpuTree || []) || (names.length <= 3 ? names.join(" / ") : names.slice(0, 2).join(" / ") + " + " + (names.length - 2) + " more");
+}
+function gpuFromVast(names, infos){
+  const vs = infos.map(i => Number(i.vram_gb) || 0).filter(v => v > 0), lo = vs.length ? Math.min(...vs) : 0, hi = vs.length ? Math.max(...vs) : 0;
+  const price = Math.min(...infos.map(i => Number(i.min_dph) || Infinity));
+  const one = names.length === 1;
+  return {key: one ? "g:" + names[0] : "gs:" + names.slice().sort().join("|"), name: gpuChoiceName(names), title: one ? "" : names.join(", "),
+          vram: lo, vramMax: hi, vast: names, cost: isFinite(price) ? price.toFixed(2) + "+" : "?", fp4: false, custom: true, opt: gpuOpt(lo)};
+}
+async function useGpus(){
+  const names = gpuAll().filter(n => gpuChosen.has(n));
+  if(!names.length) return;
+  const done = () => { $("gpu-results").hidden = true; savePick(); clearOffers(); render(); };
+  // Exactly the types of a built-in GPU: that one, with its tuned settings.
+  const same = CAT.gpus.find(g => g.vast.length === names.length && g.vast.every(n => names.includes(n)));
+  if(same){ pick.gpu = same.key; done(); note("txt-gpu", same.name + " is a built-in choice, with settings tuned for it."); return; }
+  const btn = $("btn-gpu-use"); btn.disabled = true;
+  note("txt-gpu", "Looking up " + (names.length === 1 ? names[0] : names.length + " GPU types") + " on Vast…");
   try{
-    const i = await inv("vast_gpu_info", {name});
-    if(!i){ note("txt-gpu", "Nobody offers " + name + " on Vast right now. Pick another one.", "warn"); btn.disabled = false; return; }
-    const g = gpuFromVast(i);
+    const infos = (await inv("vast_gpu_infos", {names})) || [];
+    if(!infos.length){ note("txt-gpu", "Nobody offers " + (names.length === 1 ? names[0] : "any of these") + " on Vast right now. Pick others.", "warn"); return; }
+    const g = gpuFromVast(names, infos), missing = names.filter(n => !infos.some(i => i.name === n));
     custom.gpus = custom.gpus.filter(x => x.key !== g.key).concat([g]).slice(-6);
-    pick.gpu = g.key; savePick(); clearOffers(); $("gpu-results").hidden = true; $("in-gpu-filter").value = ""; render();
-    note("txt-gpu", "Added " + g.name + ": " + g.vram + " GB, from $" + Number(i.min_dph || 0).toFixed(2) + "/hr right now.");
-  }catch(e){ note("txt-gpu", msg(e), "warn"); btn.disabled = false; }
+    pick.gpu = g.key; done();
+    note("txt-gpu", "Added " + g.name + ": " + (g.vramMax > g.vram ? g.vram + " to " + g.vramMax + " GB (planned for the smallest)" : g.vram + " GB") +
+      ", from $" + g.cost.replace("+", "") + "/hr right now." + (missing.length ? " Nobody offers " + missing.join(", ") + " right now; the search still includes " + (missing.length === 1 ? "it" : "them") + "." : ""));
+  }catch(e){ note("txt-gpu", msg(e), "warn"); }
+  finally{ btn.disabled = !gpuChosen.size; }
 }
 
 // ---------------------------------------------------------------- Deck: instance state
@@ -1784,7 +1894,9 @@ function wire(){
   ms.onchange = () => { pick.sort = ms.value; store.set("vd.pick", pick); if(!$("model-results").hidden || $("in-model").value.trim()) searchModels(); };
   $("in-model").addEventListener("keydown", e => { if(e.key === "Enter") searchModels(); });
   $("in-model").addEventListener("input", () => { tookSecret($("in-model"), "txt-model"); });
-  $("in-gpu-filter").addEventListener("input", renderGpuList);
+  $("in-gpu-filter").addEventListener("input", renderGpuTree);
+  $("btn-gpu-use").onclick = useGpus;
+  $("btn-gpu-clear").onclick = () => { gpuChosen.clear(); syncGpuTree(); };
 
   $("btn-pc-check").onclick = refreshPc;
   $("bk").addEventListener("toggle", () => { if($("bk").open){ note("bk-msg", inApp ? "" : "Backup and restore work inside the VastDeck app."); bkList(); } });

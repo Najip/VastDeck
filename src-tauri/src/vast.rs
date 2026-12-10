@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{instance_summary, offer_query, offer_summary, rank_offers};
+use crate::util::{gpu_types, instance_summary, offer_query, offer_summary, rank_offers};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -284,19 +284,50 @@ pub async fn vast_gpu_names(app: AppHandle) -> Result<Value, String> {
     .await
 }
 
-/// What VastDeck needs to know about one GPU model before offering it: the memory
-/// of one card and the cheapest price it rents for right now. Taken from the
-/// cheapest current offer; null when nobody offers that model at the moment.
+/// What VastDeck needs to know about the GPU types of a choice before offering it
+/// (one type, or several picked in the GPU tree): the memory of one card and the
+/// cheapest price each rents for right now. One search covers all of them (merged
+/// from a few samples, like the offer search); a type it did not show gets a short
+/// search of its own, a few at a time. Types nobody offers right now are left out:
+/// [{ name, vram_gb, min_dph }], in the order asked.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn vast_gpu_info(app: AppHandle, name: String) -> Result<Value, String> {
+pub async fn vast_gpu_infos(app: AppHandle, names: Vec<String>) -> Result<Value, String> {
     blocking(move || {
-        let mut body = offer_query(&json!({ "gpuNames": [name], "disk": 10, "direct": false }))?;
-        body["limit"] = json!(3);
-        let cheapest = rank_offers(search_offers(&app, &body, true)?, "price", 1);
-        Ok(match cheapest.first() {
-            Some(s) => json!({ "name": s["gpu_name"], "vram_gb": s["vram_gb"], "min_dph": s["dph_total"] }),
-            None => Value::Null,
-        })
+        if names.is_empty() || names.len() > 300 {
+            return Err("Choose at least one GPU type.".into());
+        }
+        let query = |list: &[String], limit: u32| -> Result<Value, String> {
+            let mut body = offer_query(&json!({ "gpuNames": list, "disk": 10, "direct": false }))?;
+            body["limit"] = json!(limit);
+            Ok(body)
+        };
+        let mut found = gpu_types(&search_offers(&app, &query(&names, 64)?, true)?);
+        let missing: Vec<String> = names.iter().filter(|n| !found.contains_key(*n)).cloned().collect();
+        for group in missing.chunks(6) {
+            let answers: Vec<Vec<Value>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = group
+                    .iter()
+                    .map(|n| {
+                        let (app, body) = (&app, query(std::slice::from_ref(n), 5));
+                        scope.spawn(move || {
+                            body.and_then(|b| call_public(app, "POST", "/bundles/", &[], Some(b)))
+                                .map(|v| v["offers"].as_array().into_iter().flatten().map(offer_summary).collect())
+                                .unwrap_or_default()
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+            });
+            for a in answers {
+                for (k, v) in gpu_types(&a) {
+                    found.entry(k).or_insert(v);
+                }
+            }
+        }
+        Ok(json!(names
+            .iter()
+            .filter_map(|n| found.get(n).map(|(v, p)| json!({ "name": n, "vram_gb": v, "min_dph": p })))
+            .collect::<Vec<_>>()))
     })
     .await
 }

@@ -12,7 +12,7 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
 - **Model and GPU search** — two models and five GPUs are built in with tuned settings
   (context, KV-cache quant, model build). Any other GGUF model can be found on Hugging
   Face (Abliterated / Regular switch) or named from the Ollama library, and any other
-  GPU picked from Vast's list.
+  GPU types picked from Vast's list, one, several or whole groups.
 - **Options** — number of GPUs, disk, context, price limit, download speed,
   reliability, region, datacenter hosts and sort order for the offer search, each
   range a slider with a box for the exact value, and More filters for the rest of

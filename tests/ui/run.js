@@ -385,7 +385,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   console.log('M. options: GPU count, disk, context, build, price, region, sort; other GPUs');
   {
     const t = await open(browser, { offersStrict: [Object.assign({}, offer, {num_gpus: 2, vram_gb: 32, gpu_name: "RTX 5090", datacenter: true, down_cost: 0.02})], offersLoose: [offer],
-      gpuNames: ["A100 PCIE", "RTX 4090", "RTX 5090", "RTX A6000"], gpuInfo: {"RTX 4090": {name: "RTX 4090", vram_gb: 24, min_dph: 0.281}} });
+      gpuNames: ["A100 PCIE", "A100 SXM4", "CMP 170HX", "GB10", "H100 NVL", "H100 PCIE", "H100 SXM", "RTX 4060 laptop", "RTX 4080S", "RTX 4090", "RTX 5090", "RTX A6000"],
+      gpuInfo: {"RTX 4090": {name: "RTX 4090", vram_gb: 24, min_dph: 0.281}, "RTX 4080S": {name: "RTX 4080S", vram_gb: 16, min_dph: 0.184}} });
     // build: Qwen3.8 on a 5090 stays on Q4, on an H100 it moves to Q8
     await t.page.locator('#seg-model button', {hasText: 'Qwen3.8-27B'}).click();
     await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).click();
@@ -480,21 +481,57 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-opt-reset');
     ok((await t.text('o-more-n')) === '' && (await t.page.inputValue('#f-minGpuRam')) === '' && !(await t.page.isChecked('#f-unverified')) && (await t.page.inputValue('#o-down')) === '200',
        'reset clears the More filters too');
-    // other GPU
-    await t.page.locator('#seg-gpu .more').click(); await t.page.waitForSelector('#gpu-list .chip');
-    let chips = await t.page.locator('#gpu-list .chip').allInnerTexts();
-    ok(JSON.stringify(chips) === '["A100 PCIE","RTX 4090","RTX A6000"]', 'GPU list leaves out the built-in ones: ' + chips.join(', '));
-    await t.page.fill('#in-gpu-filter', '4090');
-    ok((await t.page.locator('#gpu-list .chip').count()) === 1, 'filter narrows the list');
-    await t.page.locator('#gpu-list .chip').click();
-    await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.includes('RTX 4090'));
-    ok((await t.text('sum')).includes('24 GB') && (await t.text('sum')).includes('$0.28+/hr'), 'added GPU carries its memory and price: ' + await t.text('sum'));
+    // other GPU: Vast's types as a tree, one or more types or whole groups
+    const rows = () => t.page.evaluate(() => [...document.querySelectorAll('#gpu-tree .gt-row')].map(r => r.textContent.trim()));
+    const grpRow = label => t.page.locator('#gpu-tree .gt-row.grp', {has: t.page.locator('.gt-name', {hasText: new RegExp('^' + label + '\\d')})});
+    const unfold = async label => { await grpRow(label).locator('.gt-name').click(); };
+    await t.page.locator('#seg-gpu .more').click(); await t.page.waitForSelector('#gpu-tree .gt-row');
+    ok(JSON.stringify(await rows()) === '["RTX1/5","Datacenter5","DGX1","Other1"]', 'the GPU types come as groups, the chosen RTX 5090 ticked: ' + (await rows()).join(', '));
+    ok(await grpRow('RTX').locator('input').evaluate(c => c.indeterminate), 'a group with some of its types chosen shows a part tick');
+    await unfold('RTX'); await unfold('RTX 4000 Series');
+    ok((await rows()).slice(0, 6).join(',') === 'RTX1/5,RTX 5000 Series1/1,RTX 4000 Series3,RTX 4090,RTX 4080S,RTX 4060 laptop', 'series inside RTX, cards in order: ' + (await rows()).slice(0, 6).join(', '));
+    await t.page.fill('#in-gpu-filter', 'h100 n');
+    ok(JSON.stringify(await rows()) === '["Datacenter1","H1001","H100 NVL"]', 'the search opens the groups with a match: ' + (await rows()).join(', '));
+    await t.page.fill('#in-gpu-filter', ''); await t.page.dispatchEvent('#in-gpu-filter', 'input');
+    // tick the RTX 4000 Series, untick the RTX 5090
+    await grpRow('RTX 4000 Series').locator('input').check();
+    await t.page.locator('#gpu-tree label.gt-row', {hasText: 'RTX 5090'}).count().then(async n => { if(!n) await unfold('RTX 5000 Series'); });
+    await t.page.locator('#gpu-tree label.gt-row', {hasText: 'RTX 5090'}).locator('input').uncheck();
+    ok((await t.text('txt-gpu-sel')) === '3 GPU types chosen' && (await grpRow('RTX').locator('.gt-n').innerText()) === '3/5', 'a group box ticks all its types: ' + await t.text('txt-gpu-sel'));
+    await t.page.click('#btn-gpu-use');
+    await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.includes('RTX 4000 Series'));
+    let fk = await t.fake();
+    ok(JSON.stringify(fk.infoAsked.pop()) === '["RTX 4090","RTX 4080S","RTX 4060 laptop"]', 'one lookup for the three types');
+    ok(/16–24 GB/.test(await t.text('sum')) && /\$0\.18\+\/hr/.test(await t.text('sum')), 'planned for the smallest card, priced from the cheapest: ' + await t.text('sum'));
+    ok(/Nobody offers RTX 4060 laptop right now; the search still includes it/.test(await t.text('txt-gpu')), 'a type nobody offers now is named, and still searched');
+    ok((await t.page.locator('#seg-gpu button[aria-pressed="true"]').getAttribute('title')) === 'RTX 4090, RTX 4080S, RTX 4060 laptop', 'the chip lists its types when hovered');
+    await t.page.evaluate(() => { opt.more.minGpuRam = 24; render(); });
+    ok(/GPU memory24 GB/.test(await t.text('sum')), 'with Memory per GPU at least 24 GB the plan is for 24 GB: ' + await t.text('sum'));
+    await t.page.evaluate(() => { delete opt.more.minGpuRam; render(); });
     await t.page.evaluate(() => { window.__FAKE.filters = []; window.__FAKE.offersStrict = [{id: 1, gpu_name: "RTX 4090", num_gpus: 1, dph_total: 0.3, inet_down: 500, reliability: 0.99}]; });
     await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
-    ok(JSON.stringify((await t.fake()).filters[0].gpuNames) === '["RTX 4090"]', 'offer search uses the added GPU');
-    await t.page.locator('#seg-gpu .more').click();
-    ok((await t.page.inputValue('#in-gpu-filter')) === '' && (await t.page.locator('#gpu-list .chip').count()) === 2, 'the list opens unfiltered again, without the GPU just added');
-    await t.page.locator('#gpu-list .chip', {hasText: 'A100 PCIE'}).click();
+    ok(JSON.stringify((await t.fake()).filters[0].gpuNames) === '["RTX 4090","RTX 4080S","RTX 4060 laptop"]', 'the offer search asks for all three');
+    // it opens with the current choice; the three H100 types are the built-in H100
+    await t.page.locator('#seg-gpu .more').click(); await t.page.waitForSelector('#gpu-tree .gt-row');
+    ok((await t.text('txt-gpu-sel')) === '3 GPU types chosen', 'the tree opens with the current choice ticked');
+    await t.page.click('#btn-gpu-clear');
+    ok((await t.text('txt-gpu-sel')) === 'None chosen' && await t.page.isDisabled('#btn-gpu-use'), 'Clear unticks everything');
+    await t.page.fill('#in-gpu-filter', 'h100');
+    await grpRow('H100').locator('input').check();
+    await t.page.click('#btn-gpu-use');
+    await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.trim() === 'H100');
+    ok((await t.fake()).infoAsked.length === 1 && /built-in choice/.test(await t.text('txt-gpu')), 'the H100 group is the built-in H100, with its tuned settings');
+    // one type alone, as before
+    await t.page.locator('#seg-gpu .more').click(); await t.page.click('#btn-gpu-clear');
+    await t.page.fill('#in-gpu-filter', '4090');
+    await t.page.locator('#gpu-tree label.gt-row', {hasText: 'RTX 4090'}).locator('input').check();
+    await t.page.click('#btn-gpu-use');
+    await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.includes('RTX 4090'));
+    ok((await t.text('sum')).includes('24 GB') && (await t.text('sum')).includes('$0.28+/hr'), 'one type carries its memory and price: ' + await t.text('sum'));
+    await t.page.locator('#seg-gpu .more').click(); await t.page.click('#btn-gpu-clear');
+    await t.page.fill('#in-gpu-filter', 'A100 P');
+    await t.page.locator('#gpu-tree label.gt-row', {hasText: 'A100 PCIE'}).locator('input').check();
+    await t.page.click('#btn-gpu-use');
     await t.page.waitForFunction(() => /Nobody offers A100 PCIE/.test(document.getElementById('txt-gpu').textContent));
     ok(true, 'a GPU nobody offers right now is not added');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));

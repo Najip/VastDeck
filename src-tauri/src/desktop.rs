@@ -352,7 +352,7 @@ pub fn run() {
             vast::vast_instance,
             vast::vast_search,
             vast::vast_gpu_names,
-            vast::vast_gpu_info,
+            vast::vast_gpu_infos,
             models::model_search,
             models::model_files,
             models::model_check,

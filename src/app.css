@@ -1,4 +1,6 @@
 :root{
+  /* The page is dark: native controls (unticked boxes, scroll bars, menus) too. */
+  color-scheme:dark;
   --bg:#0b0e14; --panel:#121724; --panel2:#0f1420; --border:#222a3a;
   --txt:#e6e9ef; --muted:#8b93a7; --accent:#4c8dff; --accent2:#3ddc97;
   --chip:#1a2132; --chipOn:#1f3a63; --warn:#f0b357; --bad:#ff7b72; --radius:12px;
@@ -127,6 +129,19 @@ input[readonly]{color:var(--muted)}
 .chip:hover{border-color:var(--accent)}
 .chip[disabled]{opacity:.5;cursor:default}
 .dimtxt{color:var(--muted);font-size:12px}
+/* Other GPU: Vast's GPU types as a tree with checkboxes */
+.results.gpick{max-height:none;overflow:visible;padding:8px 12px 10px}
+.gtree{max-height:min(52vh,380px);overflow:auto;margin:0 -4px;padding:0 4px}
+.gt-row{display:flex;align-items:center;gap:10px;min-height:38px;padding-left:calc(var(--lvl,0) * 20px);font-size:13px;cursor:pointer;user-select:none}
+.gt-row input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--accent);cursor:pointer}
+.gt-row.grp{border-top:1px dashed var(--border)}
+.gt-row.grp:first-child{border-top:0}
+.gt-name{flex:1;display:flex;align-items:center;gap:8px;background:none;border:0;padding:8px 0;color:var(--txt);font:inherit;text-align:left;cursor:pointer}
+.gt-name::after{content:"\25B8";margin-left:auto;color:var(--muted);font-size:11px;transition:transform .15s}
+.gt-name[aria-expanded="true"]::after{transform:rotate(90deg)}
+.gt-n{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.gt-n.on{color:var(--accent)}
+.gbar{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}
 .link{color:var(--accent);cursor:pointer;margin-left:8px;font-size:11.5px}
 .opts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
 @media (max-width:900px){.opts{grid-template-columns:repeat(3,minmax(0,1fr))}}

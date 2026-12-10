@@ -40,9 +40,12 @@
       <div class="field">
         <label>GPU</label>
         <div class="seg" id="seg-gpu"></div>
-        <div class="results" id="gpu-results" hidden>
-          <input type="text" id="in-gpu-filter" placeholder="Filter, for example 4090 or A6000" autocomplete="off" spellcheck="false" />
-          <div id="gpu-list"></div>
+        <div class="results gpick" id="gpu-results" hidden>
+          <input type="text" id="in-gpu-filter" placeholder="Search GPUs, for example 4090 or H100" autocomplete="off" spellcheck="false" />
+          <div class="gtree" id="gpu-tree"></div>
+          <div class="gbar"><span class="grow" id="txt-gpu-sel"></span>
+            <button class="btn sm" id="btn-gpu-clear">Clear</button>
+            <button class="btn sm" id="btn-gpu-use">Use these</button></div>
         </div>
         <p class="hint" id="txt-gpu"></p>
       </div>

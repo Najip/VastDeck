@@ -245,6 +245,22 @@ pub fn offer_summary(v: &Value) -> Value {
     })
 }
 
+/// The memory of one card and the lowest price of each GPU type among offers (in
+/// offer_summary form): name -> (GB, $/hr). A type shown with two sizes keeps the
+/// smaller one, so a plan made for it fits every card of that name.
+pub fn gpu_types(offers: &[Value]) -> std::collections::BTreeMap<String, (f64, f64)> {
+    let mut m = std::collections::BTreeMap::new();
+    for o in offers {
+        let (Some(n), Some(v), Some(p)) = (o["gpu_name"].as_str().filter(|n| !n.is_empty()), o["vram_gb"].as_f64(), o["dph_total"].as_f64()) else {
+            continue;
+        };
+        let e = m.entry(n.to_string()).or_insert((v, p));
+        e.0 = f64::min(e.0, v);
+        e.1 = f64::min(e.1, p);
+    }
+    m
+}
+
 // ---------- model catalogs (Hugging Face GGUF repositories, Ollama library) ----------
 
 /// Words in a repository name or tag that mark a model whose refusals were removed.
@@ -1559,6 +1575,15 @@ mod tests {
         for bad in ["", "0", "570..1", "570.86.05.1", "1000.1", "v570", "570.x"] {
             assert_eq!(driver_number(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn gpu_types_keep_the_smallest_card_and_lowest_price() {
+        let o = |n: &str, v: f64, p: f64| json!({ "gpu_name": n, "vram_gb": v, "dph_total": p });
+        let t = gpu_types(&[o("RTX 4090", 24.0, 0.40), o("RTX 4090", 24.0, 0.29), o("RTX 4080 laptop", 12.0, 0.28), o("RTX 4080 laptop", 16.0, 0.20), json!({ "gpu_name": "" })]);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t["RTX 4090"], (24.0, 0.29));
+        assert_eq!(t["RTX 4080 laptop"], (12.0, 0.20));
     }
 
     #[test]

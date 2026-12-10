@@ -278,7 +278,7 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),
         "vast_search" => to_json(block_on(vast::vast_search(h(), a["filter"].clone()))),
         "vast_gpu_names" => to_json(block_on(vast::vast_gpu_names(h()))),
-        "vast_gpu_info" => to_json(block_on(vast::vast_gpu_info(h(), arg_str(a, "name")?))),
+        "vast_gpu_infos" => to_json(block_on(vast::vast_gpu_infos(h(), serde_json::from_value(a["names"].clone()).unwrap_or_default()))),
         "vast_create" => {
             let disk = u32::try_from(arg_u64(a, "disk")?).map_err(|_| "Disk size is out of range.".to_string())?;
             to_json(block_on(vast::vast_create(

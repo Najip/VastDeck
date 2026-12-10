@@ -15,7 +15,8 @@ drives are credited in [CREDITS.md](CREDITS.md).
 2. On the **Deck** tab pick a **model** and a **GPU**. Two models and five GPUs are
    built in; **Find another model** searches Hugging Face (with an Abliterated /
    Regular switch, ordered by downloads, likes, trending or community score) and
-   **Other GPU** lists every card Vast offers.
+   **Other GPU** shows every GPU type Vast offers as a tree, the way Vast's own search
+   does: tick one or more types, or whole groups such as RTX 4000 Series.
 3. VastDeck checks for OpenSSH (on Windows it can install it for you) and creates its
    own SSH key. Paste your Vast.ai API key and save it. It stays on your computer.
 4. Click **Provision & launch** and choose one of the offers. VastDeck rents it,
