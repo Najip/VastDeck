@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "catalogVersion": "2026.12.10",
+  "updatedUtc": "2026-12-10",
+  "source": "https://raw.githubusercontent.com/Najip/VastDeck/main/catalog.json",
+  "note": "Living catalog. VastDeck orchestrates only; it ships no inference engine. Model slugs are correct as of updatedUtc and are refreshed by pulling this file. Verify a slug at its source link before first use.",
+  "links": {
+    "docs": "https://github.com/Najip/VastDeck#readme",
+    "vast": "https://vast.ai",
+    "vastCli": "https://docs.vast.ai/cli",
+    "ollama": "https://ollama.com",
+    "vllm": "https://docs.vllm.ai",
+    "openwebui": "https://openwebui.com",
+    "librechat": "https://www.librechat.ai",
+    "qwen": "https://github.com/QwenLM/Qwen"
+  },
+  "models": [
+    {
+      "key": "q38",
+      "name": "Qwen3.8-27B (abliterated)",
+      "params": "27B dense",
+      "released": "2026-08",
+      "license": "Apache-2.0 (base)",
+      "defaultCtx": 65536,
+      "ollama": "huihui_ai/qwen3.8-abliterated",
+      "ollamaBig": "huihui_ai/qwen3.8-abliterated:q8_0",
+      "vllm": "huihui-ai/Huihui-Qwen3.8-27B-abliterated",
+      "sizeGB": { "q4": 17, "q8": 30, "bf16": 54 },
+      "source": "https://huggingface.co/huihui-ai"
+    },
+    {
+      "key": "q4",
+      "name": "Qwen4-35B-A3B (abliterated)",
+      "params": "35B MoE, 3B active, 256 experts",
+      "released": "2026-12-04",
+      "license": "Apache-2.0 (base)",
+      "defaultCtx": 131072,
+      "ollama": "orcarouter/qwen4-35b-a3b-abliterated",
+      "ollamaBig": "orcarouter/qwen4-35b-a3b-abliterated:q8_0",
+      "vllm": "OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",
+      "sizeGB": { "q4": 33, "q8": 40, "bf16": 70 },
+      "source": "https://huggingface.co/OBLITERATUS"
+    }
+  ],
+  "gpus": [
+    {
+      "key": "5090", "name": "RTX 5090 32GB", "vram": 32, "arch": "blackwell",
+      "costHrUsd": "0.60-0.90", "fp4": true,
+      "opt": { "kvCache": "q4_0", "memUtil": 0.92, "maxCtx": 32768, "precision": "fp8" },
+      "note": "Cheapest viable; fits q38 comfortably, q4 at trimmed ctx."
+    },
+    {
+      "key": "pro6000", "name": "RTX PRO 6000 96GB", "vram": 96, "arch": "blackwell",
+      "costHrUsd": "1.34-1.60", "fp4": true,
+      "opt": { "kvCache": "q8_0", "memUtil": 0.90, "maxCtx": 131072, "precision": "fp4" },
+      "note": "Best value for q4 at full ctx; FP4 on Blackwell."
+    },
+    {
+      "key": "h100", "name": "H100 80GB", "vram": 80, "arch": "hopper",
+      "costHrUsd": "1.60-1.90", "fp4": false,
+      "opt": { "kvCache": "q8_0", "memUtil": 0.92, "maxCtx": 131072, "precision": "fp8" },
+      "note": "Proven, widely available; no FP4."
+    },
+    {
+      "key": "h200", "name": "H200 141GB", "vram": 141, "arch": "hopper",
+      "costHrUsd": "3.30-4.80", "fp4": false,
+      "opt": { "kvCache": "q8_0", "memUtil": 0.90, "maxCtx": 262144, "precision": "fp8" },
+      "note": "Headroom for long ctx; overkill for single-user 35B."
+    },
+    {
+      "key": "b200", "name": "B200 180GB", "vram": 180, "arch": "blackwell",
+      "costHrUsd": "7.50-10.00", "fp4": true,
+      "opt": { "kvCache": "q8_0", "memUtil": 0.90, "maxCtx": 262144, "precision": "fp4" },
+      "note": "Fastest single GPU; ~1.6x bandwidth, ~2.3x FP8 compute vs H200. Marginal for one user."
+    }
+  ],
+  "stacks": [
+    { "key": "ollama", "name": "Ollama (GGUF)", "note": "Simplest. Set num_ctx explicitly or it defaults to 2048." },
+    { "key": "vllm", "name": "vLLM (Safetensors)", "note": "Fastest; OpenAI-compatible endpoint; FP4 on Blackwell." }
+  ],
+  "frontends": [
+    { "key": "openwebui", "name": "Open WebUI", "license": "BSD-3", "paid": false, "note": "Default. Context compaction via CONTEXT_COMPACTION_PROMPT_TEMPLATE (off by default)." },
+    { "key": "librechat", "name": "LibreChat", "license": "MIT", "paid": false, "note": "More robust; multi-model, presets, agents." },
+    { "key": "msty", "name": "Msty", "license": "proprietary", "paid": true, "note": "Polished desktop client; paid tier." }
+  ],
+  "diskRule": {
+    "note": "Recommended disk (GB) = model sizeGB for chosen quant + overhead. App computes it.",
+    "overheadGB": 15,
+    "minGB": 40
+  },
+  "editions": {
+    "desktop": {
+      "lite": {
+        "min": { "cpu": "dual-core x64", "ram": "4 GB", "disk": "500 MB free", "os": "Win10 1809+ / modern Linux / macOS 11+" },
+        "recommended": { "cpu": "quad-core x64", "ram": "8 GB", "disk": "1 GB free" },
+        "features": "model/GPU/stack chooser, SSH tunnel to instance, health checks, launch chat"
+      },
+      "full": {
+        "min": { "cpu": "quad-core x64", "ram": "8 GB", "disk": "1 GB free" },
+        "recommended": { "cpu": "6-core+ x64", "ram": "16 GB", "disk": "2 GB free" },
+        "features": "Lite + Vast instance manager (API), cost meter, one-click provision, dependency doctor, catalog auto-update, profile/config save + export/import"
+      }
+    },
+    "android": {
+      "lite": {
+        "min": { "os": "Android 9+", "ram": "2 GB" },
+        "recommended": { "os": "Android 12+", "ram": "4 GB" },
+        "features": "small-screen chooser, SSH tunnel, open chat in browser"
+      },
+      "full": {
+        "min": { "os": "Android 10+", "ram": "3 GB" },
+        "recommended": { "os": "Android 13+", "ram": "6 GB" },
+        "features": "Lite + instance manager, cost meter, health dashboard"
+      },
+      "rooted": {
+        "requires": "root (Magisk / KernelSU / APatch)",
+        "min": { "os": "Android 11+", "ram": "4 GB" },
+        "recommended": { "os": "Android 13+", "ram": "6 GB" },
+        "delivery": "root module with WebUI, reusing VastDeck's update.json mechanism",
+        "features": "Full + persistent background SSH tunnel that survives Doze, boot-time autostart via service.sh, system-wide reach to the model endpoint, privileged low-port binding"
+      }
+    }
+  },
+  "backendByScreen": {
+    "smallScreen": { "stack": "ollama", "model": "q38", "note": "Lighter to drive and monitor from a phone; q4 only on 96GB+ GPUs." }
+  }
+}

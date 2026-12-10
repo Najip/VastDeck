@@ -1,0 +1,21 @@
+# Rust / Tauri
+/src-tauri/target/
+target/
+**/*.rs.bk
+
+# Node / frontend
+node_modules/
+dist/
+.vite/
+
+# Env / local
+.env
+.env.*
+*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
