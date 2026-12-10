@@ -440,9 +440,14 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const typeIn = async (id, v) => { await t.page.fill('#' + id, v); await t.page.dispatchEvent('#' + id, 'change'); };
     ok(!(await t.page.locator('#o-more').evaluate(d => d.open)) && (await t.text('o-more-n')) === '', 'More filters start closed, none on');
     await t.page.click('#o-more > summary');
-    ok((await t.page.locator('#o-more .mgrp').allTextContents()).join() === 'Machine,Price,GPU,Host', 'grouped: machine, price, GPU, host');
+    const grp = n => '#o-more details.sub[data-grp="' + n + '"]';
+    ok((await t.page.locator('#o-more details.sub > summary').allTextContents()).map(x => x.trim()).join() === 'Machine,Price,GPU,Host', 'grouped: machine, price, GPU, host');
+    ok(await t.page.evaluate(() => [...document.querySelectorAll('#o-more details.sub')].every(d => !d.open)) && (await t.page.locator('#o-more').evaluate(d => d.getBoundingClientRect().height)) < 260,
+       'each group starts folded, so More filters opens as four short lines');
+    for(const g of ['Machine', 'Price', 'GPU', 'Host']) await t.page.click(grp(g) + ' > summary');
     await typeIn('f-minGpuRam', '24');
     ok((await t.page.inputValue('#f-minGpuRam-r')) !== '0' && (await t.text('o-more-n')) === '(1 on)', 'a typed value moves the slider and counts as on');
+    ok((await t.page.locator(grp('GPU') + ' .subn').innerText()) === '(1 on)' && (await t.page.locator(grp('Host') + ' .subn').innerText()) === '', 'and its group counts it too');
     await slide('f-minCuda-r', 500);
     const cuda = parseFloat(await t.page.inputValue('#f-minCuda'));
     ok(cuda > 11.5 && cuda < 12 && Math.round(cuda * 10) === cuda * 10, 'the CUDA slider gives a version in tenths: ' + cuda);

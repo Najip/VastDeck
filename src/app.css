@@ -150,6 +150,13 @@ details.more[open]>summary{margin-bottom:4px}
 .moren{color:var(--muted);font-size:11.5px}
 .mgrp{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);margin:14px 0 2px}
 .mgrp:first-child{margin-top:6px}
+/* More filters: each group folds on its own */
+details.sub{border-top:1px dashed var(--border);padding:2px 0}
+details.sub:first-child{border-top:0}
+details.sub>summary{cursor:pointer;padding:8px 0;font-size:12px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);list-style:revert}
+details.sub[open]>summary{color:var(--txt)}
+details.sub[open]{padding-bottom:12px}
+.subn{text-transform:none;letter-spacing:0;color:var(--accent);margin-left:2px}
 /* Backup and restore (card 2) */
 .bkinfo{font-size:12.5px;line-height:1.5;margin:10px 0 8px;overflow-wrap:anywhere}
 #bk-list .offer b{overflow-wrap:anywhere}

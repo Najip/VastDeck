@@ -141,7 +141,8 @@ const R_MORE = [
   {key:"minDiskBw", label:"Disk speed at least", unit:"MB/s", min:100, max:30000, log:true, fmax:1000000},
   {key:"minUp", label:"Upload speed at least", unit:"Mbps", min:10, max:10000, log:true, fmax:100000}
 ];
-R_MORE.forEach(s => { if(s.key) s.id = "f-" + s.key; });
+// Each filter knows its group: a group folds on its own and counts what is on in it.
+{ let g = ""; R_MORE.forEach(s => { if(s.grp){ g = s.grp; return; } s.group = g; if(s.key) s.id = "f-" + s.key; }); }
 const RANGES = R_BASIC.concat(R_MORE.filter(s => s.id));
 const SPAN = 1000;   // slider steps; one end is "any"
 const rangeGet = s => s.path ? opt[s.path] : opt.more[s.key];
@@ -206,6 +207,10 @@ function renderRanges(){
   });
   R_MORE.forEach(s => { if(s.chk) $("f-" + s.chk).checked = !!opt.more[s.chk]; });
   const n = moreCount(); $("o-more-n").textContent = n ? "(" + n + " on)" : "";
+  document.querySelectorAll("#o-more-body details.sub").forEach(d => {
+    const k = R_MORE.filter(s => s.group === d.dataset.grp && opt.more[s.key || s.chk]).length;
+    d.querySelector(".subn").textContent = k ? "(" + k + " on)" : "";
+  });
 }
 // Models and GPUs added through the searches, kept between runs.
 const custom = {
@@ -1741,12 +1746,17 @@ function wireOptions(){
   ["o-count","o-ctx","o-build","o-region","o-sort","o-dc"].forEach(id => $(id).addEventListener("change", read));
   // The sliders: the basic ones, then the "More filters" by group.
   R_BASIC.forEach(s => $("o-ranges").appendChild(rangeCtl(s)));
-  const body = $("o-more-body"); let grid = null;
+  // Each group folds on its own, so a phone shows four short lines until one is opened.
+  const body = $("o-more-body"); let grid = null, sub = null;
   R_MORE.forEach(s => {
-    if(s.grp){ body.appendChild(el("div", "mgrp", s.grp)); grid = body.appendChild(el("div", "ranges")); return; }
+    if(s.grp){
+      sub = body.appendChild(el("details", "sub")); sub.dataset.grp = s.grp;
+      sub.appendChild(el("summary", null, s.grp + " ")).appendChild(el("span", "subn"));
+      grid = sub.appendChild(el("div", "ranges")); return;
+    }
     if(s.chk){
       const l = el("label", "chk"), c = document.createElement("input"); c.type = "checkbox"; c.id = "f-" + s.chk;
-      l.appendChild(c); l.appendChild(document.createTextNode(" " + s.label)); body.insertBefore(l, grid);
+      l.appendChild(c); l.appendChild(document.createTextNode(" " + s.label)); sub.insertBefore(l, grid);
       c.onchange = () => { if(c.checked) opt.more[s.chk] = true; else delete opt.more[s.chk]; store.set("vd.opt", opt); clearOffers(); render(); };
       return;
     }
