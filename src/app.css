@@ -138,6 +138,16 @@ input[readonly]{color:var(--muted)}
 /* ---- Manual: the guide (layout after the runbook it came from) ---- */
 .cols.manual{grid-template-columns:minmax(0,340px) minmax(0,1fr)}
 @media (max-width:760px){.cols.manual{grid-template-columns:1fr}}
+/* Side by side, the guide column scrolls in its own box, which ends where the left
+   column ends (contain:size: its content does not make the row taller). The page is
+   then only as long as the left column, and scrolling the guide stays in the guide. */
+@media (min-width:761px){
+  .cols.manual{align-items:stretch}
+  .col.guide{contain:size;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;
+    scrollbar-width:thin;scrollbar-color:#2c3850 transparent}
+  .col.guide::-webkit-scrollbar{width:8px}
+  .col.guide::-webkit-scrollbar-thumb{background:#2c3850;border-radius:8px}
+}
 .bar{height:8px;border-radius:99px;background:var(--panel2);border:1px solid var(--border);overflow:hidden;margin:12px 0 6px}
 .bar i{display:block;height:100%;width:0;background:var(--accent2);transition:width .2s}
 .prog{font-size:12px;color:var(--muted);margin:0;font-variant-numeric:tabular-nums}

@@ -503,6 +503,14 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const nSteps = () => t.page.locator('#steps .gstep').count();
     ok((await nSteps()) === 15, 'full setup shows 15 steps for the Ollama stack: ' + await nSteps());
     ok((await t.text('prog')) === '0 of 15 steps done', 'progress starts at zero');
+    const layout = () => t.page.evaluate(() => { const l = document.querySelector('.cols.manual > .col:first-child').getBoundingClientRect(),
+      g = document.getElementById('guide-col'), r = g.getBoundingClientRect();
+      return {left: Math.round(l.bottom), guide: Math.round(r.bottom), inner: g.scrollHeight > g.clientHeight + 100, overflow: getComputedStyle(g).overflowY}; });
+    const wide = await layout();
+    ok(wide.left === wide.guide && wide.inner && wide.overflow === 'auto', 'the guide scrolls in its own box, which ends with the left column: ' + JSON.stringify(wide));
+    await t.page.setViewportSize({width: 700, height: 900});
+    ok((await layout()).overflow === 'visible', 'on a narrow window the guide follows the page instead');
+    await t.page.setViewportSize({width: 1040, height: 900});
     const tunnel = t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'});
     ok((await tunnel.locator('pre').innerText()).includes('‹sshPort›') && (await tunnel.locator('.val.missing').count()) === 2, 'missing values are marked in the command');
     await tunnel.locator('.copy').click();

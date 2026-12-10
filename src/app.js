@@ -1242,7 +1242,7 @@ function renderGuide(){
   $("prog").textContent = got + " of " + total + " steps done";
   $("bar").style.width = (total ? Math.round(got / total * 100) : 0) + "%";
   seg("seg-view", [{key:"all", name:"Full setup"}, {key:"instance", name:"New instance"}, {key:"session", name:"Daily session"}], guide.view,
-      k => { guide.view = k; store.set("vd.guide.view", k); renderGuide(); });
+      k => { guide.view = k; store.set("vd.guide.view", k); renderGuide(); $("guide-col").scrollTop = 0; });
 }
 function renderFixes(){
   if(!osReady) return;
