@@ -238,6 +238,10 @@ pub fn offer_summary(v: &Value) -> Value {
         "down_cost": v["inet_down_cost"].as_f64(),
         "cpu_cores": v["cpu_cores_effective"].as_f64().map(round1),
         "ram_gb": v["cpu_ram"].as_f64().map(|mb| (mb / 1024.0).round()),
+        "dlperf": v["dlperf"].as_f64().map(round1),
+        "dlperf_per_dph": v["dlperf_per_dphtotal"].as_f64().map(round1),
+        "cuda": v["cuda_max_good"].as_f64(),
+        "verification": text(&v["verification"]),
     })
 }
 
@@ -907,10 +911,49 @@ fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
+/// The "More filters" of the window: (key in the filter, what the window calls it,
+/// Vast's field, comparison, lowest and highest value accepted, factor to Vast's
+/// unit). 0 or nothing means "any". Units as Vast's search takes them, checked
+/// against live offers: duration in seconds, RAM in MB (1000 per GB, as Vast's own
+/// tool counts, so a "24 GB" card of 24564 MB still counts), costs in $ per GB.
+const MORE_FILTERS: [(&str, &str, &str, &str, f64, f64, f64); 18] = [
+    ("minDays", "Rental time", "duration", "gte", 0.0, 3650.0, 86400.0),
+    ("minCuda", "CUDA version", "cuda_max_good", "gte", 0.0, 99.0, 1.0),
+    ("maxDownCost", "Download cost", "inet_down_cost", "lte", 0.0, 10000.0, 0.001),
+    ("maxUpCost", "Upload cost", "inet_up_cost", "lte", 0.0, 10000.0, 0.001),
+    ("minFlopsPerDph", "TFLOPS per $/hr", "flops_per_dphtotal", "gte", 0.0, 100000.0, 1.0),
+    ("minDlperfPerDph", "DLPerf per $/hr", "dlperf_per_dphtotal", "gte", 0.0, 100000.0, 1.0),
+    ("minFlops", "Total TFLOPS", "total_flops", "gte", 0.0, 100000.0, 1.0),
+    ("minGpuRam", "Memory per GPU", "gpu_ram", "gte", 0.0, 4096.0, 1000.0),
+    ("minGpuTotalRam", "Total GPU memory", "gpu_total_ram", "gte", 0.0, 65536.0, 1000.0),
+    ("minGpuMemBw", "GPU memory bandwidth", "gpu_mem_bw", "gte", 0.0, 100000.0, 1.0),
+    ("minPcieBw", "PCIe bandwidth", "pcie_bw", "gte", 0.0, 1024.0, 1.0),
+    ("minNvlink", "NVLink bandwidth", "bw_nvlink", "gte", 0.0, 100000.0, 1.0),
+    ("minDlperf", "DLPerf", "dlperf", "gte", 0.0, 100000.0, 1.0),
+    ("minCpuCores", "CPU cores", "cpu_cores_effective", "gte", 0.0, 1024.0, 1.0),
+    ("minRam", "RAM", "cpu_ram", "gte", 0.0, 65536.0, 1000.0),
+    ("minCpuGhz", "CPU clock", "cpu_ghz", "gte", 0.0, 10.0, 1.0),
+    ("minDiskBw", "Disk speed", "disk_bw", "gte", 0.0, 1000000.0, 1.0),
+    ("minUp", "Upload speed", "inet_up", "gte", 0.0, 100000.0, 1.0),
+];
+
+/// A driver version as Vast's search compares it: 570.86.05 is 570086005. A major
+/// version alone ("570") means its first release.
+pub fn driver_number(v: &str) -> Option<u64> {
+    let parts: Vec<&str> = v.trim().split('.').collect();
+    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.is_empty() || p.len() > 3 || !p.chars().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let n: Vec<u64> = parts.iter().map(|p| p.parse().unwrap_or(0)).collect();
+    (n[0] > 0).then(|| n[0] * 1_000_000 + n.get(1).copied().unwrap_or(0) * 1000 + n.get(2).copied().unwrap_or(0))
+}
+
 /// Builds the body of a Vast offer search from the choices made in the window.
 /// Expected fields (all but `gpuNames` optional): gpuNames, numGpus, disk (GB),
 /// maxDph ($/hr), minDown (Mbps), minReliability (percent), countries (two-letter
-/// codes), datacenter, direct, sort ("price", "down" or "reliability").
+/// codes), datacenter, direct, sort ("price", "down", "reliability", "dlperf" or
+/// "value"), and the "More filters": unverified, staticIp, minDriver ("570" or
+/// "570.86.05"), minUbuntu ("22.04"), minPorts and those in MORE_FILTERS.
 /// Everything is checked here, so nothing typed into a field reaches Vast unchecked.
 pub fn offer_query(f: &Value) -> Result<Value, String> {
     let names: Vec<String> = f["gpuNames"]
@@ -964,21 +1007,60 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
     if f["datacenter"].as_bool().unwrap_or(false) {
         q["datacenter"] = json!({ "eq": true });
     }
-    if f["direct"].as_bool().unwrap_or(true) {
-        // A directly reachable port: needed for the fast, direct SSH connection.
-        q["direct_port_count"] = json!({ "gte": 1 });
+    // Unverified machines too: no verified filter at all (machines Vast took the
+    // verification away from are dropped from the answer, see vast_search).
+    if f["unverified"].as_bool().unwrap_or(false) {
+        if let Some(o) = q.as_object_mut() {
+            o.remove("verified");
+        }
+    }
+    if f["staticIp"].as_bool().unwrap_or(false) {
+        q["static_ip"] = json!({ "eq": true });
+    }
+    for (key, label, field, op, lo, hi, factor) in MORE_FILTERS {
+        let v = &f[key];
+        if v.is_null() {
+            continue;
+        }
+        let x = v.as_f64().filter(|x| x.is_finite() && *x >= lo && *x <= hi).ok_or_else(|| format!("{label} must be between {lo} and {hi}."))?;
+        if x > 0.0 {
+            q[field] = json!({ op: x * factor });
+        }
+    }
+    if let Some(d) = f["minDriver"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
+        let n = driver_number(d).ok_or("A driver version looks like 570 or 570.86.05.")?;
+        q["driver_version"] = json!({ "gte": n });
+    }
+    if let Some(u) = f["minUbuntu"].as_str().map(str::trim).filter(|u| !u.is_empty()) {
+        let ok = u.len() == 5 && u.as_bytes()[2] == b'.' && u.chars().enumerate().all(|(i, c)| i == 2 || c.is_ascii_digit());
+        if !ok {
+            return Err("An Ubuntu version looks like 22.04.".into());
+        }
+        q["ubuntu_version"] = json!({ "gte": u });
+    }
+    let ports = match &f["minPorts"] {
+        Value::Null => 0,
+        v => v.as_f64().filter(|x| x.is_finite() && (0.0..=65535.0).contains(x)).ok_or("Open ports must be between 0 and 65535.")? as u64,
+    };
+    // A directly reachable port: needed for the fast, direct SSH connection.
+    let direct = if f["direct"].as_bool().unwrap_or(true) { 1 } else { 0 };
+    if ports.max(direct) > 0 {
+        q["direct_port_count"] = json!({ "gte": ports.max(direct) });
     }
     q["order"] = match f["sort"].as_str().unwrap_or("price") {
         "down" => json!([["inet_down", "desc"], ["dph_total", "asc"]]),
         "reliability" => json!([["reliability", "desc"], ["dph_total", "asc"]]),
+        "dlperf" => json!([["dlperf", "desc"], ["dph_total", "asc"]]),
+        "value" => json!([["dlperf_per_dphtotal", "desc"], ["dph_total", "asc"]]),
         _ => json!([["dph_total", "asc"]]),
     };
     Ok(q)
 }
 
 /// Puts the offers of several searches into one list: each offer once, ordered the
-/// way the window asked ("price", "down" for download speed or "reliability", each
-/// then by price) and cut to `limit`. Takes the short summaries from offer_summary.
+/// way the window asked ("price", "down" for download speed, "reliability", "dlperf"
+/// for the fastest GPU or "value" for the most DLPerf per dollar, each then by
+/// price) and cut to `limit`. Takes the short summaries from offer_summary.
 pub fn rank_offers(mut offers: Vec<Value>, sort: &str, limit: usize) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
     offers.retain(|o| o["id"].as_u64().map(|id| seen.insert(id)).unwrap_or(false));
@@ -988,6 +1070,8 @@ pub fn rank_offers(mut offers: Vec<Value>, sort: &str, limit: usize) -> Vec<Valu
         let first = match sort {
             "down" => field(b, "inet_down").total_cmp(&field(a, "inet_down")),
             "reliability" => field(b, "reliability").total_cmp(&field(a, "reliability")),
+            "dlperf" => field(b, "dlperf").total_cmp(&field(a, "dlperf")),
+            "value" => field(b, "dlperf_per_dph").total_cmp(&field(a, "dlperf_per_dph")),
             _ => std::cmp::Ordering::Equal,
         };
         first.then(price(a).total_cmp(&price(b)))
@@ -1413,6 +1497,80 @@ mod tests {
         assert_eq!(cloudflared_version("cloudflared version 2024.6.1 (built 2024-06-12-1013 UTC)").as_deref(), Some("2024.6.1"));
         assert_eq!(cloudflared_version("command not found"), None);
         assert_eq!(cloudflared_version("version"), None);
+    }
+
+    #[test]
+    fn offer_query_more_filters() {
+        // Units as Vast's search takes them (checked against live offers).
+        let q = offer_query(&json!({
+            "gpuNames": ["RTX 5090"], "unverified": true, "staticIp": true, "minDays": 30, "minCuda": 12.8,
+            "minDriver": "570.86.05", "minUbuntu": "22.04", "maxDownCost": 5, "maxUpCost": 2.5,
+            "minFlopsPerDph": 200, "minDlperfPerDph": 150, "minFlops": 100, "minGpuRam": 24, "minGpuTotalRam": 80,
+            "minGpuMemBw": 1000, "minPcieBw": 20, "minNvlink": 100, "minDlperf": 90, "minCpuCores": 16, "minRam": 64,
+            "minCpuGhz": 3.5, "minDiskBw": 3000, "minUp": 500, "minPorts": 100, "sort": "value"
+        }))
+        .unwrap();
+        assert!(q.get("verified").is_none(), "unverified machines too: no verified filter");
+        assert_eq!(q["static_ip"], json!({ "eq": true }));
+        assert_eq!(q["duration"], json!({ "gte": 30.0 * 86400.0 }));
+        assert_eq!(q["cuda_max_good"], json!({ "gte": 12.8 }));
+        assert_eq!(q["driver_version"], json!({ "gte": 570086005u64 }));
+        assert_eq!(q["ubuntu_version"], json!({ "gte": "22.04" }));
+        assert_eq!(q["inet_down_cost"], json!({ "lte": 0.005 }));
+        assert_eq!(q["inet_up_cost"], json!({ "lte": 0.0025 }));
+        assert_eq!(q["flops_per_dphtotal"], json!({ "gte": 200.0 }));
+        assert_eq!(q["dlperf_per_dphtotal"], json!({ "gte": 150.0 }));
+        assert_eq!(q["total_flops"], json!({ "gte": 100.0 }));
+        assert_eq!(q["gpu_ram"], json!({ "gte": 24000.0 }));
+        assert_eq!(q["gpu_total_ram"], json!({ "gte": 80000.0 }));
+        assert_eq!(q["gpu_mem_bw"], json!({ "gte": 1000.0 }));
+        assert_eq!(q["pcie_bw"], json!({ "gte": 20.0 }));
+        assert_eq!(q["bw_nvlink"], json!({ "gte": 100.0 }));
+        assert_eq!(q["dlperf"], json!({ "gte": 90.0 }));
+        assert_eq!(q["cpu_cores_effective"], json!({ "gte": 16.0 }));
+        assert_eq!(q["cpu_ram"], json!({ "gte": 64000.0 }));
+        assert_eq!(q["cpu_ghz"], json!({ "gte": 3.5 }));
+        assert_eq!(q["disk_bw"], json!({ "gte": 3000.0 }));
+        assert_eq!(q["inet_up"], json!({ "gte": 500.0 }));
+        assert_eq!(q["direct_port_count"], json!({ "gte": 100 }));
+        assert_eq!(q["order"][0], json!(["dlperf_per_dphtotal", "desc"]));
+        // 0 or nothing means any; the direct port wish still stands
+        let q = offer_query(&json!({ "gpuNames": ["RTX 5090"], "minDays": 0, "minGpuRam": null, "minDriver": "", "minPorts": 0 })).unwrap();
+        assert!(q.get("duration").is_none() && q.get("gpu_ram").is_none() && q.get("driver_version").is_none());
+        assert_eq!(q["verified"], json!({ "eq": true }));
+        assert_eq!(q["direct_port_count"], json!({ "gte": 1 }));
+        assert_eq!(offer_query(&json!({ "gpuNames": ["RTX 5090"], "sort": "dlperf" })).unwrap()["order"][0], json!(["dlperf", "desc"]));
+        // values out of range, or of the wrong kind, are refused in plain words
+        let err = |f: Value| offer_query(&f).unwrap_err();
+        assert!(err(json!({ "gpuNames": ["RTX 5090"], "minCuda": -1 })).starts_with("CUDA version must be between"));
+        assert!(err(json!({ "gpuNames": ["RTX 5090"], "minGpuRam": "lots" })).starts_with("Memory per GPU must be between"));
+        assert!(err(json!({ "gpuNames": ["RTX 5090"], "minCpuGhz": 99 })).starts_with("CPU clock must be between"));
+        assert!(err(json!({ "gpuNames": ["RTX 5090"], "minDriver": "latest" })).contains("570.86.05"));
+        assert!(err(json!({ "gpuNames": ["RTX 5090"], "minUbuntu": "22.4" })).contains("22.04"));
+        assert!(err(json!({ "gpuNames": ["RTX 5090"], "minPorts": 70000 })).contains("between 0 and 65535"));
+    }
+
+    #[test]
+    fn driver_versions_as_vast_compares_them() {
+        assert_eq!(driver_number("570.86.05"), Some(570086005));
+        assert_eq!(driver_number(" 580.173.02 "), Some(580173002));
+        assert_eq!(driver_number("570"), Some(570000000));
+        assert_eq!(driver_number("535.86"), Some(535086000));
+        for bad in ["", "0", "570..1", "570.86.05.1", "1000.1", "v570", "570.x"] {
+            assert_eq!(driver_number(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn offers_by_gpu_speed_and_value() {
+        let o = |id: u64, dph: f64, dl: f64, per: f64| json!({ "id": id, "dph_total": dph, "dlperf": dl, "dlperf_per_dph": per });
+        let all = vec![o(1, 0.9, 200.0, 220.0), o(2, 0.4, 90.0, 225.0), o(3, 1.8, 400.0, 222.0)];
+        let ids = |v: Vec<Value>| v.iter().map(|x| x["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(rank_offers(all.clone(), "dlperf", 12)), vec![3, 1, 2]);
+        assert_eq!(ids(rank_offers(all, "value", 12)), vec![2, 3, 1]);
+        let s = offer_summary(&json!({ "id": 5, "dlperf": 106.33559, "dlperf_per_dphtotal": 201.2566, "cuda_max_good": 13.0, "verification": "unverified" }));
+        assert_eq!((s["dlperf"].clone(), s["dlperf_per_dph"].clone(), s["cuda"].clone()), (json!(106.3), json!(201.3), json!(13.0)));
+        assert_eq!(s["verification"], "unverified");
     }
 
     #[test]

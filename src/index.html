@@ -50,17 +50,18 @@
         <label>Options <a class="link" id="btn-opt-reset">reset</a></label>
         <div class="opts">
           <div><label for="o-count">GPUs</label><select id="o-count"></select></div>
-          <div><label for="o-disk">Disk (GB)</label><input type="number" id="o-disk" min="10" max="4000" step="10" /></div>
           <div><label for="o-ctx">Context</label><select id="o-ctx"></select></div>
           <div><label for="o-build">Model build</label><select id="o-build"></select></div>
-          <div><label for="o-max">Max price ($/hr)</label><input type="number" id="o-max" min="0" step="0.05" placeholder="any" /></div>
-          <div><label for="o-down">Min download (Mbps)</label><input type="number" id="o-down" min="0" step="50" /></div>
-          <div><label for="o-rel">Min reliability (%)</label><input type="number" id="o-rel" min="0" max="100" step="0.5" /></div>
           <div><label for="o-region">Region</label><select id="o-region"></select></div>
           <div><label for="o-sort">Show first</label><select id="o-sort"></select></div>
-          <div class="chkcell"><label class="chk"><input type="checkbox" id="o-dc" /> Datacenter hosts only</label></div>
         </div>
-        <p class="hint">Leave Disk and Context empty or on Auto to use the recommended value. Both are fixed when the instance is rented: a disk cannot be enlarged later, and a new context needs a new instance.</p>
+        <div class="ranges" id="o-ranges"></div>
+        <label class="chk"><input type="checkbox" id="o-dc" /> Secure Cloud only (datacenter hosts)</label>
+        <details class="more" id="o-more">
+          <summary>More filters <span class="moren" id="o-more-n"></span></summary>
+          <div id="o-more-body"></div>
+        </details>
+        <p class="hint">Slide, or type the exact value in the box. A slider at its far end, or an empty box, means any. Leave Disk and Context on Auto to use the recommended value. Both are fixed when the instance is rented: a disk cannot be enlarged later, and a new context needs a new instance.</p>
       </div>
       <div class="sum" id="sum"></div>
       <p class="hint warn" id="txt-fit" hidden></p>

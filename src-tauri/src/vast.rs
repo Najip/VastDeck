@@ -255,7 +255,12 @@ fn search_offers(app: &AppHandle, body: &Value, public: bool) -> Result<Vec<Valu
 pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String> {
     blocking(move || {
         let body = offer_query(&filter)?;
-        let found = search_offers(&app, &body, false)?;
+        let mut found = search_offers(&app, &body, false)?;
+        // "Unverified machines too" means machines not yet verified, not those Vast
+        // took the verification away from.
+        if filter["unverified"].as_bool().unwrap_or(false) {
+            found.retain(|o| o["verification"] != "deverified");
+        }
         let offers = rank_offers(found, filter["sort"].as_str().unwrap_or("price"), 12);
         log(&app, false, format!("offer search: {} result(s)", offers.len()));
         Ok(Value::Array(offers))

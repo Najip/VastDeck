@@ -407,14 +407,15 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.fill('#o-max', '2.5'); await t.page.dispatchEvent('#o-max', 'change');
     await t.page.fill('#o-down', '500'); await t.page.dispatchEvent('#o-down', 'change');
     await t.page.selectOption('#o-region', 'eu'); await t.page.selectOption('#o-sort', 'down'); await t.page.check('#o-dc');
-    ok(/2× RTX 5090, 120 GB disk, up to \$2\.50\/hr, Europe, datacenter only/.test(await t.text('txt-want')), 'the search line reflects the options: ' + await t.text('txt-want'));
+    ok(/2× RTX 5090, 120 GB disk, up to \$2\.50\/hr, Europe, Secure Cloud only/.test(await t.text('txt-want')), 'the search line reflects the options: ' + await t.text('txt-want'));
+    ok((await t.page.inputValue('#o-disk-r')) !== '0' && (await t.page.inputValue('#o-max-r')) !== '1000', 'typed values move their sliders');
     await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
     let f = await t.fake(), q = f.filters[0];
     ok(q.numGpus === 2 && q.disk === 120 && q.maxDph === 2.5 && q.minDown === 500 && q.minReliability === 98 && q.datacenter === true && q.sort === 'down' && q.direct === true,
        'filter sent to Vast: ' + JSON.stringify({n: q.numGpus, disk: q.disk, max: q.maxDph, down: q.minDown, rel: q.minReliability, dc: q.datacenter, sort: q.sort}));
     ok(q.countries.includes('DE') && q.countries.includes('SE') && !q.countries.includes('US') && JSON.stringify(q.gpuNames) === '["RTX 5090"]', 'region became country codes');
     const row = await t.page.locator('#offers .offer').first().innerText();
-    ok(/2× RTX 5090/.test(row) && /Datacenter/.test(row) && /64 GB GPU memory/.test(row) && /\$0\.66 for the data/.test(row) && !/Best match/.test(row), 'offer row shows count, memory, data cost: ' + row.replace(/\n/g, ' / '));
+    ok(/2× RTX 5090/.test(row) && /Secure Cloud/.test(row) && /64 GB GPU memory/.test(row) && /\$0\.66 for the data/.test(row) && !/Best match/.test(row), 'offer row shows count, memory, data cost: ' + row.replace(/\n/g, ' / '));
     await dbl(t.page, '#offers .offer button');
     await t.page.waitForFunction(() => window.__FAKE.calls.some(c => c[0] === 'vast_create'), null, {timeout: 8000});
     const cr = calls(await t.fake(), 'vast_create')[0][1];
@@ -433,6 +434,47 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
     f = await t.fake();
     ok(f.filters.length === 2 && f.filters[1].minDown === 0 && f.filters[1].direct === false && /slower internet/.test(await t.text('txt-offers')), 'defaults fall back to any verified host');
+    // More filters: a slider and a box for each, the slider's far end is "any"
+    const slide = (id, pos) => t.page.evaluate(([i, p]) => { const r = document.getElementById(i); r.value = String(p);
+      r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); }, [id, pos]);
+    const typeIn = async (id, v) => { await t.page.fill('#' + id, v); await t.page.dispatchEvent('#' + id, 'change'); };
+    ok(!(await t.page.locator('#o-more').evaluate(d => d.open)) && (await t.text('o-more-n')) === '', 'More filters start closed, none on');
+    await t.page.click('#o-more > summary');
+    ok((await t.page.locator('#o-more .mgrp').allTextContents()).join() === 'Machine,Price,GPU,Host', 'grouped: machine, price, GPU, host');
+    await typeIn('f-minGpuRam', '24');
+    ok((await t.page.inputValue('#f-minGpuRam-r')) !== '0' && (await t.text('o-more-n')) === '(1 on)', 'a typed value moves the slider and counts as on');
+    await slide('f-minCuda-r', 500);
+    const cuda = parseFloat(await t.page.inputValue('#f-minCuda'));
+    ok(cuda > 11.5 && cuda < 12 && Math.round(cuda * 10) === cuda * 10, 'the CUDA slider gives a version in tenths: ' + cuda);
+    await slide('f-minUbuntu-r', 3);
+    ok((await t.page.inputValue('#f-minUbuntu')) === '22.04', 'the Ubuntu slider steps through releases');
+    await typeIn('f-minDriver', 'latest');
+    ok((await t.page.inputValue('#f-minDriver')) === '' && /570\.86\.05/.test(await t.page.locator('#toast').innerText()), 'a driver version in the wrong form is refused');
+    await typeIn('f-minDriver', '570.86.05');
+    await slide('f-maxDownCost-r', 1000);
+    ok((await t.page.inputValue('#f-maxDownCost')) === '', 'a cost slider at its far end means any');
+    await typeIn('f-maxDownCost', '5');
+    await typeIn('f-minCpuGhz', '50');
+    ok((await t.page.inputValue('#f-minCpuGhz')) === '' && /CPU clock at least takes 0 to 10 GHz/.test(await t.page.locator('#toast').innerText()), 'a value past what the search takes is refused');
+    await typeIn('f-minRam', '8192');
+    ok((await t.page.inputValue('#f-minRam-r')) === '1000', 'the box takes values past the slider, which then sits at its end');
+    await t.page.check('#f-unverified');
+    await slide('o-down-r', 0);
+    ok((await t.page.inputValue('#o-down')) === '' && /7 more filters/.test(await t.text('txt-want')), 'a slider at its start means any; the search line counts the filters: ' + await t.text('txt-want'));
+    await slide('o-down-r', 600);
+    const down = Number(await t.page.inputValue('#o-down'));
+    ok(down > 200 && down < 1000 && String(down).replace(/0+$/, '').length <= 2, 'a log slider lands on round numbers: ' + down);
+    await t.page.evaluate(() => { window.__FAKE.filters = []; });
+    await t.page.click('#btn-offers'); await t.page.waitForTimeout(300); await t.idle();
+    q = (await t.fake()).filters[0] || {};
+    ok(q.minGpuRam === 24 && q.minCuda === cuda && q.minUbuntu === '22.04' && q.minDriver === '570.86.05' && q.maxDownCost === 5 && q.minRam === 8192 && q.unverified === true && q.minDown === down,
+       'the More filters go to the search: ' + JSON.stringify(q));
+    ok(!('minCpuGhz' in q) && !('maxUpCost' in q), 'filters left on any are not sent');
+    await t.page.selectOption('#o-sort', 'value');
+    ok((await t.page.locator('#o-sort option').allTextContents()).includes('Fastest GPU (DLPerf)'), 'GPU speed and value are sort choices too');
+    await t.page.click('#btn-opt-reset');
+    ok((await t.text('o-more-n')) === '' && (await t.page.inputValue('#f-minGpuRam')) === '' && !(await t.page.isChecked('#f-unverified')) && (await t.page.inputValue('#o-down')) === '200',
+       'reset clears the More filters too');
     // other GPU
     await t.page.locator('#seg-gpu .more').click(); await t.page.waitForSelector('#gpu-list .chip');
     let chips = await t.page.locator('#gpu-list .chip').allInnerTexts();

@@ -70,8 +70,119 @@ const MODEL_SORTS = [["downloads", "Most downloaded"], ["likes", "Most liked"], 
 if(!MODEL_SORTS.some(x => x[0] === pick.sort)) pick.sort = "downloads";
 // Options. 0 or "auto" means "let VastDeck decide". The offer filters start at
 // the values a large model download wants: a dependable host with fast internet.
-const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price"};
+// `more` holds the "More filters", by the names the offer search takes (0, "" or
+// absent: any).
+const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price", more:{}};
 const opt = Object.assign({}, OPT0, store.get("vd.opt", {}));
+opt.more = Object.assign({}, opt.more && typeof opt.more === "object" ? opt.more : {});
+const moreCount = () => Object.keys(opt.more).filter(k => opt.more[k]).length;
+
+// Filters set with a slider or typed into their box, like Vast's own search; the
+// ones Vast asks to type (CUDA, driver, Ubuntu) get a slider too. Wide ranges slide
+// on a log scale. `any` says which end of the slider means "any" (Disk: Auto),
+// the same as 0 or an empty box. The box takes values past the slider's range
+// (up to fmax), as far as the offer search accepts them.
+const R_BASIC = [
+  {id:"o-disk", path:"disk", label:"Disk", unit:"GB", min:10, max:4000, log:true, fmin:10, fmax:4000, int:true, anyText:() => "Auto: " + plan.autoDisk},
+  {id:"o-max", path:"maxDph", label:"Max price", unit:"$/hr", min:0.05, max:100, log:true, any:"high", fmin:0.01, fmax:1000},
+  {id:"o-down", path:"minDown", label:"Min download", unit:"Mbps", min:10, max:10000, log:true, fmax:100000},
+  {id:"o-rel", path:"minRel", label:"Min reliability", unit:"%", min:80, max:100, step:0.1, fmax:100}
+];
+const R_MORE = [
+  {grp:"Machine"},
+  {chk:"unverified", label:"Unverified machines too"},
+  {chk:"staticIp", label:"Static IP address only"},
+  {key:"minDays", label:"Rentable for at least", unit:"days", min:1, max:365, log:true, fmax:3650},
+  {key:"minCuda", label:"CUDA version at least", min:10, max:13.5, step:0.1, fmax:99},
+  {key:"minDriver", label:"Driver version at least", min:450, max:620, step:5, text:"driver"},
+  {key:"minUbuntu", label:"Ubuntu version at least", list:["18.04", "20.04", "22.04", "24.04", "26.04"], text:"ubuntu"},
+  {key:"minPorts", label:"Open ports at least", min:1, max:1000, log:true, int:true, fmax:65535},
+  {grp:"Price"},
+  {key:"maxDownCost", label:"Download cost at most", unit:"$/TB", min:0.5, max:100, log:true, any:"high", fmax:10000},
+  {key:"maxUpCost", label:"Upload cost at most", unit:"$/TB", min:0.5, max:100, log:true, any:"high", fmax:10000},
+  {key:"minFlopsPerDph", label:"TFLOPS per $/hr at least", min:1, max:1000, log:true, fmax:100000},
+  {key:"minDlperfPerDph", label:"DLPerf per $/hr at least", min:1, max:1000, log:true, fmax:100000},
+  {grp:"GPU"},
+  {key:"minFlops", label:"Total TFLOPS at least", min:1, max:2000, log:true, fmax:100000},
+  {key:"minGpuRam", label:"Memory per GPU at least", unit:"GB", min:4, max:192, log:true, fmax:4096},
+  {key:"minGpuTotalRam", label:"Total GPU memory at least", unit:"GB", min:4, max:1536, log:true, fmax:65536},
+  {key:"minGpuMemBw", label:"GPU memory bandwidth at least", unit:"GB/s", min:100, max:8000, log:true, fmax:100000},
+  {key:"minPcieBw", label:"PCIe bandwidth at least", unit:"GB/s", min:1, max:128, log:true, fmax:1024},
+  {key:"minNvlink", label:"NVLink bandwidth at least", unit:"GB/s", min:10, max:2000, log:true, fmax:100000},
+  {key:"minDlperf", label:"DLPerf at least", min:1, max:8192, log:true, fmax:100000},
+  {grp:"Host"},
+  {key:"minCpuCores", label:"CPU cores at least", min:1, max:256, log:true, fmax:1024},
+  {key:"minRam", label:"RAM at least", unit:"GB", min:4, max:4096, log:true, fmax:65536},
+  {key:"minCpuGhz", label:"CPU clock at least", unit:"GHz", min:1, max:6, step:0.1, fmax:10},
+  {key:"minDiskBw", label:"Disk speed at least", unit:"MB/s", min:100, max:30000, log:true, fmax:1000000},
+  {key:"minUp", label:"Upload speed at least", unit:"Mbps", min:10, max:10000, log:true, fmax:100000}
+];
+R_MORE.forEach(s => { if(s.key) s.id = "f-" + s.key; });
+const RANGES = R_BASIC.concat(R_MORE.filter(s => s.id));
+const SPAN = 1000;   // slider steps; one end is "any"
+const rangeGet = s => s.path ? opt[s.path] : opt.more[s.key];
+function rangeSet(s, v){
+  if(s.int && v) v = Math.round(v);
+  if(s.path) opt[s.path] = v;
+  else if(v) opt.more[s.key] = v; else delete opt.more[s.key];
+}
+const fmtNum = v => { const n = Number(v); return !n || !isFinite(n) ? "" : n >= 100 ? String(Math.round(n)) : String(Math.round(n * 100) / 100); };
+// A round number near v: the slider's step, or two significant digits.
+function niceVal(s, v){
+  if(s.step) return Math.round(Math.round(v / s.step) * s.step * 100) / 100;
+  const p = Math.pow(10, Math.floor(Math.log10(v)) - 1);
+  return Math.round(Math.round(v / p) * p * 100) / 100;
+}
+function rangeToPos(s, v){
+  if(s.list){ const i = s.list.indexOf(String(v || "")); return i < 0 ? 0 : i + 1; }
+  const high = s.any === "high";
+  let x = s.text === "driver" ? parseInt(String(v || ""), 10) : Number(v);
+  if(!x || !isFinite(x)) return high ? SPAN : 0;
+  x = Math.min(s.max, Math.max(s.min, x));
+  const t = s.log ? Math.log(x / s.min) / Math.log(s.max / s.min) : (x - s.min) / (s.max - s.min);
+  return high ? Math.round(t * (SPAN - 1)) : 1 + Math.round(t * (SPAN - 1));
+}
+function rangeFromPos(s, p){
+  if(s.list) return p > 0 ? s.list[p - 1] : "";
+  const high = s.any === "high";
+  if(high ? p >= SPAN : p <= 0) return s.text ? "" : 0;
+  const t = (high ? p : p - 1) / (SPAN - 1);
+  const v = niceVal(s, s.log ? s.min * Math.pow(s.max / s.min, t) : s.min + (s.max - s.min) * t);
+  return s.text === "driver" ? String(Math.round(v)) : s.int ? Math.round(v) : v;
+}
+function rangeParse(s, raw){
+  const t = String(raw).trim();
+  if(!t) return {v: s.text ? "" : 0};
+  if(s.text === "driver") return /^\d{1,3}(\.\d{1,3}){0,2}$/.test(t) && parseInt(t, 10) > 0 ? {v: t} : {err: "A driver version looks like 570 or 570.86.05."};
+  if(s.text === "ubuntu") return /^\d{2}\.\d{2}$/.test(t) ? {v: t} : {err: "An Ubuntu version looks like 22.04."};
+  const n = parseFloat(t), lo = s.fmin != null ? s.fmin : 0, hi = s.fmax != null ? s.fmax : s.max;
+  return isFinite(n) && n >= lo && n <= hi ? {v: n} : {err: s.label + " takes " + lo + " to " + hi + (s.unit ? " " + s.unit : "") + "."};
+}
+function rangeCtl(s){
+  const box = el("div", "rng"), top = el("div", "rtop"), lab = el("label", null, s.label), rb = el("span", "rbox");
+  const inp = document.createElement("input"), r = document.createElement("input");
+  inp.id = s.id; inp.type = s.text ? "text" : "number"; inp.autocomplete = "off"; inp.spellcheck = false; lab.htmlFor = s.id;
+  if(!s.text){ inp.min = String(s.fmin != null ? s.fmin : 0); inp.max = String(s.fmax != null ? s.fmax : s.max); inp.step = "any"; }
+  r.type = "range"; r.id = s.id + "-r"; r.min = "0"; r.max = String(s.list ? s.list.length : SPAN); r.step = "1"; r.setAttribute("aria-label", s.label);
+  rb.appendChild(inp); if(s.unit) rb.appendChild(el("i", null, s.unit));
+  top.appendChild(lab); top.appendChild(rb); box.appendChild(top); box.appendChild(r);
+  const show = v => s.text ? (v || "") : fmtNum(v);
+  r.addEventListener("input", () => { inp.value = show(rangeFromPos(s, +r.value)); });
+  r.addEventListener("change", () => commitRange(s, rangeFromPos(s, +r.value)));
+  inp.addEventListener("change", () => { const p = rangeParse(s, inp.value); if(p.err){ toast(p.err); inp.value = show(rangeGet(s)); return; } commitRange(s, p.v); });
+  return box;
+}
+function commitRange(s, v){ rangeSet(s, v); store.set("vd.opt", opt); clearOffers(); render(); }
+function renderRanges(){
+  RANGES.forEach(s => {
+    const v = rangeGet(s), inp = $(s.id), r = $(s.id + "-r");
+    if(document.activeElement !== inp) inp.value = s.text ? (v || "") : fmtNum(v);
+    inp.placeholder = s.anyText ? s.anyText() : "any";
+    if(document.activeElement !== r) r.value = String(rangeToPos(s, v));
+  });
+  R_MORE.forEach(s => { if(s.chk) $("f-" + s.chk).checked = !!opt.more[s.chk]; });
+  const n = moreCount(); $("o-more-n").textContent = n ? "(" + n + " on)" : "";
+}
 // Models and GPUs added through the searches, kept between runs.
 const custom = {
   models: store.get("vd.models", []).filter(m => m && m.key && m.name && m.ollama && m.sizeGB),
@@ -160,14 +271,12 @@ function render(){
 
   // Options show what Auto currently means.
   $("o-count").value = String(plan.n);
-  $("o-disk").value = opt.disk > 0 ? opt.disk : ""; $("o-disk").placeholder = "Auto: " + plan.autoDisk;
+  renderRanges();
   $("o-ctx").value = String(opt.ctx || 0);
   $("o-ctx").options[0].textContent = "Auto (" + (plan.autoCtx / 1024) + "K)";
   const twoBuilds = !m.custom && !!m.ollamaBig;
   $("o-build").disabled = !twoBuilds; $("o-build").value = twoBuilds ? opt.build : "auto";
   $("o-build").options[0].textContent = twoBuilds ? "Auto (" + plan.build + ")" : (plan.build || "as chosen");
-  $("o-max").value = opt.maxDph > 0 ? opt.maxDph : "";
-  $("o-down").value = opt.minDown; $("o-rel").value = opt.minRel;
   $("o-region").value = opt.region; $("o-sort").value = opt.sort; $("o-dc").checked = !!opt.dc;
 
   // Summary line and the "does it fit" warning.
@@ -189,7 +298,8 @@ function render(){
   const f = [];
   if(opt.maxDph > 0) f.push("up to $" + Number(opt.maxDph).toFixed(2) + "/hr");
   if(opt.region !== "any" && REGIONS[opt.region]) f.push(REGIONS[opt.region].name);
-  if(opt.dc) f.push("datacenter only");
+  if(opt.dc) f.push("Secure Cloud only");
+  if(moreCount()) f.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
   $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + ".";
 
   renderManualPlan(); guideDirty = true; if(tab === "manual") renderGuide();
@@ -674,10 +784,13 @@ let offerPlan = null;
 function clearOffers(){ $("offers").innerHTML = ""; $("txt-offers").hidden = true; offerPlan = null; }
 // The offer search as chosen in the options. `relaxed` drops the speed and
 // reliability wishes (used only when the untouched defaults find nothing).
+// The "More filters" always stay as set.
 function offerFilter(p, relaxed){
-  return {gpuNames: p.g.vast, numGpus: p.n, disk: p.disk, maxDph: opt.maxDph > 0 ? Number(opt.maxDph) : null,
-          minDown: relaxed ? 0 : Number(opt.minDown) || 0, minReliability: relaxed ? 0 : Number(opt.minRel) || 0,
-          countries: (REGIONS[opt.region] || REGIONS.any).codes, datacenter: !!opt.dc, direct: !relaxed, sort: opt.sort};
+  const f = {gpuNames: p.g.vast, numGpus: p.n, disk: p.disk, maxDph: opt.maxDph > 0 ? Number(opt.maxDph) : null,
+             minDown: relaxed ? 0 : Number(opt.minDown) || 0, minReliability: relaxed ? 0 : Number(opt.minRel) || 0,
+             countries: (REGIONS[opt.region] || REGIONS.any).codes, datacenter: !!opt.dc, direct: !relaxed, sort: opt.sort};
+  Object.keys(opt.more).forEach(k => { if(opt.more[k]) f[k] = opt.more[k]; });
+  return f;
 }
 function renderOffers(list, relaxed, p){
   const box = $("offers"); box.innerHTML = "";
@@ -685,7 +798,8 @@ function renderOffers(list, relaxed, p){
     const row = el("div", "offer"), info = el("div", "grow");
     const b = el("b", null, (o.num_gpus > 1 ? o.num_gpus + "× " : "") + (o.gpu_name || "GPU") + " · $" + Number(o.dph_total || 0).toFixed(3) + "/hr");
     if(n === 0 && !relaxed && opt.sort === "price") b.appendChild(el("span", "pill", "Best match"));
-    if(o.datacenter) b.appendChild(el("span", "pill", "Datacenter"));
+    if(o.datacenter) b.appendChild(el("span", "pill", "Secure Cloud"));
+    if(o.verification === "unverified") b.appendChild(el("span", "pill", "Unverified"));
     // Rough time to download the model at the host's speed (with a third added for
     // overhead), and what the host charges for that much data.
     const mins = o.inet_down > 0 ? Math.max(1, Math.round(p.need * 8000 / o.inet_down / 60 * 1.3)) : 0;
@@ -693,6 +807,7 @@ function renderOffers(list, relaxed, p){
     const sm = el("small", null, [o.geolocation,
       o.inet_down ? Math.round(o.inet_down) + " Mbps down" + (mins ? " (model in about " + mins + " min" + (dl >= 0.1 ? ", $" + dl.toFixed(2) + " for the data" : "") + ")" : "") : "",
       o.reliability ? "reliability " + (o.reliability * 100).toFixed(1) + "%" : "",
+      o.dlperf ? "DLPerf " + Math.round(o.dlperf) + (o.dlperf_per_dph ? " (" + Math.round(o.dlperf_per_dph) + " per $/hr)" : "") : "",
       o.vram_gb ? (o.vram_gb * (o.num_gpus || 1)) + " GB GPU memory" : ""].filter(Boolean).join(" · "));
     info.appendChild(b); info.appendChild(sm);
     const btn = el("button", "btn sm", "Rent"); btn.type = "button";
@@ -721,9 +836,9 @@ async function findOffers(){
   const n = $("txt-offers");
   if(!offers.length){
     n.hidden = false;
-    n.textContent = defaults && !(opt.maxDph > 0) && opt.region === "any" && !opt.dc
+    n.textContent = defaults && !(opt.maxDph > 0) && opt.region === "any" && !opt.dc && !moreCount()
       ? "No matching offers right now. Try another GPU above, or rent in the Vast console and paste the SSH line below."
-      : "No offers match these options right now. Loosen them (price, region, download speed or reliability) and search again.";
+      : "No offers match these options right now. Loosen them (price, region, download speed, reliability" + (moreCount() ? " or More filters" : "") + ") and search again.";
     act("No offers found.", "err"); return;
   }
   offerPlan = p; renderOffers(offers, relaxed, p);
@@ -1479,22 +1594,31 @@ function wireOptions(){
   fillSel("o-ctx", [["0", "Auto"]].concat([8, 16, 32, 64, 128, 256].map(k => [String(k * 1024), k + "K"])));
   fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
-  fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["reliability", "Most reliable"]]);
-  const num = (id, lo, hi, d) => { const v = parseFloat($(id).value); return isFinite(v) && v >= lo && v <= hi ? v : d; };
+  fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["reliability", "Most reliable"],
+                     ["dlperf", "Fastest GPU (DLPerf)"], ["value", "Best value (DLPerf per $)"]]);
   const read = () => {
     opt.count = parseInt($("o-count").value, 10) || 1;
-    opt.disk = Math.round(num("o-disk", 10, 4000, 0));
     opt.ctx = parseInt($("o-ctx").value, 10) || 0;
     if(!$("o-build").disabled) opt.build = $("o-build").value;
-    opt.maxDph = num("o-max", 0.01, 1000, 0);
-    opt.minDown = num("o-down", 0, 100000, 0);
-    opt.minRel = num("o-rel", 0, 100, 0);
     opt.region = REGIONS[$("o-region").value] ? $("o-region").value : "any";
     opt.sort = $("o-sort").value; opt.dc = $("o-dc").checked;
     store.set("vd.opt", opt); clearOffers(); render();
   };
-  ["o-count","o-disk","o-ctx","o-build","o-max","o-down","o-rel","o-region","o-sort","o-dc"].forEach(id => $(id).addEventListener("change", read));
-  $("btn-opt-reset").onclick = () => { Object.assign(opt, OPT0); store.set("vd.opt", opt); clearOffers(); render(); toast("Options are back to their defaults."); };
+  ["o-count","o-ctx","o-build","o-region","o-sort","o-dc"].forEach(id => $(id).addEventListener("change", read));
+  // The sliders: the basic ones, then the "More filters" by group.
+  R_BASIC.forEach(s => $("o-ranges").appendChild(rangeCtl(s)));
+  const body = $("o-more-body"); let grid = null;
+  R_MORE.forEach(s => {
+    if(s.grp){ body.appendChild(el("div", "mgrp", s.grp)); grid = body.appendChild(el("div", "ranges")); return; }
+    if(s.chk){
+      const l = el("label", "chk"), c = document.createElement("input"); c.type = "checkbox"; c.id = "f-" + s.chk;
+      l.appendChild(c); l.appendChild(document.createTextNode(" " + s.label)); body.insertBefore(l, grid);
+      c.onchange = () => { if(c.checked) opt.more[s.chk] = true; else delete opt.more[s.chk]; store.set("vd.opt", opt); clearOffers(); render(); };
+      return;
+    }
+    grid.appendChild(rangeCtl(s));
+  });
+  $("btn-opt-reset").onclick = () => { Object.assign(opt, OPT0, {more:{}}); store.set("vd.opt", opt); clearOffers(); render(); toast("Options are back to their defaults."); };
 }
 function wire(){
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
