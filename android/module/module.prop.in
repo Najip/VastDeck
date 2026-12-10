@@ -4,3 +4,4 @@ version=@VERSION@
 versionCode=@VERSION_CODE@
 author=Najip
 description=Rent a GPU on Vast.ai and run your own chat model. Open the WebUI to start.
+webuiIcon=webroot/icon.png

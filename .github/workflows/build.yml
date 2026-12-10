@@ -189,6 +189,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check the module's install scripts
+        run: bash tests/android/module-scripts.sh
+
       - name: Kernel part (cached)
         id: kmi
         uses: actions/cache@v6

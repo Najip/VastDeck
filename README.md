@@ -32,11 +32,13 @@ filled in from your choice, each marked with where to run it.
 
 ## Android
 
-On a rooted phone VastDeck is a **KernelSU or APatch module**. Flash
-`VastDeck-Module-…-android-arm64.zip` in the manager, then open the module's
-**WebUI**: it is the same app, and the module brings its own `ssh`, so nothing else
-needs installing. A tunnel you open keeps running in the background and comes back
-after a restart.
+On a rooted phone VastDeck is a **root module** for KernelSU, APatch or Magisk.
+Flash `VastDeck-Module-…-android-arm64.zip` in the manager: on a KernelSU with hot
+install it is ready at once, without a reboot; otherwise reboot once. Then open the
+module's **WebUI** (on Magisk, with a WebUI app such as KsuWebUI or WebUI X). It is
+the same app, and the module brings its own `ssh`, so nothing else needs installing.
+A tunnel you open keeps running in the background and comes back after a restart. A
+WebUI shortcut on the home screen gets VastDeck's icon.
 
 Release builds support phones with a **GKI kernel from 5.10 to 6.18** (arm64,
 Android 12 or newer). Other kernels are not supported.

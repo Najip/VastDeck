@@ -128,7 +128,11 @@ fixes that only apply to some systems say so in `manual.js`.
 
 ## Android module
 
-On Android VastDeck is a KernelSU / APatch module (`android/`). Its WebUI is the
+On Android VastDeck is a root module for KernelSU, APatch or Magisk (`android/`;
+on Magisk a WebUI app such as KsuWebUI or WebUI X opens it). It mounts nothing into
+the system, so on a KernelSU with hot install it goes live without a reboot: the
+installer asks for it, and `hot.sh` restarts what an older version left running.
+module.prop's `webuiIcon` gives a WebUI shortcut VastDeck's icon. Its WebUI is the
 desktop app's page: `src/bridge-ksu.js` stands in for Tauri and hands each call to the
 manager (`ksu.spawn`, so the page never freezes), which runs `vastdeck-cli`, the same
 Rust code built without Tauri (`--no-default-features --features cli`,

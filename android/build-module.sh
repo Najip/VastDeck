@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs the VastDeck module zip (KernelSU / APatch, Android arm64) from built parts.
+# Packs the VastDeck module zip (KernelSU, APatch or Magisk; Android arm64) from built parts.
 #
 #   BIN=dir KMI_DIR=dir VERSION=v0.1.0 VERSION_CODE=1 OUT=VastDeck.zip bash android/build-module.sh
 #
@@ -13,7 +13,7 @@ OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
-cp "$HERE/module/customize.sh" "$HERE/module/service.sh" "$HERE/module/uninstall.sh" "$STAGE/"
+cp "$HERE/module/customize.sh" "$HERE/module/service.sh" "$HERE/module/hot.sh" "$HERE/module/uninstall.sh" "$STAGE/"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@VERSION_CODE@/$VERSION_CODE/" "$HERE/module/module.prop.in" > "$STAGE/module.prop"
 
 mkdir -p "$STAGE/bin"
@@ -39,7 +39,10 @@ fi
 mkdir -p "$STAGE/webroot"
 cp "$ROOT"/src/index.html "$ROOT"/src/app.js "$ROOT"/src/manual.js "$ROOT"/src/app.css "$ROOT"/src/bridge-ksu.js "$STAGE/webroot/"
 cp "$HERE/module/webui.css" "$STAGE/webroot/"
-sed -i 's#<link rel="stylesheet" href="app.css" />#<link rel="stylesheet" href="app.css" />\n<link rel="stylesheet" type="text/css" href="/internal/insets.css" />\n<link rel="stylesheet" href="webui.css" />#' "$STAGE/webroot/index.html"
+# VastDeck's own icon: the page's icon, and (module.prop's webuiIcon) the icon of a
+# WebUI shortcut on the home screen.
+cp "$ROOT/src-tauri/icons/icon.png" "$STAGE/webroot/icon.png"
+sed -i 's#<link rel="stylesheet" href="app.css" />#<link rel="stylesheet" href="app.css" />\n<link rel="stylesheet" type="text/css" href="/internal/insets.css" />\n<link rel="stylesheet" href="webui.css" />\n<link rel="icon" type="image/png" href="icon.png" />#' "$STAGE/webroot/index.html"
 grep -q 'webui.css' "$STAGE/webroot/index.html"
 cp "$ROOT/CREDITS.md" "$ROOT/LICENSE" "$STAGE/" 2>/dev/null || cp "$ROOT/CREDITS.md" "$STAGE/"
 

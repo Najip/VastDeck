@@ -31,7 +31,7 @@ Two editions per platform; exact min/recommended specs live in [catalog.json](..
 |---|---|---|
 | **Lite** | low-spec PC (e.g. i3-6100 / 8 GB / SATA SSD) and small-screen Android | chooser, SSH tunnel, health checks, launch chat |
 | **Full** | 8 GB+ desktop, modern Android | Lite + Vast instance manager, cost meter, one-click provision, dependency doctor, catalog auto-update, config export/import |
-| **Android (rooted)** | KernelSU / APatch phones with a GKI kernel (5.10–6.18) | Full + always-on tunnel (survives Doze), boot autostart, system-wide endpoint — shipped as a root module with WebUI |
+| **Android (rooted)** | KernelSU / APatch / Magisk phones with a GKI kernel (5.10–6.18) | Full + always-on tunnel (survives Doze), boot autostart, system-wide endpoint — shipped as a root module with WebUI |
 
 **Packaging:** Full ships as an **installer with an uninstaller** (NSIS/MSI on Windows,
 `.dmg` on macOS, `.deb`/AppImage on Linux). Lite ships **portable only** — a
