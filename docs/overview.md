@@ -14,9 +14,14 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   Face (Abliterated / Regular switch) or named from the Ollama library, and any other
   GPU picked from Vast's list.
 - **Options** — number of GPUs, disk, context, price limit, download speed,
-  reliability, region, datacenter hosts and sort order for the offer search.
+  reliability, region, datacenter hosts and sort order for the offer search, each
+  range a slider with a box for the exact value, and More filters for the rest of
+  Vast's search filters (versions, ports, costs, speeds, CPU, RAM and more).
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
   missing) and a key pair of its own.
+- **Backup and restore** — one file that moves VastDeck to another device, whatever
+  its system or processor; the keys and tokens go along only locked with a
+  passphrase.
 - **On the web** — the chat on an address of your own domain, or on a quick link
   for listed email addresses, through a Cloudflare Tunnel run on this device.
 - **Sharing** — an optional switch lets other devices on the local network open the
@@ -31,8 +36,8 @@ Two editions per platform; exact min/recommended specs live in [catalog.json](..
 
 | Edition | For | Highlights |
 |---|---|---|
-| **Lite** | low-spec PC (e.g. i3-6100 / 8 GB / SATA SSD) and small-screen Android | chooser, SSH tunnel, health checks, launch chat |
-| **Full** | 8 GB+ desktop, modern Android | Lite + Vast instance manager, cost meter, one-click provision, dependency doctor, catalog auto-update, config export/import |
+| **Lite** | low-spec PC (e.g. i3-6100 / 8 GB / SATA SSD) and small-screen Android | chooser, SSH tunnel, health checks, launch chat, backup and restore |
+| **Full** | 8 GB+ desktop, modern Android | Lite + Vast instance manager, cost meter, one-click provision, dependency doctor, catalog auto-update |
 | **Android (rooted)** | KernelSU / APatch / Magisk phones with a GKI kernel (5.10–6.18) | Full + always-on tunnel (survives Doze), boot autostart, system-wide endpoint — shipped as a root module with WebUI |
 
 **Packaging:** Full ships as an **installer with an uninstaller** (NSIS/MSI on Windows,

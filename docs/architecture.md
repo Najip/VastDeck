@@ -12,8 +12,9 @@
 - **Versioning** (`.github/scripts/`, `VERSION`) — `base_version.sh` / `version_code.sh`,
   mirrored from the author's module repos; drives releases and the in-app update check.
 - **Builds** (`.github/workflows/build.yml`) — pull requests and everyday pushes build
-  the test set: Windows x64 Lite and Full, and the Android module. Windows arm64 and
-  macOS join for manually started runs, pre-releases and releases. macOS is one
+  the test set: Windows x64 Lite and Full as portable exes, and the arm64 Android
+  module. Full's installer, Windows arm64 and macOS join for manually started runs,
+  pre-releases and releases. Each file is uploaded as it is, not zipped again. macOS is one
   universal app per edition, signed ad hoc (there is no Apple developer ID), with its
   own menu bar whose Quit asks about a billing instance like the window's close button
   (macOS's standard Quit would end the app at once).
@@ -83,8 +84,14 @@ through two searches, both against public catalogs and without any login:
   chosen card come from its cheapest offer.
 
 The offer search takes the options from the chooser (number of GPUs, disk, price
-limit, download speed, reliability, region, datacenter hosts, sort order);
-`util::offer_query` builds and checks the request. Vast answers a search with a
+limit, download speed, reliability, region, datacenter hosts, sort order) and from
+More filters, which offers the rest of the filters of Vast's own search page;
+`util::offer_query` builds and checks the request (the table `MORE_FILTERS` holds each
+filter's field, bounds and unit). Each range in the page is a slider with a box beside
+it for the exact value: the slider covers the usual values (on a log scale where they
+span a wide range) and the box takes any value the search accepts. Unverified
+machines may be included; machines Vast has taken off its verified list are always
+left out. Vast answers a search with a
 changing sample of the matching offers, so the search is sent four times at once and
 the answers are merged and ordered (`util::rank_offers`); one search alone often
 misses the cheapest machines.
@@ -194,6 +201,28 @@ when it drops and, from `service.sh`, after a restart; removing the module stops
 and deletes the folder. Release builds are made for the GKI kernel families listed in
 `android/kmi/families`, and CI builds the module's small kernel part (`android/kmi`)
 for each of them.
+
+## Backup and restore
+
+A backup (`src-tauri/src/backup.rs`) is one JSON file in the Downloads folder, the
+same for every build: no paths, plain text, and the same code reading it on Windows,
+macOS, Linux and Android, on x64 and arm64. It holds:
+
+- `format`, `version` (an older VastDeck refuses a newer version instead of
+  misreading it), when it was made, and by which build on which system;
+- `settings`: the page's own saved settings, without what belongs to the device it
+  was made on (sharing on its network, its tunnel and ports, the chat switched on
+  for the web), so a restore never opens anything by itself;
+- `secrets`, only when a passphrase was given: the Vast API key, VastDeck's SSH key
+  and the Cloudflare settings, encrypted with AES-256-GCM under a key derived from the
+  passphrase with PBKDF2-HMAC-SHA256 (600,000 rounds, recorded in the file), with a
+  fresh random salt and nonce each time. A wrong passphrase and a changed file are
+  both refused, and nothing is restored.
+
+Restoring writes the keys first (the SSH key readable by its owner only; a different
+key already there is renamed, never overwritten) and then hands the page the settings,
+which replace its own; the page then starts again. A backup is at most 64 KB, small
+enough for the Android page to pass a chosen file to its program as one argument.
 
 ## Logging
 

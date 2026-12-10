@@ -44,6 +44,8 @@ VastDeck claims no affiliation with or endorsement by any of them.
 - **Tauri** — MIT / Apache-2.0. https://tauri.app
 - **Rust crates** (reqwest, rustls, ring, serde and others) — each under its own licence, listed in
   `src-tauri/Cargo.lock`.
+- **RustCrypto** (aes-gcm, pbkdf2, sha2) — the encryption of a backup's keys. MIT / Apache-2.0.
+  https://github.com/RustCrypto
 
 If your project is listed here and you'd like the wording, link, or attribution changed,
 please open an issue.

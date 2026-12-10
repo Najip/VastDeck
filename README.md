@@ -25,7 +25,11 @@ drives are credited in [CREDITS.md](CREDITS.md).
    about it when you close the window while an instance is still running.
 
 **Options** under the chooser set the number of GPUs, disk size, context length,
-price limit, region and more; left alone, they use recommended values.
+price limit, region and more; left alone, they use recommended values. Each range has
+a slider and a box for the exact value. **More filters** opens the rest of Vast's
+search filters: CUDA, driver and Ubuntu versions, open ports, rental time, bandwidth
+costs, TFLOPS and DLPerf (also per dollar), GPU memory and bandwidth, PCIe and NVLink,
+CPU, RAM, disk and upload speed, unverified machines and a static IP.
 
 Prefer to do it by hand? The **Manual** tab is a step-by-step guide with every command
 filled in from your choice, each marked with where to run it.
@@ -49,6 +53,20 @@ device. VastDeck first asks the chat whether it has a login and an administrator
 account: until you have made yours (the first account becomes the administrator), it
 waits. cloudflared, Cloudflare's tunnel program, is fetched once on the desktop and
 comes with the Android module; it runs on your device, never on the rented machine.
+
+## Backup and restore
+
+**Backup and restore** in card 2 saves VastDeck's settings as one file in your
+Downloads folder: the model and GPU choice, the options, the guide's progress and the
+instance you follow. With a passphrase (8 characters or more) the Vast API key,
+VastDeck's SSH key and the Cloudflare settings go along too, locked with that
+passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
+can unlock them without it.
+
+The file restores in VastDeck on any system and processor (Windows, macOS, Linux or
+Android; x64 or arm64) from the same card: **Choose a backup file**, or press **Use** on
+one VastDeck finds in Downloads. A restore never opens a tunnel or puts the chat on the
+web by itself, and an SSH key already on the device is kept beside the restored one.
 
 ## macOS
 
