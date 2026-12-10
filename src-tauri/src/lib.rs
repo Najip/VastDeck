@@ -173,6 +173,15 @@ pub fn log(app: &AppHandle, diag: bool, msg: impl AsRef<str>) {
 
 // ---------- settings ----------
 
+/// How messages name the device VastDeck runs on.
+pub const THIS_DEVICE: &str = if cfg!(feature = "cli") {
+    "this phone"
+} else if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this PC"
+};
+
 /// The folder VastDeck keeps its settings, key and log in.
 #[cfg(feature = "desktop")]
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {

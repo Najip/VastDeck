@@ -618,8 +618,8 @@ mod desktop_run {
             return Ok(false);
         }
         run_stop(app);
-        let exe = crate::cloudflared::binary(app).ok_or("cloudflared is not on this PC yet.")?;
-        let metrics = free_local_port().ok_or("No free port on this PC for cloudflared's status.")?;
+        let exe = crate::cloudflared::binary(app).ok_or_else(|| format!("cloudflared is not on {} yet.", crate::THIS_DEVICE))?;
+        let metrics = free_local_port().ok_or_else(|| format!("No free port on {} for cloudflared's status.", crate::THIS_DEVICE))?;
         let (args, token) = launch(app, &w, metrics)?;
         let gen = begin(&run, &w, metrics).ok_or("The Cloudflare runner is busy.")?;
         log(app, false, format!("starting cloudflared ({}, chat port {})", w["mode"].as_str().unwrap_or(""), w["port"]));

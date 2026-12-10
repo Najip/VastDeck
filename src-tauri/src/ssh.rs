@@ -57,7 +57,19 @@ pub fn which(name: &str) -> Option<String> {
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
-        if found { Some(name.to_string()) } else { None }
+        if found {
+            return Some(name.to_string());
+        }
+        // An app opened from the Finder does not get the shell's PATH, so tools from
+        // Homebrew are looked for where Homebrew puts them.
+        #[cfg(target_os = "macos")]
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            let p = PathBuf::from(dir).join(name);
+            if p.is_file() {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+        None
     }
 }
 
@@ -135,7 +147,7 @@ pub(crate) fn base_args(app: &AppHandle, host: &str, port: u16) -> Result<Vec<St
 }
 
 pub(crate) fn ssh_bin() -> Result<String, String> {
-    which("ssh").ok_or_else(|| "OpenSSH is not installed on this PC. Install it under Connect first.".to_string())
+    which("ssh").ok_or_else(|| format!("OpenSSH is not installed on {}. Install it under Connect first.", crate::THIS_DEVICE))
 }
 
 #[derive(Serialize)]
@@ -232,7 +244,12 @@ pub async fn install_ssh(app: AppHandle) -> Result<String, String> {
             log(&app, false, format!("OpenSSH install did not complete (exit {:?})", status.code()));
             Err("OpenSSH was not installed. If you declined the Windows prompt, try again; otherwise add it by hand in Settings > Apps > Optional features > OpenSSH Client.".into())
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let _ = &app;
+            Err("macOS comes with OpenSSH, but VastDeck could not find ssh in /usr/bin. Check that /usr/bin/ssh is there (Terminal: ls -l /usr/bin/ssh).".into())
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = &app;
             Err("Install OpenSSH with your system's package manager (for example: sudo apt install openssh-client).".into())
@@ -500,9 +517,9 @@ pub async fn tunnel_start(
         let tail = base_args(&app, &host, port)?;
         let bin = ssh_bin()?;
         let local_api = free_port(local_api_port, 0, false)
-            .ok_or_else(|| format!("No free port near {local_api_port} on this PC for the model API."))?;
+            .ok_or_else(|| format!("No free port near {local_api_port} on {} for the model API.", crate::THIS_DEVICE))?;
         let local_chat = free_port(local_chat_port, local_api, lan)
-            .ok_or_else(|| format!("No free port near {local_chat_port} on this PC for the chat."))?;
+            .ok_or_else(|| format!("No free port near {local_chat_port} on {} for the chat.", crate::THIS_DEVICE))?;
         // The firewall has to allow the port before ssh starts listening on the
         // network (see allow_lan_port). When that cannot be confirmed, the tunnel
         // opens for this PC only and says why.

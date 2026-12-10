@@ -576,6 +576,11 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     for(const [osName, label] of [["linux", "This PC · Terminal"], ["macos", "This Mac · Terminal"], ["android", "This phone · Termux"]]){
       const t = await open(browser, {os: osName});
       await t.page.waitForTimeout(100);
+      // The page names the device: this PC, this Mac or this phone.
+      const word = {linux: "PC", macos: "Mac", android: "phone"}[osName];
+      await t.page.waitForFunction(w => document.getElementById('tab-deck').textContent.includes('This ' + w), word, {timeout: 5000}).catch(() => {});
+      const deck = await t.text('tab-deck');
+      ok(deck.includes('2 · This ' + word) && (word === 'PC' || !/this PC/i.test(deck)), osName + ': the page speaks of this ' + word);
       await t.page.click('[data-tab="manual"]');
       await t.page.fill('#in-line-m', 'ssh -p 22022 root@ssh9.vast.ai');
       const tunnel = t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'});

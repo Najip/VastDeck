@@ -188,26 +188,118 @@ fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// True when this close (or quit) should wait for the answer to "what should
+/// happen to the instance?". A second try within half a minute always goes through.
+fn hold_close(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    if !state.close_guard.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Ok(mut asked) = state.close_asked.lock() else { return false };
+    if asked.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+        return false; // second try: close for real
+    }
+    *asked = Some(Instant::now());
+    true
+}
+
+// ---------- the Mac's menu bar ----------
+// macOS's own Quit (Cmd+Q) would end the app at once, past the question above, so
+// the menu is the standard one with a Quit of VastDeck's own.
+
+#[cfg(target_os = "macos")]
+const QUIT_ID: &str = "vd-quit";
+
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
+    let info = app.package_info();
+    let name = info.name.clone();
+    let about = AboutMetadata { name: Some(name.clone()), version: Some(info.version.to_string()), ..Default::default() };
+    let quit = MenuItem::with_id(app, QUIT_ID, format!("Quit {name}"), true, Some("CmdOrCtrl+Q"))?;
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                &name,
+                true,
+                &[
+                    &PredefinedMenuItem::about(app, None, Some(about))?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::services(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::hide(app, None)?,
+                    &PredefinedMenuItem::hide_others(app, None)?,
+                    &PredefinedMenuItem::show_all(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &quit,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(app, None)?,
+                    &PredefinedMenuItem::redo(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::cut(app, None)?,
+                    &PredefinedMenuItem::copy(app, None)?,
+                    &PredefinedMenuItem::paste(app, None)?,
+                    &PredefinedMenuItem::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_id_and_items(
+                app,
+                WINDOW_SUBMENU_ID,
+                "Window",
+                true,
+                &[
+                    &PredefinedMenuItem::minimize(app, None)?,
+                    &PredefinedMenuItem::maximize(app, None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::close_window(app, None)?,
+                ],
+            )?,
+        ],
+    )
+}
+
+/// Quit from the menu: asks first while an instance is billing, like the window.
+#[cfg(target_os = "macos")]
+fn quit_from_menu(app: &AppHandle) {
+    if !hold_close(app) {
+        app.exit(0);
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    let _ = app.emit("vd-close-asked", ());
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::new().build())
-        .manage(AppState::new(true, false))
+        .manage(AppState::new(true, false));
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_menu).on_menu_event(|app, event| {
+        if event.id() == QUIT_ID {
+            quit_from_menu(app);
+        }
+    });
+    let app = builder
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<AppState>();
-                if !state.close_guard.load(Ordering::Relaxed) {
-                    return;
+                if hold_close(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.emit("vd-close-asked", ());
                 }
-                let Ok(mut asked) = state.close_asked.lock() else { return };
-                let again = asked.map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false);
-                if again {
-                    return; // second click: close for real
-                }
-                *asked = Some(Instant::now());
-                api.prevent_close();
-                let _ = window.emit("vd-close-asked", ());
             }
         })
         .invoke_handler(tauri::generate_handler![

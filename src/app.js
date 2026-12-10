@@ -456,11 +456,11 @@ conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
 let credit = null, hasKey = false, account = [];
 const lanOn = () => !!store.get("vd.lan", false);
 // The device VastDeck runs on, in messages: the Android module runs on a phone.
-const dev = () => os === "android" ? "phone" : "PC";
-// Static texts in the page say "this PC"; on Android they are changed once.
+const dev = () => os === "android" ? "phone" : os === "macos" ? "Mac" : "PC";
+// Static texts in the page say "this PC"; on Android and macOS they are changed once.
 function deviceWords(){
-  if(os !== "android") return;
-  const fix = t => t.replace(/\bthis PC\b/g, "this phone").replace(/\bThis PC\b/g, "This phone");
+  if(dev() === "PC") return;
+  const d = dev(), fix = t => t.replace(/\bthis PC\b/g, "this " + d).replace(/\bThis PC\b/g, "This " + d);
   const walk = n => { if(n.nodeType === 3) n.nodeValue = fix(n.nodeValue); else n.childNodes.forEach(walk); };
   walk(document.body);
   document.querySelectorAll("[placeholder]").forEach(e => { e.placeholder = fix(e.placeholder); });
@@ -1597,7 +1597,7 @@ function showUnsupported(text){
 function showAdvisory(s){
   const bar = document.createElement("div"); bar.className = "banner";
   const txt = document.createElement("span"); txt.style.flex = "1";
-  txt.innerHTML = "This PC (" + Number(s.ram_gb) + " GB RAM) runs <b>VastDeck Lite</b> more smoothly.";
+  txt.innerHTML = "This " + dev() + " (" + Number(s.ram_gb) + " GB RAM) runs <b>VastDeck Lite</b> more smoothly.";
   const get = document.createElement("a"); get.textContent = "Get Lite";
   get.onclick = () => inv("open_url", {url: "https://github.com/Najip/VastDeck/releases"}).catch(() => {});
   const x = document.createElement("span"); x.className = "x"; x.textContent = "Continue"; x.onclick = () => bar.remove();
