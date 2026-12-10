@@ -41,6 +41,7 @@ jobs:
       mode: ${{ steps.m.outputs.mode }}
       tag: ${{ steps.m.outputs.tag }}
       version_code: ${{ steps.m.outputs.version_code }}
+      arches: ${{ steps.m.outputs.arches }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,6 +77,15 @@ jobs:
           else
             MODE=ci; TAG="${BASE_VER}-canary-${SHORT_SHA}"
           fi
+          # Everyday pushes and pull requests build Windows x64 only: it is the test
+          # target for now and halves the build minutes. arm64 joins for
+          # pre-releases, releases and manually started runs.
+          if [[ "$MODE" == "ci" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
+            ARCHES='["x64"]'
+          else
+            ARCHES='["x64","arm64"]'
+          fi
+          echo "arches=$ARCHES" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE"   >> "$GITHUB_OUTPUT"
           echo "tag=$TAG"     >> "$GITHUB_OUTPUT"
           echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
@@ -90,26 +100,25 @@ jobs:
       fail-fast: false
       matrix:
         edition: [lite, full]
-        arch: [x64, arm64]
-        include:
-          - arch: x64
-            triple: x86_64-pc-windows-msvc
-          - arch: arm64
-            triple: aarch64-pc-windows-msvc
+        arch: ${{ fromJSON(needs.meta.outputs.arches) }}
     runs-on: windows-latest
     # arm64 is cross-compiled and best-effort for now; it must not fail the run.
     continue-on-error: ${{ matrix.arch == 'arm64' }}
+    env:
+      TRIPLE: ${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      # Shown in the app next to the edition, so one test build can be told from the next.
+      VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.triple }}
+          targets: ${{ env.TRIPLE }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
-          key: ${{ matrix.triple }}-${{ matrix.edition }}
+          key: ${{ env.TRIPLE }}-${{ matrix.edition }}
 
       - uses: cargo-bins/cargo-binstall@main
       - name: Install Tauri CLI
@@ -120,9 +129,9 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.edition }}" = "full" ]; then
-            cargo tauri build --target ${{ matrix.triple }} --features full --bundles nsis
+            cargo tauri build --target "$TRIPLE" --features full --bundles nsis
           else
-            cargo tauri build --target ${{ matrix.triple }} --no-bundle
+            cargo tauri build --target "$TRIPLE" --no-bundle
           fi
 
       - name: Collect (Full = installer + portable, Lite = portable)
@@ -131,13 +140,14 @@ jobs:
           set -e
           VER="${{ needs.meta.outputs.tag }}"
           ARCH="${{ matrix.arch }}"
-          REL="src-tauri/target/${{ matrix.triple }}/release"
+          REL="src-tauri/target/${TRIPLE}/release"
           OUT="dist"; mkdir -p "$OUT"
+          # No "|| true": a missing file must fail the job instead of shipping half a build.
           if [ "${{ matrix.edition }}" = "full" ]; then
-            cp "$REL"/bundle/nsis/*-setup.exe "$OUT/VastDeck-Full-${VER}-windows-${ARCH}-setup.exe" 2>/dev/null || true
-            cp "$REL"/vastdeck.exe            "$OUT/VastDeck-Full-${VER}-windows-${ARCH}-portable.exe" 2>/dev/null || true
+            cp "$REL"/bundle/nsis/*-setup.exe "$OUT/VastDeck-Full-${VER}-windows-${ARCH}-setup.exe"
+            cp "$REL"/vastdeck.exe            "$OUT/VastDeck-Full-${VER}-windows-${ARCH}-portable.exe"
           else
-            cp "$REL"/vastdeck.exe            "$OUT/VastDeck-Lite-${VER}-windows-${ARCH}-portable.exe" 2>/dev/null || true
+            cp "$REL"/vastdeck.exe            "$OUT/VastDeck-Lite-${VER}-windows-${ARCH}-portable.exe"
           fi
           echo "Collected:"; ls -la "$OUT"
 
