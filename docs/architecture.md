@@ -96,12 +96,30 @@ without an allow rule makes Windows ask the user, and a cancelled prompt leaves 
 rules behind that win over any allow rule. When the rule cannot be confirmed, the
 tunnel opens for this PC only and says why.
 
+## Cloudflare Tunnel (coming, desktop only)
+
+The screen for reaching the chat through a Cloudflare Tunnel on your own domain comes
+later. Its program, cloudflared, is already handled (`src-tauri/src/cloudflared.rs`):
+VastDeck does not ship it (the Windows file alone is 56 MB); the first time it is
+needed, the official file for the system is downloaded from Cloudflare's GitHub
+releases and kept only when its size and SHA-256 match `src-tauri/cloudflared.json`.
+A cloudflared already installed on the system is used in preference. The
+`cloudflared pin` workflow checks the pin against GitHub's and Cloudflare's own
+checksums and reports newer releases; `tools/cloudflared_pin.py bump` moves the pin.
+
 ## Manual tab
 
 The step-by-step guide this app grew out of: every command filled in from the choice
 and the instance's values, each labelled with where it is run, with a copy button that
 refuses while a value is missing. It also lists fixes for known error messages; the
 ones VastDeck can recognise in what the instance prints are shown in Activity as tips.
+
+Each system uses its own terminal: commands for this device are written for
+PowerShell on Windows, the Terminal on Linux and macOS, and Termux on Android, and
+the optional chat app on the PC is set up without WSL (Open WebUI through uv on
+Windows and macOS, Docker on Linux, on port 3000 so it never clashes with the
+tunnel's 8080). Steps, items and fixes that only apply to some systems say so in
+`manual.js`.
 
 ## Logging
 
