@@ -13,7 +13,8 @@
     calls: [], hasKey: true, credit: 12.5, instances: [], offersStrict: [], offersLoose: [],
     statusSeq: {}, sshFail: {}, tunnelUp: false, tunnelPorts: {local_api: 11434, local_chat: 8080},
     httpReadyAfter: 0, httpAsked: 0, prepLines: null, prepCode: 0, prepHang: false, opened: [], guard: null, quit: 0,
-    scripts: {}, createError: null, nextId: 9001, emit
+    scripts: {}, createError: null, nextId: 9001, emit,
+    filters: [], searches: [], firewall: [], fwRule: 0, modelHits: [], modelFiles: {}, ollamaLib: {}, gpuNames: [], gpuInfo: {}
   }, S);
   const summary = i => JSON.parse(JSON.stringify(i));
   const H = {
@@ -33,7 +34,19 @@
       const seq = st.statusSeq[a.id]; if(seq && seq.length){ Object.assign(i, seq.shift()); }
       return summary(i);
     },
-    vast_search: a => (a.strict ? st.offersStrict : st.offersLoose).map(summary),
+    // "strict" = the search still carries a speed or reliability wish
+    vast_search: a => { st.filters.push(a.filter); if(st.searchError){ throw st.searchError; }
+      return ((a.filter.minDown > 0 || a.filter.minReliability > 0) ? st.offersStrict : st.offersLoose).map(summary); },
+    vast_gpu_names: () => st.gpuNames.slice(),
+    vast_gpu_info: a => st.gpuInfo[a.name] || null,
+    model_search: a => { st.searches.push(a); return st.modelHits.filter(h => !!h.uncensored === !!a.abliterated).map(summary); },
+    model_check: a => { const c = (st.modelChecks || {})[a.repo + ":" + a.tag]; if(!c) throw "Ollama cannot pull this file from Hugging Face: This tag is a sharded GGUF."; return summary(c); },
+    model_files: a => { const r = st.modelFiles[a.repo]; if(!r) throw "There is no model named " + a.repo + " on Hugging Face."; return summary(r); },
+    ollama_lookup: a => { const g = st.ollamaLib[a.name]; if(!g) throw '"' + a.name + '" was not found in the Ollama library.'; return {name: a.name, size_gb: g}; },
+    // The firewall rule for the shared chat port: `fwRule` is the port it is for (0 = no rule),
+    // `firewall` lists the times Windows would have asked for permission.
+    lan_rule_remove: () => { if(!st.fwRule) return false; st.firewall.push("remove");
+      if(st.shareDenied) throw 'The Windows Firewall rule "VastDeck-chat-LAN" is still there (the permission prompt was declined).'; st.fwRule = 0; return true; },
     vast_create: a => {
       if(st.createError){ const e = st.createError; st.createError = null; if(st.createLands){ st.instances.push({id: st.nextId, label: a.label, status: "loading", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.61, start: Date.now()/1000, addrs: []}); } throw e; }
       const id = st.nextId++;
@@ -61,7 +74,14 @@
       return null;
     },
     remote_cancel: a => { if(st.hung === a.id){ st.hung = null; realST(() => emit("vd-done", {id: a.id, code: -1}), 2); return true; } return false; },
-    tunnel_start: a => { if(st.tunnelError){ throw st.tunnelError; } st.tunnelUp = true; st.tunnelArgs = a; return Object.assign({}, st.tunnelPorts); },
+    tunnel_start: a => { if(st.tunnelError){ throw st.tunnelError; } st.tunnelUp = true; st.tunnelArgs = a;
+      let shared = false, note = null; const port = st.tunnelPorts.local_chat;
+      if(a.lan){
+        if(st.fwRule === port) shared = true;
+        else { st.firewall.push("add " + port);
+          if(st.shareDenied) note = "Windows did not add the firewall rule for port " + port + " (the permission prompt was declined)."; else { st.fwRule = port; shared = true; } }
+      }
+      return Object.assign({shared, lan_ip: shared ? "192.168.1.23" : null, share_note: note}, st.tunnelPorts); },
     tunnel_stop: () => { st.tunnelUp = false; return null; },
     tunnel_status: () => st.tunnelUp,
     local_http_ready: () => (++st.httpAsked > st.httpReadyAfter),

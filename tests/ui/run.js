@@ -63,6 +63,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.idle();
     const f = await t.fake(), a = await t.activity(), c = await t.conn();
     ok(calls(f, 'vast_create').length === 1, 'rented exactly once');
+    ok(await t.page.evaluate(() => [...document.querySelectorAll('#activity > div')].every(d => getComputedStyle(d).display === 'block' && d.getBoundingClientRect().width > 200)), 'every Activity line is a plain full-width line');
     const cr = calls(f, 'vast_create')[0][1];
     ok(cr.label === 'vastdeck' && cr.env.OLLAMA_CONTEXT_LENGTH === '131072' && cr.disk === 50, 'create args: label/context/disk = ' + cr.label + '/' + cr.env.OLLAMA_CONTEXT_LENGTH + '/' + cr.disk);
     ok(c.id === 9001 && c.host === 'ssh4.vast.ai' && c.port === 12345, 'settled on the relay address after direct failed');
@@ -97,7 +98,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
       {'vd.conn': {id: 77, host: "ssh4.vast.ai", port: 12345, status: "running — stale", dph: 1.7, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
     await t.page.waitForTimeout(100);
     ok((await t.text('btn-i-stop')) === 'Start instance', 'start-up sync noticed it is stopped');
-    await t.page.click('[data-tab="deck"]'); await t.page.click('#btn-launch');
+    await t.page.click('#btn-launch');
     await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
     const f = await t.fake(), a = await t.activity();
     ok(calls(f, 'vast_set_state').some(c => c[1].state === 'running'), 'asked Vast to start it');
@@ -119,7 +120,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(!(await t.page.locator('#offers .offer').first().innerText()).includes('Best match'), 'relaxed search result is not tagged Best match');
     ok(await t.page.locator('#txt-offers').isVisible(), 'relaxed-search note visible');
     // changing the Deck choice clears the offers
-    await t.page.click('[data-tab="deck"]'); await t.page.locator('#seg-gpu button').first().click();
+    await t.page.locator('#seg-gpu button').first().click();
     ok((await t.page.locator('#offers .offer').count()) === 0, 'offers cleared when the Deck choice changes');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
@@ -141,7 +142,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(calls(await t.fake(), 'remote_cancel').length === 1, 'remote script was stopped');
     // start again, then Destroy pre-empts it
     await t.page.evaluate(() => { window.__FAKE.prepHang = true; });
-    await t.page.click('[data-tab="deck"]'); await t.page.click('#btn-launch');
+    await t.page.click('#btn-launch');
     await t.page.waitForFunction(() => window.__FAKE.hung === 'prep', null, {timeout: 5000});
     await dbl(t.page, '#btn-i-destroy');
     await t.page.waitForFunction(() => window.__FAKE.instances.length === 0, null, {timeout: 5000}); await t.idle();
@@ -157,7 +158,6 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const t = await open(browser, { instances: [inst], tunnelUp: false },
       {'vd.conn': {id: 90, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", sshOk: "ssh4.vast.ai:12345", wantTunnel: true, liveChat: 8080, liveApi: 11434, dph: 0.6, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
     await t.page.waitForFunction(() => window.__FAKE.tunnelUp === true, null, {timeout: 5000});
-    await t.page.click('[data-tab="connect"]');
     ok(has(await t.activity(), /Tunnel is back/), 'tunnel reopened at start without a click');
     await t.page.evaluate(() => { window.__FAKE.tunnelUp = false; });
     await t.page.waitForFunction(() => window.__FAKE.calls.filter(c => c[0] === 'tunnel_start').length >= 2, null, {timeout: 5000});
@@ -185,7 +185,6 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(JSON.stringify(await P('root@ssh9.vast.ai:22022')) === '{"host":"ssh9.vast.ai","port":22022}', 'host:port form');
     ok((await P('ssh -p 99999 root@x.vast.ai')) === null && (await P('hello world')) === null, 'rubbish rejected');
     ok((await t.conn()).id == null, 'unlabelled instance is not adopted by itself');
-    await t.page.click('[data-tab="connect"]');
     ok(await t.page.locator('#acct-wrap').isVisible(), 'other instance on the account is listed');
     await t.page.fill('#in-line', 'ssh -p 30022 root@ssh7.vast.ai -L 8080:localhost:8080');
     await t.page.waitForFunction(() => (JSON.parse(localStorage.getItem('vd.conn') || '{}')).id === 91, null, {timeout: 5000});
@@ -262,7 +261,11 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   console.log('J. outside the app (plain browser)');
   {
     const t = await open(browser, null);
-    ok((await t.page.locator('#plan .row').count()) === 7, 'Deck renders');
+    ok((await t.page.locator('#seg-model button').count()) === 2 && (await t.page.locator('#sum .pill2').count()) === 5, 'Deck renders the chooser and summary');
+    await t.page.click('[data-tab="manual"]');
+    ok((await t.page.locator('#plan .row').count()) === 7, 'Manual shows the plan table');
+    ok((await t.page.locator('#steps .gstep').count()) >= 10, 'Manual shows the guide steps');
+    await t.page.click('[data-tab="deck"]');
     await t.page.click('#btn-launch');
     ok((await t.page.locator('#toast').innerText()).includes('inside the VastDeck app'), 'explains it needs the app');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
@@ -272,7 +275,6 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   console.log('K. API key save paths; Start button; instance destroyed while the app is open');
   {
     let t = await open(browser, { hasKey: false, listError: "Vast.ai answered 401: Invalid user key (check the API key)" });
-    await t.page.click('[data-tab="connect"]');
     await t.page.fill('#in-api', 'badkey'); await t.page.click('#btn-api-save'); await t.page.waitForTimeout(200); await t.idle();
     ok(has(await t.activity(), /did not accept that key, so it was not kept/) && (await t.fake()).hasKey === false, 'refused key is removed');
     await t.page.evaluate(() => { window.__FAKE.listError = "Could not reach Vast.ai: dns error"; });
@@ -286,7 +288,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
 
     const inst = {id: 60, label: "vastdeck", status: "exited", intended: "stopped", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]};
     t = await open(browser, { instances: [inst], startSeq: {60: [{status: "loading", intended: "running"}, {status: "running"}]} });
-    await t.page.click('[data-tab="connect"]'); await t.page.waitForTimeout(100);
+    await t.page.waitForTimeout(100);
     ok((await dbl(t.page, '#btn-i-stop')) === 'Click again: billing resumes', 'Start asks for a second click and says billing resumes');
     await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
     ok((await t.text('btn-i-stop')) === 'Stop instance' && (await t.fake()).guard === true, 'started: button back to Stop, close guard on');
@@ -296,6 +298,281 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(has(await t.activity(), /no longer on your Vast account/) || has(await t.activity(), /is gone/), 'noticed the instance is gone');
     await t.page.waitForTimeout(150);
     ok((await t.fake()).guard === false, 'close guard off again');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('L. model search: Abliterated / Regular, sizes, typed Ollama name, pasted address, secret guard');
+  {
+    const hits = [
+      {id: "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", downloads: 4601973, likes: 2751, created: "2026-08-16", uncensored: true},
+      {id: "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", downloads: 2935089, likes: 657, created: "2026-12-04", uncensored: true, pullable: "no"},
+      {id: "unsloth/Qwen3.8-27B-GGUF", downloads: 9000000, likes: 4000, created: "2026-08-10", uncensored: false}];
+    const files = {"huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF": {repo: "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", ctx: 262144, files: [
+      {file: "Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", quant: "Q4_K_M", tag: "Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", size_gb: 16.6},
+      {file: "Huihui-Qwen3.8-27B-abliterated-IQ2.gguf", quant: "IQ2", tag: "Huihui-Qwen3.8-27B-abliterated-IQ2.gguf", size_gb: 7.9},
+      {file: "Huihui-Qwen3.8-27B-abliterated-BF16.gguf", quant: "BF16", tag: "Huihui-Qwen3.8-27B-abliterated-BF16.gguf", size_gb: 120.5}]}};
+    // what Hugging Face confirms Ollama would get: the model plus its image projector
+    const checks = {"huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf":
+      {ollama: "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", size_gb: 17.5}};
+    const t = await open(browser, { modelHits: hits, modelFiles: files, modelChecks: checks, ollamaLib: {"llama3.3:70b": 42.5}, offersStrict: [offer],
+      statusSeq: {9001: [{status: "running", addrs: [addrs[1]]}]} });
+    ok((await t.page.locator('#seg-kind button[aria-pressed="true"]').innerText()) === 'Abliterated', 'search starts on Abliterated');
+    await t.page.fill('#in-model', 'qwen'); await t.page.click('#btn-model-search');
+    await t.page.waitForSelector('#model-results .offer');
+    let rows = await t.page.locator('#model-results .offer b').allInnerTexts();
+    ok(rows.length === 3 && rows[0].includes('Ollama library') && rows[1] === hits[0].id, 'abliterated results (plus the typed-name row): ' + rows.join(' | '));
+    const off = t.page.locator('#model-results .offer.off');
+    ok((await off.count()) === 1 && /cannot pull/.test(await off.innerText()) && (await off.locator('button').count()) === 0, 'an upload split over several files is listed but cannot be chosen');
+    ok(/1 abliterated model\(s\).*that Ollama can pull.*1 more cannot be pulled/.test(await t.text('txt-model')), 'the count says how many are usable: ' + await t.text('txt-model'));
+    ok((await t.fake()).searches[0].abliterated === true && (await t.fake()).searches[0].query === 'qwen', 'search sent with the abliterated filter');
+    await t.page.locator('#seg-kind button', {hasText: 'Regular'}).click();
+    await t.page.waitForFunction(() => window.__FAKE.searches.length === 2);
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('unsloth/')));
+    ok((await t.fake()).searches[1].abliterated === false, 'toggle re-runs the search as Regular');
+    await t.page.locator('#seg-kind button', {hasText: 'Abliterated'}).click();
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('huihui-ai/')));
+    await t.page.locator('#model-results .offer', {hasText: 'huihui-ai/'}).locator('button').click();
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('Q4_K_M')));
+    const sizes = await t.page.locator('#model-results .offer').allInnerTexts();
+    ok(sizes.some(x => /Q4_K_M · 16.6 GB/.test(x) && /fits RTX PRO 6000 \(96 GB\)/.test(x)), 'size row says it fits the chosen GPU');
+    ok(sizes.some(x => /BF16 · 120.5 GB/.test(x) && /too big for RTX PRO 6000/.test(x)), 'oversized file is marked too big');
+    // a file Hugging Face will not hand to Ollama is refused with the reason, and nothing is added
+    await t.page.locator('#model-results .offer', {hasText: 'IQ2 ·'}).locator('button').click();
+    await t.page.waitForFunction(() => /Ollama cannot pull this file/.test(document.getElementById('txt-model').textContent));
+    ok((await t.page.locator('#seg-model button').count()) === 2, 'a file Ollama cannot pull is not added');
+    await t.page.locator('#model-results .offer', {hasText: 'Q4_K_M'}).locator('button').click();
+    await t.page.waitForFunction(() => document.querySelectorAll('#seg-model button').length === 3);
+    ok((await t.page.locator('#seg-model button[aria-pressed="true"]').innerText()).includes('Huihui-Qwen3.8-27B-abliterated · Q4_K_M'), 'chosen model became a selected chip');
+    ok((await t.page.locator('#seg-model-m button').count()) === 3, 'the chip also shows on the Manual tab');
+    ok((await t.text('sum')).includes('17.5 GB') && (await t.text('sum')).includes('65,536'), 'summary uses the confirmed size and a capped context: ' + await t.text('sum'));
+    // rent with it
+    await t.page.click('#btn-launch'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    let f = await t.fake();
+    ok(/^\{\nMODEL="hf\.co\/huihui-ai\/Huihui-Qwen3\.8-27B-abliterated-GGUF:Huihui-Qwen3\.8-27B-abliterated-Q4_K_M\.gguf"; NEED=18;/.test(f.scripts.prep), 'instance script pulls exactly that Hugging Face file');
+    ok(calls(f, 'vast_create')[0][1].env.OLLAMA_CONTEXT_LENGTH === '65536' && calls(f, 'vast_create')[0][1].disk === 40, 'rented with its context and disk');
+    fs.writeFileSync(path.join(OUT, 'prep-hf.sh'), f.scripts.prep);
+    await dbl(t.page, '#btn-i-destroy'); await t.page.waitForFunction(() => window.__FAKE.instances.length === 0); await t.idle();
+    // typed Ollama name
+    await t.page.fill('#in-model', 'llama3.3:70b'); await t.page.press('#in-model', 'Enter');
+    await t.page.waitForSelector('#model-results .offer');
+    await t.page.locator('#model-results .offer', {hasText: 'Ollama library'}).locator('button').click();
+    await t.page.waitForFunction(() => document.querySelector('#seg-model button[aria-pressed="true"]').textContent.includes('llama3.3:70b'));
+    ok((await t.text('sum')).includes('42.5 GB'), 'Ollama library model added with its size');
+    await t.page.fill('#in-model', 'nope:1b'); await t.page.press('#in-model', 'Enter'); await t.page.waitForSelector('#model-results .offer');
+    await t.page.locator('#model-results .offer', {hasText: 'Ollama library'}).locator('button').click();
+    await t.page.waitForFunction(() => /not found in the Ollama library/.test(document.getElementById('txt-model').textContent));
+    ok(true, 'unknown Ollama name is reported');
+    // pasted address goes straight to the files; a pasted token is refused
+    await t.page.fill('#in-model', 'https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF'); await t.page.press('#in-model', 'Enter');
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('BF16')));
+    ok(true, 'pasted Hugging Face address opens its files');
+    await t.page.fill('#in-model', 'hf_abcdefghijklmnopqrstuvwxyz012345');
+    ok((await t.page.inputValue('#in-model')) === '' && /looks like a key or token/.test(await t.text('txt-model')), 'pasted token is cleared from the search box');
+    // removing a chip
+    const before = await t.page.locator('#seg-model button').count();
+    await t.page.locator('#seg-model button .x').first().click();
+    ok((await t.page.locator('#seg-model button').count()) === before - 1, 'x removes a custom model');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('M. options: GPU count, disk, context, build, price, region, sort; other GPUs');
+  {
+    const t = await open(browser, { offersStrict: [Object.assign({}, offer, {num_gpus: 2, vram_gb: 32, gpu_name: "RTX 5090", datacenter: true, down_cost: 0.02})], offersLoose: [offer],
+      gpuNames: ["A100 PCIE", "RTX 4090", "RTX 5090", "RTX A6000"], gpuInfo: {"RTX 4090": {name: "RTX 4090", vram_gb: 24, min_dph: 0.281}} });
+    // build: Qwen3.8 on a 5090 stays on Q4, on an H100 it moves to Q8
+    await t.page.locator('#seg-model button', {hasText: 'Qwen3.8-27B'}).click();
+    await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).click();
+    ok((await t.text('sum')).includes('Q4 · 17.7 GB') && (await t.text('sum')).includes('65,536'), '5090 profile: Q4 build, 64K context');
+    await t.page.locator('#seg-gpu button', {hasText: 'H100'}).click();
+    ok((await t.text('sum')).includes('Q8 · 30 GB'), 'H100 profile: Q8 build');
+    await t.page.selectOption('#o-build', 'q4');
+    ok((await t.text('sum')).includes('Q4 · 17.7 GB'), 'Model build option overrides it');
+    await t.page.selectOption('#o-build', 'auto');
+    await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).click();
+    // a model that does not fit warns; two cards fix it
+    await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).click();
+    ok(await t.page.locator('#txt-fit').isVisible() && /larger than the GPU memory/.test(await t.text('txt-fit')), 'warns when the model is bigger than the GPU');
+    await t.page.selectOption('#o-count', '2');
+    ok(!(/larger than/.test(await t.text('txt-fit'))) && (await t.text('sum')).includes('64 GB (2 cards)'), 'two cards: 64 GB, warning gone');
+    ok((await t.text('sum')).includes('$1.20–1.80/hr'), 'cost estimate doubles: ' + await t.text('sum'));
+    await t.page.fill('#o-disk', '120'); await t.page.dispatchEvent('#o-disk', 'change');
+    await t.page.selectOption('#o-ctx', '32768');
+    await t.page.fill('#o-max', '2.5'); await t.page.dispatchEvent('#o-max', 'change');
+    await t.page.fill('#o-down', '500'); await t.page.dispatchEvent('#o-down', 'change');
+    await t.page.selectOption('#o-region', 'eu'); await t.page.selectOption('#o-sort', 'down'); await t.page.check('#o-dc');
+    ok(/2× RTX 5090, 120 GB disk, up to \$2\.50\/hr, Europe, datacenter only/.test(await t.text('txt-want')), 'the search line reflects the options: ' + await t.text('txt-want'));
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    let f = await t.fake(), q = f.filters[0];
+    ok(q.numGpus === 2 && q.disk === 120 && q.maxDph === 2.5 && q.minDown === 500 && q.minReliability === 98 && q.datacenter === true && q.sort === 'down' && q.direct === true,
+       'filter sent to Vast: ' + JSON.stringify({n: q.numGpus, disk: q.disk, max: q.maxDph, down: q.minDown, rel: q.minReliability, dc: q.datacenter, sort: q.sort}));
+    ok(q.countries.includes('DE') && q.countries.includes('SE') && !q.countries.includes('US') && JSON.stringify(q.gpuNames) === '["RTX 5090"]', 'region became country codes');
+    const row = await t.page.locator('#offers .offer').first().innerText();
+    ok(/2× RTX 5090/.test(row) && /Datacenter/.test(row) && /64 GB GPU memory/.test(row) && /\$0\.66 for the data/.test(row) && !/Best match/.test(row), 'offer row shows count, memory, data cost: ' + row.replace(/\n/g, ' / '));
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.calls.some(c => c[0] === 'vast_create'), null, {timeout: 8000});
+    const cr = calls(await t.fake(), 'vast_create')[0][1];
+    ok(cr.disk === 120 && cr.env.OLLAMA_CONTEXT_LENGTH === '32768', 'rented with the typed disk and context');
+    await t.page.click('#btn-cancel'); await t.idle();
+    await dbl(t.page, '#btn-i-destroy'); await t.page.waitForFunction(() => window.__FAKE.instances.length === 0); await t.idle();
+    // typed wishes are not loosened: nothing found stays nothing found
+    await t.page.evaluate(() => { window.__FAKE.offersStrict = []; window.__FAKE.filters = []; });
+    await t.page.click('#btn-offers'); await t.page.waitForTimeout(200); await t.idle();
+    f = await t.fake();
+    ok(f.filters.length === 1 && /Loosen them/.test(await t.text('txt-offers')), 'typed filters are never loosened behind your back');
+    // reset -> defaults; with defaults an empty result falls back to slower hosts
+    await t.page.click('#btn-opt-reset');
+    ok((await t.page.inputValue('#o-down')) === '200' && (await t.page.inputValue('#o-disk')) === '' && (await t.page.inputValue('#o-count')) === '1', 'reset restores the defaults');
+    await t.page.evaluate(() => { window.__FAKE.filters = []; });
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    f = await t.fake();
+    ok(f.filters.length === 2 && f.filters[1].minDown === 0 && f.filters[1].direct === false && /slower internet/.test(await t.text('txt-offers')), 'defaults fall back to any verified host');
+    // other GPU
+    await t.page.locator('#seg-gpu .more').click(); await t.page.waitForSelector('#gpu-list .chip');
+    let chips = await t.page.locator('#gpu-list .chip').allInnerTexts();
+    ok(JSON.stringify(chips) === '["A100 PCIE","RTX 4090","RTX A6000"]', 'GPU list leaves out the built-in ones: ' + chips.join(', '));
+    await t.page.fill('#in-gpu-filter', '4090');
+    ok((await t.page.locator('#gpu-list .chip').count()) === 1, 'filter narrows the list');
+    await t.page.locator('#gpu-list .chip').click();
+    await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.includes('RTX 4090'));
+    ok((await t.text('sum')).includes('24 GB') && (await t.text('sum')).includes('$0.28+/hr'), 'added GPU carries its memory and price: ' + await t.text('sum'));
+    await t.page.evaluate(() => { window.__FAKE.filters = []; window.__FAKE.offersStrict = [{id: 1, gpu_name: "RTX 4090", num_gpus: 1, dph_total: 0.3, inet_down: 500, reliability: 0.99}]; });
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    ok(JSON.stringify((await t.fake()).filters[0].gpuNames) === '["RTX 4090"]', 'offer search uses the added GPU');
+    await t.page.locator('#seg-gpu .more').click();
+    ok((await t.page.inputValue('#in-gpu-filter')) === '' && (await t.page.locator('#gpu-list .chip').count()) === 2, 'the list opens unfiltered again, without the GPU just added');
+    await t.page.locator('#gpu-list .chip', {hasText: 'A100 PCIE'}).click();
+    await t.page.waitForFunction(() => /Nobody offers A100 PCIE/.test(document.getElementById('txt-gpu').textContent));
+    ok(true, 'a GPU nobody offers right now is not added');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('N. sharing the chat with the local network');
+  {
+    const inst = {id: 30, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]};
+    const t = await open(browser, { instances: [inst] });
+    await t.page.waitForTimeout(100);
+    ok(!(await t.page.isChecked('#opt-lan')), 'sharing is off by default');
+    await t.page.click('#btn-launch'); await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    let f = await t.fake();
+    ok(f.tunnelArgs.lan === false && f.firewall.length === 0, 'tunnel is private and the firewall untouched while off');
+    await t.page.check('#opt-lan'); await t.page.waitForFunction(() => window.__FAKE.tunnelArgs.lan === true, null, {timeout: 5000}); await t.idle();
+    f = await t.fake();
+    ok(JSON.stringify(f.firewall) === '["add 8080"]', 'the firewall rule is asked for once, for the chat port only: ' + JSON.stringify(f.firewall));
+    ok(has(await t.activity(), /Other devices on your network can open the chat at http:\/\/192\.168\.1\.23:8080/), 'the network address is shown');
+    ok((await t.text('i-tunnel')).includes('192.168.1.23:8080') && await t.page.locator('#txt-lan').isVisible(), 'tunnel row and note show it');
+    ok(f.tunnelArgs.localApiPort === 11434, 'model API port is not part of the sharing');
+    // closing and reopening the tunnel does not ask Windows again: the rule is already there
+    await t.page.click('#btn-i-tunnel'); await t.idle(); await t.page.click('#btn-i-tunnel'); await t.idle();
+    f = await t.fake();
+    ok(f.tunnelUp && f.tunnelArgs.lan === true && f.firewall.length === 1, 'reopening the tunnel shares again without a second permission prompt');
+    await t.page.uncheck('#opt-lan'); await t.page.waitForFunction(() => window.__FAKE.tunnelArgs.lan === false, null, {timeout: 5000}); await t.idle();
+    f = await t.fake();
+    ok(JSON.stringify(f.firewall) === '["add 8080","remove"]' && f.fwRule === 0, 'switching off removes the firewall rule');
+    ok(has(await t.activity(), /Firewall rule for the shared chat port is removed/), 'and says so');
+    ok(!(await t.text('i-tunnel')).includes('192.168'), 'tunnel row is local-only again');
+    // the permission prompt is declined: the tunnel opens for this PC only and says why
+    await t.page.evaluate(() => { window.__FAKE.shareDenied = true; });
+    await t.page.check('#opt-lan'); await t.page.waitForFunction(() => window.__FAKE.tunnelArgs.lan === true, null, {timeout: 5000}); await t.idle();
+    f = await t.fake();
+    ok(f.tunnelUp && has(await t.activity(), /The chat is not shared with your network: Windows did not add the firewall rule for port 8080 \(the permission prompt was declined\)\. It still works on this PC/), 'a declined prompt is reported and the tunnel stays usable');
+    ok(!(await t.text('i-tunnel')).includes('192.168') && (await t.text('i-tunnel')).includes('localhost:8080'), 'tunnel row shows this PC only');
+    ok(await t.page.isChecked('#opt-lan'), 'the switch stays on, so the next try needs no extra click');
+    // with the tunnel closed the switch changes nothing until the tunnel opens
+    await t.page.evaluate(() => { window.__FAKE.shareDenied = false; });
+    await t.page.click('#btn-i-tunnel'); await t.idle();
+    await t.page.uncheck('#opt-lan'); await t.idle(); await t.page.check('#opt-lan'); await t.idle();
+    f = await t.fake();
+    ok(!f.tunnelUp && has(await t.activity(), /will be shared with your network when the tunnel opens/), 'switching on while the tunnel is closed waits for the tunnel');
+    ok(f.firewall.filter(x => x === 'remove').length === 1, 'no rule, no removal prompt: ' + JSON.stringify(f.firewall));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('O. Manual tab: guide values, copy guard, views, progress, stacks, fixes');
+  {
+    const t = await open(browser, {});
+    await t.page.click('[data-tab="manual"]');
+    const nSteps = () => t.page.locator('#steps .gstep').count();
+    ok((await nSteps()) === 15, 'full setup shows 15 steps for the Ollama stack: ' + await nSteps());
+    ok((await t.text('prog')) === '0 of 15 steps done', 'progress starts at zero');
+    const tunnel = t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'});
+    ok((await tunnel.locator('pre').innerText()).includes('‹sshPort›') && (await tunnel.locator('.val.missing').count()) === 2, 'missing values are marked in the command');
+    await tunnel.locator('.copy').click();
+    ok((await tunnel.locator('.status').innerText()) === 'Fill in the SSH line first' && await t.page.evaluate(() => document.activeElement.id === 'in-line-m'), 'copy is refused and the field gets focus');
+    await t.page.fill('#in-line-m', 'ssh -p 22022 root@ssh9.vast.ai -L 8080:localhost:8080');
+    await t.page.fill('#m-ollama', '21434'); await t.page.dispatchEvent('#m-ollama', 'change');
+    ok((await tunnel.locator('pre').innerText()) === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'tunnel command filled in: ' + await tunnel.locator('pre').innerText());
+    await tunnel.locator('.copy').click();
+    ok((await tunnel.locator('.copy').innerText()) === 'Copied', 'complete command can be copied');
+    await t.page.click('[data-tab="deck"]');
+    ok((await t.text('i-addr')) === 'ssh9.vast.ai:22022' && (await t.page.inputValue('#p-ollama')) === '21434', 'the same values show on the Deck tab');
+    await t.page.click('[data-tab="manual"]');
+    const pull = t.page.locator('#steps .gstep', {hasText: 'Download the model'});
+    ok((await pull.locator('pre').first().innerText()).startsWith('ollama pull orcarouter/qwen4-35b-a3b-abliterated'), 'model comes from the choice');
+    const rent = t.page.locator('#steps .gstep', {hasText: 'Rent the instance'});
+    ok(/RTX PRO 6000, quantity 1/.test(await rent.innerText()) && /50 GB\. It cannot be enlarged later/.test(await rent.innerText()) && /OLLAMA_CONTEXT_LENGTH = 131072/.test(await rent.innerText()), 'rent table uses GPU, disk and context');
+    // public key: the app's own by default, typed one wins, a private key is refused
+    const sshd = t.page.locator('#steps .gstep', {hasText: 'Make SSH work'});
+    ok((await sshd.innerText()).includes("echo 'ssh-ed25519 AAAAKEY vastdeck' >> /root/.ssh/authorized_keys"), "this PC's public key is filled in");
+    await t.page.fill('#m-pubkey', 'ssh-ed25519 AAAAMINE me@wsl');
+    ok((await sshd.innerText()).includes("echo 'ssh-ed25519 AAAAMINE me@wsl'"), 'a typed public key replaces it');
+    await t.page.fill('#m-pubkey', '-----BEGIN OPENSSH PRIVATE KEY----- abc');
+    ok((await t.page.inputValue('#m-pubkey')) === '' && /looks like a key or token/.test(await t.text('txt-guard')), 'a private key is cleared at once');
+    // ticks, views, resets
+    await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('.tick input').check();
+    await t.page.locator('#steps .gstep', {hasText: 'Rent the instance'}).locator('.tick input').check();
+    ok((await t.text('prog')) === '2 of 15 steps done', 'ticks are counted');
+    await t.page.locator('#seg-view button', {hasText: 'Daily session'}).click();
+    ok((await nSteps()) === 5 && (await t.text('prog')) === '1 of 5 steps done', 'Daily session shows the 5 session steps');
+    await t.page.locator('#seg-view button', {hasText: 'New instance'}).click();
+    ok((await nSteps()) === 11, 'New instance hides the one-time steps: ' + await nSteps());
+    await t.page.click('#reset-session');
+    ok((await t.text('prog')) === '1 of 11 steps done', 'Untick session steps keeps the instance ticks');
+    await t.page.click('#reset-instance');
+    ok((await t.text('prog')) === '0 of 11 steps done' && (await t.page.inputValue('#m-addr')) === '', 'Reset for a new instance unticks and clears the pasted address');
+    await t.page.locator('#seg-view button', {hasText: 'Full setup'}).click();
+    // vLLM stack
+    await t.page.locator('#seg-stack button', {hasText: 'vLLM'}).click();
+    ok((await nSteps()) === 13 && (await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).count()) === 1, 'vLLM swaps the Ollama steps for its own: ' + await nSteps());
+    ok((await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).locator('pre').innerText()).startsWith('vllm serve OBLITERATUS/Qwen4-35B-A3B-OBLITERATED'), 'vLLM command filled in');
+    ok((await t.text('cmd')).startsWith('vllm serve') && (await t.page.locator('#plan .row').first().innerText()).includes('safetensors'), 'plan card follows the stack');
+    await t.page.click('#btn-copy-cmd'); ok((await t.page.locator('#toast').innerText()) === 'Commands copied.', 'Copy commands works');
+    await t.page.locator('#seg-stack button', {hasText: 'Ollama'}).click();
+    // fixes and rules
+    ok((await t.page.locator('#fixes .fix').count()) === 16 && (await t.page.locator('#rules li').count()) === 5, 'fixes and safety rules are listed');
+    await t.page.fill('#in-fix', 'tools');
+    const fx = await t.page.locator('#fixes .fix').allInnerTexts();
+    ok(fx.length >= 1 && fx.every(x => /tool/i.test(x)), 'fix search narrows the list (' + fx.length + ')');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('P. things learned from the runbook: tool support, Update Ollama, error tips');
+  {
+    const inst = {id: 40, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]};
+    let t = await open(browser, { instances: [inst], prepLines: ["VASTDECK_OLLAMA_PORT=21434", "VASTDECK_OLLAMA_VERSION=0.11.2", "VASTDECK_TOOLS=no", "VASTDECK_GPU=full", "VASTDECK_CHAT_PORT=8080", "VASTDECK_READY"] });
+    await t.page.click('#btn-launch'); await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    let a = await t.activity(), f = await t.fake();
+    ok(has(a, /Ollama on the instance \(version 0\.11\.2\) reports no tool support/) && has(a, /press Update Ollama/), 'missing tool support is explained with the version');
+    ok(f.tunnelArgs.ollamaPort === 21434 && (await t.page.inputValue('#p-ollama')) === '21434', 'the real Ollama port found on the instance is used for the tunnel');
+    ok((await dbl(t.page, '#btn-i-update')) === 'Click again: restarts Ollama', 'Update Ollama asks for a second click');
+    await t.page.waitForFunction(() => !!window.__FAKE.scripts.update, null, {timeout: 5000}); await t.idle();
+    f = await t.fake();
+    ok(/ollama\.com\/install\.sh/.test(f.scripts.update) && /^\{\n/.test(f.scripts.update) && /\} < \/dev\/null\n$/.test(f.scripts.update), 'update script sent, wrapped so it cannot swallow itself');
+    fs.writeFileSync(path.join(OUT, 'update.sh'), f.scripts.update);
+    ok(has(await t.activity(), /Ollama is updated and running again/), 'update reported');
+    await t.page.fill('#in-cmd', 'echo ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    ok((await t.page.inputValue('#in-cmd')) === '' && /looks like a key or token/.test(await t.text('txt-cmd')), 'a token typed into the command box never reaches the instance');
+    await t.ctx.close();
+    t = await open(browser, { instances: [inst], prepCode: 4, prepLines: ["== Downloading the model (large; progress below) ==", "Error: write /root/.ollama/models/blobs/sha256-abc-partial: no space left on device", "The download failed 3 times."] });
+    await t.page.click('#btn-launch'); await t.page.waitForTimeout(400); await t.idle();
+    a = await t.activity();
+    ok(has(a, /^Tip: The instance's disk is full/) && a.filter(x => /^Tip:/.test(x)).length === 1, 'a full disk gets its fix shown once');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
