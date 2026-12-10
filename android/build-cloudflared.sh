@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds cloudflared for Android arm64 from Cloudflare's own source, for the
-# VastDeck module (the coming Cloudflare Tunnel feature).
+# VastDeck module, which runs it to put the chat on the web.
 #
 #   NDK=/path/to/android-ndk OUT=dir bash android/build-cloudflared.sh
 #

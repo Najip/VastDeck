@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pins, and checks the pin of, the cloudflared release VastDeck uses
-(src-tauri/cloudflared.json). cloudflared is Cloudflare's tunnel program, for the
-coming Cloudflare Tunnel feature. The desktop app downloads Cloudflare's own file on
+(src-tauri/cloudflared.json). cloudflared is Cloudflare's tunnel program, which puts
+the chat on the web. The desktop app downloads Cloudflare's own file on
 first use; the Android module builds the same release from source, at the commit
 pinned under "android" (Cloudflare publishes no Android build).
 

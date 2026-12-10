@@ -30,6 +30,26 @@ price limit, region and more; left alone, they use recommended values.
 Prefer to do it by hand? The **Manual** tab is a step-by-step guide with every command
 filled in from your choice, each marked with where to run it.
 
+## The chat on the web
+
+Card **6** on the Deck tab puts the chat on the internet through Cloudflare while the
+tunnel is open, so you can open it from your phone or anywhere else:
+
+- **Own address**: `chat.your-domain.com` on a domain you have on Cloudflare. Press
+  **Create token** (Cloudflare opens with the permissions filled in; add Account ·
+  Cloudflare Tunnel · Edit), paste the token, pick the name and press **Set up**.
+  VastDeck makes the tunnel and the DNS name in your account, and never touches a name
+  that is already in use. **Remove address** deletes both again.
+- **Quick link**: a random `trycloudflare.com` address with no account at all, for
+  trying it out. List email addresses to let only those people in: they log in with
+  a code Cloudflare sends them.
+
+Only the chat goes on the web, behind its own login; the model API stays on your
+device. VastDeck first asks the chat whether it has a login and an administrator
+account: until you have made yours (the first account becomes the administrator), it
+waits. cloudflared, Cloudflare's tunnel program, is fetched once on the desktop and
+comes with the Android module; it runs on your device, never on the rented machine.
+
 ## Android
 
 On a rooted phone VastDeck is a **root module** for KernelSU, APatch or Magisk.

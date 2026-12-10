@@ -97,19 +97,53 @@ without an allow rule makes Windows ask the user, and a cancelled prompt leaves 
 rules behind that win over any allow rule. When the rule cannot be confirmed, the
 tunnel opens for this PC only and says why.
 
-## Cloudflare Tunnel (coming)
+## The chat on the web (Cloudflare Tunnel)
 
-The screen for reaching the chat through a Cloudflare Tunnel on your own domain comes
-later. Its program, cloudflared, is already handled. On the desktop
-(`src-tauri/src/cloudflared.rs`) VastDeck does not ship it (the Windows file alone is
-56 MB); the first time it is needed, the official file for the system is downloaded
-from Cloudflare's GitHub releases and kept only when its size and SHA-256 match
-`src-tauri/cloudflared.json`. A cloudflared already installed on the system is used in
-preference. Cloudflare publishes no Android build, so the Android module carries one,
-built from Cloudflare's source at the commit pinned in the same file
+Card 6 puts the chat on the internet through cloudflared, Cloudflare's tunnel
+program, run on this PC or phone and never on the rented machine (which must hold no
+token). Only the chat's local port is published: the model API has no login and stays
+on the device. `src-tauri/src/cloudflare.rs` serves both programs.
+
+- **Own address.** The user makes an API token (Account · Cloudflare Tunnel · Edit,
+  Zone · DNS · Edit, Zone · Zone · Read); it is kept only once it can list their
+  domains. Set up looks first and changes nothing: a tunnel already named after the
+  address (`vastdeck-chat-example-com`) is reused, and a DNS name used by anything
+  else stops the setup with a message. Then it makes the tunnel (managed in
+  Cloudflare), routes the name to `http://127.0.0.1:<chat port>` with a 404 for
+  anything else, adds a proxied CNAME to `<tunnel id>.cfargotunnel.com` and keeps the
+  tunnel's own token. When the chat's local port moves later (8080 was taken), the
+  routing follows before cloudflared starts, so the address stays the same. Remove
+  deletes the DNS name, the tunnel's connections and the tunnel; anything already
+  gone counts as removed.
+- **Quick link.** `cloudflared tunnel --url` gives a random trycloudflare.com address
+  with no account. With email addresses listed it adds `--allowed-mail`, and
+  Cloudflare asks each visitor for a code sent to one of them.
+
+Before anything goes public the chat's `/api/config` is read. No login
+(`features.auth` off) or no account yet (`onboarding`: the first account becomes the
+administrator) keeps it off the web until that changes; open sign-ups give a note.
+The tokens live in `cloudflare.json` in VastDeck's folder (owner only), are never
+logged, and reach cloudflared in its environment (`TUNNEL_TOKEN`), not on its command
+line. cloudflared runs with an empty config file of its own, so a config in the
+user's home cannot change it, and a metrics port on 127.0.0.1 whose `/ready` and
+`/quicktunnel` tell whether it is connected and what its quick link is.
+
+On the desktop a watcher thread runs cloudflared and starts it again when it stops,
+after 3 s, then twice as long each time up to a minute. On Android the tunnel keeper
+does the same next to the SSH tunnel, and follows the chat port when the tunnel comes
+back on another one. The page asks on every tunnel check; asking for what already
+runs (or waits to run again) changes nothing.
+
+cloudflared itself: on the desktop (`src-tauri/src/cloudflared.rs`) VastDeck does not
+ship it (the Windows file alone is 56 MB). The first time it is needed, the official
+file for the system is downloaded from Cloudflare's GitHub releases and kept only when
+its size and SHA-256 match `src-tauri/cloudflared.json`. A cloudflared already
+installed on the system is used instead when it is 2026.9.2 or newer (the first with
+`--allowed-mail`). Cloudflare publishes no Android build, so the Android module
+carries one, built from Cloudflare's source at the commit pinned in the same file
 (`android/build-cloudflared.sh`). The `cloudflared pin` workflow checks the pin
-against GitHub's and Cloudflare's own checksums and the release tag, and reports newer
-releases; `tools/cloudflared_pin.py bump` moves the pin.
+against GitHub's and Cloudflare's own checksums and the release tag, and reports
+newer releases; `tools/cloudflared_pin.py bump` moves the pin.
 
 ## Manual tab
 

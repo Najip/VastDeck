@@ -17,6 +17,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   reliability, region, datacenter hosts and sort order for the offer search.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
   missing) and a key pair of its own.
+- **On the web** — the chat on an address of your own domain, or on a quick link
+  for listed email addresses, through a Cloudflare Tunnel run on this device.
 - **Sharing** — an optional switch lets other devices on the local network open the
   chat; the model API always stays on this PC.
 - **Manual** — the same choice as a step-by-step guide with every command filled in,
