@@ -39,7 +39,11 @@
       return ((a.filter.minDown > 0 || a.filter.minReliability > 0) ? st.offersStrict : st.offersLoose).map(summary); },
     vast_gpu_names: () => st.gpuNames.slice(),
     vast_gpu_info: a => st.gpuInfo[a.name] || null,
-    model_search: a => { st.searches.push(a); return st.modelHits.filter(h => !!h.uncensored === !!a.abliterated).map(summary); },
+    // like the real search: scores travel with the hits, and "score" puts the rated ones first
+    model_search: a => { st.searches.push(a); if(a.sort === "score" && st.scoreError) throw st.scoreError;
+      const list = st.modelHits.filter(h => !!h.uncensored === !!a.abliterated).map(summary);
+      const key = {likes: "likes", score: a.abliterated ? "ugi" : "natint"}[a.sort] || "downloads", n = (h, k) => typeof h[k] === "number" ? h[k] : -1;
+      return list.sort((x, y) => n(y, key) - n(x, key) || n(y, "downloads") - n(x, "downloads")); },
     model_check: a => { const c = (st.modelChecks || {})[a.repo + ":" + a.tag]; if(!c) throw "Ollama cannot pull this file from Hugging Face: This tag is a sharded GGUF."; return summary(c); },
     model_files: a => { const r = st.modelFiles[a.repo]; if(!r) throw "There is no model named " + a.repo + " on Hugging Face."; return summary(r); },
     ollama_lookup: a => { const g = st.ollamaLib[a.name]; if(!g) throw '"' + a.name + '" was not found in the Ollama library.'; return {name: a.name, size_gb: g}; },

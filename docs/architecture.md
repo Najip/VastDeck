@@ -68,6 +68,10 @@ through two searches, both against public catalogs and without any login:
   Ollama endpoint what Ollama would receive for it, so a model that cannot be pulled
   (for example one split over several files) is refused up front with the reason. A
   model name can also be typed and checked against the Ollama library.
+  Results can be ordered by downloads, likes, trending, or community score. The
+  scores come from the UGI Leaderboard's public data file; a result gets one only
+  when its name is that of a rated model, so an abliterated upload never inherits
+  the score of the model it was made from. Most new models are not rated yet.
 - **GPUs**: Vast's public list of card names; the memory and current price of a
   chosen card come from its cheapest offer.
 

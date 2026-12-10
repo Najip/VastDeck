@@ -4,13 +4,53 @@
 //!   `hf.co/<owner>/<repository>:<tag>` (https://huggingface.co/docs/hub/ollama).
 //! * The Ollama library, to check a model name typed by hand and learn its size.
 //!
-//! The Vast API key is never sent to either of them.
+//! * The UGI Leaderboard, a community benchmark, for the scores shown next to the
+//!   models it has rated (see util.rs for how a score is matched to a result).
+//!
+//! The Vast API key is never sent to any of them.
 
-use crate::util::{gguf_choices, hf_repo_ok, manifest_size_gb, ollama_name_parts, ollama_tag_ok, only_split_files, search_summary, UNCENSORED_SEARCH};
+use crate::util::{
+    gguf_choices, hf_repo_ok, is_uncensored, leaderboard_rows, manifest_size_gb, ollama_name_parts, ollama_tag_ok, only_split_files, rated_repo,
+    search_summary, Rated, UNCENSORED_SEARCH,
+};
 use crate::{blocking, log};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
+
+const UGI_CSV: &str = "https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard/resolve/main/ugi-leaderboard-data.csv";
+
+/// The leaderboard's rated models. Downloaded once and kept for six hours (the
+/// file is under 1 MB and changes a few times a week at most).
+fn ratings(app: &AppHandle) -> Result<Arc<Vec<Rated>>, String> {
+    static CACHE: Mutex<Option<(Instant, Arc<Vec<Rated>>)>> = Mutex::new(None);
+    if let Ok(c) = CACHE.lock() {
+        if let Some((at, rows)) = c.as_ref() {
+            if at.elapsed() < Duration::from_secs(6 * 3600) {
+                return Ok(rows.clone());
+            }
+        }
+    }
+    let fail = |why: String| {
+        log(app, false, format!("score list not loaded: {why}"));
+        format!("The score list (UGI Leaderboard) could not be loaded: {why}")
+    };
+    let resp = crate::vast::client()?.get(UGI_CSV).send().map_err(|e| fail(e.without_url().to_string()))?;
+    if !resp.status().is_success() {
+        return Err(fail(format!("Hugging Face answered {}.", resp.status().as_u16())));
+    }
+    let rows = leaderboard_rows(&resp.text().map_err(|e| fail(e.without_url().to_string()))?);
+    if rows.is_empty() {
+        return Err(fail("its format is not the one VastDeck knows.".into()));
+    }
+    log(app, false, format!("score list loaded: {} rated models", rows.len()));
+    let rows = Arc::new(rows);
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((Instant::now(), rows.clone()));
+    }
+    Ok(rows)
+}
 
 const HF: &str = "https://huggingface.co";
 const OLLAMA_REGISTRY: &str = "https://registry.ollama.ai";
@@ -101,11 +141,12 @@ fn get_json(app: &AppHandle, site: &str, url: &str, query: &[(&str, String)], ac
     }
 }
 
-/// One page of Hugging Face models that have GGUF files, most downloaded first.
-fn hf_list(app: &AppHandle, search: &str, limit: u32) -> Result<Vec<Value>, String> {
+/// One page of Hugging Face models that have GGUF files, ordered by `sort`
+/// ("downloads", "likes" or "trendingScore"), highest first.
+fn hf_list(app: &AppHandle, search: &str, sort: &str, limit: u32) -> Result<Vec<Value>, String> {
     let mut q = vec![
         ("filter", "gguf".to_string()),
-        ("sort", "downloads".to_string()),
+        ("sort", sort.to_string()),
         ("direction", "-1".to_string()),
         ("limit", limit.to_string()),
     ];
@@ -120,16 +161,59 @@ fn hf_list(app: &AppHandle, search: &str, limit: u32) -> Result<Vec<Value>, Stri
     Ok(v.as_array().cloned().unwrap_or_default())
 }
 
+/// GGUF uploads of the best-rated models that fit the search words, looked up by
+/// each model's name. Without this, a "best scored first" list could only reorder
+/// the most downloaded uploads, and well-rated but less known models would never
+/// show up.
+fn rated_candidates(app: &AppHandle, board: &[Rated], query: &str, abliterated: bool) -> Vec<Value> {
+    let lower = query.to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let score = |r: &Rated| if abliterated { r.ugi } else { r.natint };
+    let mut top: Vec<&Rated> =
+        board.iter().filter(|r| words.iter().all(|w| r.repo.contains(w)) && is_uncensored(&r.repo, &Value::Null) == abliterated).collect();
+    top.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    top.truncate(10);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = top
+            .iter()
+            .map(|r| scope.spawn(move || hf_list(app, r.name.split('/').nth(1).unwrap_or(""), "downloads", 20).unwrap_or_default()))
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
 /// Searches Hugging Face for chat models in GGUF form.
 ///
 /// `abliterated` picks one of two built-in filters. On: only models whose name or
 /// tags mark them as abliterated / uncensored (the search is run once per keyword in
 /// util::UNCENSORED_SEARCH and the results are merged). Off: the plain search, with
-/// those models taken out. Either way the result is ordered by downloads.
+/// those models taken out.
+///
+/// `sort` orders the result: "downloads" (the default), "likes", "trending", or
+/// "score": models rated by the UGI Leaderboard first, best first (by its UGI score
+/// for abliterated models, by its intelligence score for regular ones), then the
+/// rest by downloads. Whatever the order, a rated model carries its scores.
 #[tauri::command]
-pub async fn model_search(app: AppHandle, query: String, abliterated: bool) -> Result<Value, String> {
+pub async fn model_search(app: AppHandle, query: String, abliterated: bool, sort: Option<String>) -> Result<Value, String> {
     blocking(move || {
         let q: String = query.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+        let sort = match sort.as_deref() {
+            Some("likes") => "likes",
+            Some("trending") => "trending",
+            Some("score") => "score",
+            _ => "downloads",
+        };
+        let hf_sort = match sort {
+            "likes" => "likes",
+            "trending" => "trendingScore",
+            _ => "downloads",
+        };
+        // Scores are a bonus for the other orders, but "score" cannot do without them.
+        let board = match ratings(&app) {
+            Ok(b) => b,
+            Err(e) if sort == "score" => return Err(e),
+            Err(_) => Arc::new(Vec::new()),
+        };
         let mut hits: Vec<Value> = Vec::new();
         if abliterated {
             let lower = q.to_lowercase();
@@ -140,7 +224,7 @@ pub async fn model_search(app: AppHandle, query: String, abliterated: bool) -> R
             };
             let mut last_err = None;
             for w in words {
-                match hf_list(&app, format!("{q} {w}").trim(), 40) {
+                match hf_list(&app, format!("{q} {w}").trim(), hf_sort, 40) {
                     Ok(list) => hits.extend(list),
                     Err(e) => last_err = Some(e),
                 }
@@ -152,21 +236,43 @@ pub async fn model_search(app: AppHandle, query: String, abliterated: bool) -> R
             }
         } else {
             // Ask for more rows than are shown: the abliterated ones are removed below.
-            hits = hf_list(&app, &q, 100)?;
+            hits = hf_list(&app, &q, hf_sort, 100)?;
+        }
+        if sort == "score" {
+            hits.extend(rated_candidates(&app, &board, &q, abliterated));
         }
         let mut out: Vec<Value> = Vec::new();
         for h in &hits {
-            if let Some(s) = search_summary(h) {
+            if let Some(mut s) = search_summary(h) {
                 let wanted = s["uncensored"].as_bool().unwrap_or(false) == abliterated;
-                if wanted && !out.iter().any(|o| o["id"] == s["id"]) {
-                    out.push(s);
+                if !wanted || out.iter().any(|o| o["id"] == s["id"]) {
+                    continue;
                 }
+                let bases: Vec<String> = s["bases"].as_array().map(|a| a.iter().filter_map(|b| b.as_str().map(String::from)).collect()).unwrap_or_default();
+                if let Some(r) = rated_repo(s["id"].as_str().unwrap_or(""), &bases, &board) {
+                    s["ugi"] = json!(r.ugi);
+                    s["natint"] = json!(r.natint);
+                    s["rated_as"] = json!(r.name);
+                }
+                if let Some(o) = s.as_object_mut() {
+                    o.remove("bases");
+                }
+                out.push(s);
             }
         }
-        out.sort_by_key(|s| std::cmp::Reverse(s["downloads"].as_u64().unwrap_or(0)));
+        let num = |s: &Value, k: &str| s[k].as_f64().unwrap_or(-1.0);
+        let key = match sort {
+            "likes" => "likes",
+            "trending" => "trending",
+            "score" if abliterated => "ugi",
+            "score" => "natint",
+            _ => "downloads",
+        };
+        out.sort_by(|a, b| num(b, key).total_cmp(&num(a, key)).then(num(b, "downloads").total_cmp(&num(a, "downloads"))));
         out.truncate(24);
         mark_pullable(&app, &mut out);
-        log(&app, false, format!("model search ({}): {} result(s)", if abliterated { "abliterated" } else { "regular" }, out.len()));
+        let rated = out.iter().filter(|s| s["ugi"].is_number()).count();
+        log(&app, false, format!("model search ({}, by {sort}): {} result(s), {rated} with a score", if abliterated { "abliterated" } else { "regular" }, out.len()));
         Ok(Value::Array(out))
     })
     .await

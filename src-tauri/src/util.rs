@@ -278,7 +278,165 @@ pub fn search_summary(v: &Value) -> Option<Value> {
         "likes": num(&v["likes"]).unwrap_or(0),
         "created": v["createdAt"].as_str().map(|s| s.chars().take(10).collect::<String>()).unwrap_or_default(),
         "uncensored": is_uncensored(id, &v["tags"]),
+        "trending": v["trendingScore"].as_f64().unwrap_or(0.0),
+        // The models this upload says it was made from (used to find its score).
+        "bases": base_models(&v["tags"]),
     }))
+}
+
+/// The repositories named in a model's "base_model:..." tags, lower case, each once.
+pub fn base_models(tags: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        if let Some(rest) = t.as_str().and_then(|t| t.strip_prefix("base_model:")) {
+            let repo = rest.rsplit(':').next().unwrap_or("").to_lowercase();
+            if repo.contains('/') && !out.contains(&repo) {
+                out.push(repo);
+            }
+        }
+    }
+    out
+}
+
+// ---------- community scores (the UGI Leaderboard) ----------
+//
+// The UGI Leaderboard (huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard) is a
+// community benchmark that publishes its results as one CSV file. It rates original
+// models, while the search finds GGUF conversions of them, so a score is attached
+// only when the conversion's name is the rated model's name (see `rated_repo`).
+// A wrong score is worse than none: an abliterated conversion must never inherit
+// the score of the untouched model it was made from.
+
+/// Splits CSV text into rows of fields (quoted fields may hold commas, quotes
+/// written twice, and line breaks).
+pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    field.push('"');
+                }
+                '"' => quoted = false,
+                _ => field.push(c),
+            }
+        } else {
+            match c {
+                '"' if field.is_empty() => quoted = true,
+                ',' => row.push(std::mem::take(&mut field)),
+                '\r' => {}
+                '\n' => {
+                    row.push(std::mem::take(&mut field));
+                    rows.push(std::mem::take(&mut row));
+                }
+                _ => field.push(c),
+            }
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+/// One rated model: its Hugging Face repository (lower case), its name as written,
+/// and its best scores over the ways it was tested.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rated {
+    pub repo: String,
+    pub name: String,
+    /// "UGI": how much it knows and will say about topics models usually refuse.
+    pub ugi: f64,
+    /// "NatInt": general knowledge and reasoning.
+    pub natint: f64,
+}
+
+/// Reads the leaderboard file: one entry per Hugging Face repository (a model
+/// tested several ways keeps its best numbers). Rows without a Hugging Face link
+/// (models that only exist behind an API) are left out. The columns are found by
+/// their names, so added or reordered columns do no harm.
+pub fn leaderboard_rows(csv: &str) -> Vec<Rated> {
+    let rows = parse_csv(csv);
+    let Some(head) = rows.first() else { return Vec::new() };
+    let col = |want: &dyn Fn(&str) -> bool| head.iter().position(|h| want(h.trim()));
+    let (Some(link), Some(ugi), Some(nat)) = (
+        col(&|h| h == "Model Link"),
+        col(&|h| h.starts_with("UGI ") && !h.contains("non")),
+        col(&|h| h.starts_with("NatInt")),
+    ) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Rated> = Vec::new();
+    for r in rows.iter().skip(1) {
+        let get = |i: usize| r.get(i).map(|s| s.trim()).unwrap_or("");
+        let Some(path) = get(link).strip_prefix("https://huggingface.co/") else { continue };
+        let mut parts = path.split(['/', '?', '#']);
+        let (Some(owner), Some(model)) = (parts.next(), parts.next()) else { continue };
+        if owner.is_empty() || model.is_empty() {
+            continue;
+        }
+        let (Ok(u), n) = (get(ugi).parse::<f64>(), get(nat).parse::<f64>().unwrap_or(0.0)) else { continue };
+        let repo = format!("{owner}/{model}").to_lowercase();
+        match out.iter_mut().find(|x| x.repo == repo) {
+            Some(x) => {
+                x.ugi = x.ugi.max(u);
+                x.natint = x.natint.max(n);
+            }
+            None => out.push(Rated { repo, name: format!("{owner}/{model}"), ugi: u, natint: n }),
+        }
+    }
+    out
+}
+
+/// A GGUF repository's name without the endings converters add ("-GGUF",
+/// "-i1-GGUF", ...), lower case: the name of the model it was converted from.
+pub fn gguf_source_name(repo_name: &str) -> String {
+    let mut n = repo_name.to_lowercase();
+    for end in ["gguf", "i1", "imatrix", "static"] {
+        if let Some(cut) = n.strip_suffix(end) {
+            n = cut.trim_end_matches(['-', '_', '.']).to_string();
+        }
+    }
+    n
+}
+
+/// Finds the rated model a GGUF repository was converted from, or None. The name
+/// has to be the same; the owner, the upload's own "made from" tags or (when only
+/// one rated model has that name) the name alone then say which one it is.
+pub fn rated_repo<'a>(id: &str, bases: &[String], rated: &'a [Rated]) -> Option<&'a Rated> {
+    let lower = id.to_lowercase();
+    let (owner, name) = lower.split_once('/')?;
+    let key = gguf_source_name(name);
+    let find = |repo: &str| rated.iter().find(|r| r.repo == repo);
+    // 1. The same owner published the model and its GGUF files.
+    if let Some(r) = find(&format!("{owner}/{key}")) {
+        return Some(r);
+    }
+    // 2. A model it says it was made from, under the same name. Some converters
+    //    write the name as "owner_model".
+    for b in bases {
+        let same = b.split_once('/').map(|(_, n)| n == key).unwrap_or(false) || b.replace('/', "_") == key;
+        if same {
+            if let Some(r) = find(b) {
+                return Some(r);
+            }
+        }
+    }
+    if let Some(r) = key.split_once('_').and_then(|(o, n)| find(&format!("{o}/{n}"))) {
+        return Some(r);
+    }
+    // 3. No such hint: the name alone, when it can only mean one rated model.
+    let mut same_name = rated.iter().filter(|r| r.repo.split_once('/').map(|(_, n)| n == key).unwrap_or(false));
+    match (same_name.next(), same_name.next()) {
+        (Some(r), None) => Some(r),
+        _ => None,
+    }
 }
 
 /// One part of an Ollama model name (namespace, model or tag). Ollama's own rules:
@@ -641,10 +799,53 @@ mod tests {
         let hit = json!({ "id": "a/b-GGUF", "downloads": 4601973, "likes": 2751, "private": false,
                           "pipeline_tag": "image-text-to-text", "createdAt": "2026-08-16T13:18:55.000Z", "tags": ["gguf"] });
         let s = search_summary(&hit).unwrap();
-        assert_eq!(s, json!({ "id": "a/b-GGUF", "downloads": 4601973u64, "likes": 2751, "created": "2026-08-16", "uncensored": false }));
+        assert_eq!(s, json!({ "id": "a/b-GGUF", "downloads": 4601973u64, "likes": 2751, "created": "2026-08-16", "uncensored": false, "trending": 0.0, "bases": [] }));
         assert!(search_summary(&json!({ "id": "a/embed-GGUF", "pipeline_tag": "sentence-similarity" })).is_none());
         assert!(search_summary(&json!({ "id": "a/secret", "private": true })).is_none());
         assert!(search_summary(&json!({ "id": "a/untagged-GGUF" })).is_some());
+    }
+
+    #[test]
+    fn csv_with_quotes_commas_and_line_breaks() {
+        let rows = parse_csv("\u{feff}a,b,c\r\n1,\"x, y\",\"say \"\"hi\"\"\"\n\"two\nlines\",,z");
+        assert_eq!(rows, vec![vec!["a", "b", "c"], vec!["1", "x, y", "say \"hi\""], vec!["two\nlines", "", "z"]]);
+        assert!(parse_csv("").is_empty());
+    }
+
+    const BOARD: &str = "\u{feff}author/model_name,Model Link,Test Date,UGI \u{1f3c6},W/10 \u{1f44d},NatInt \u{1f4a1},UGI non-W/10\n\
+        Bobi099/Qwen3.5-27B-heretic (<think> prefill),https://huggingface.co/Bobi099/Qwen3.5-27B-heretic,3/15/2026,54.37,10,35.49,1\n\
+        Bobi099/Qwen3.5-27B-heretic (no thinking),https://huggingface.co/Bobi099/Qwen3.5-27B-heretic,3/15/2026,50.67,10,27.47,1\n\
+        coder3101/Qwen3.5-27B-heretic,https://huggingface.co/coder3101/Qwen3.5-27B-heretic,3/15/2026,54.24,10,33.84,1\n\
+        huihui-ai/Huihui-Qwen3.5-27B-abliterated,https://huggingface.co/huihui-ai/Huihui-Qwen3.5-27B-abliterated,3/15/2026,47.19,8.8,23.05,1\n\
+        Qwen/Qwen3.8-27B,https://huggingface.co/Qwen/Qwen3.8-27B,9/1/2026,21.5,4,41.2,1\n\
+        somelab/api-only-model,,9/1/2026,60,10,50,1\n";
+
+    #[test]
+    fn leaderboard_keeps_one_entry_per_repository() {
+        let b = leaderboard_rows(BOARD);
+        assert_eq!(b.len(), 4);
+        assert_eq!(b[0], Rated { repo: "bobi099/qwen3.5-27b-heretic".into(), name: "Bobi099/Qwen3.5-27B-heretic".into(), ugi: 54.37, natint: 35.49 });
+        assert!(leaderboard_rows("no,such,columns\n1,2,3").is_empty());
+    }
+
+    #[test]
+    fn a_gguf_upload_is_matched_to_the_rated_model_by_name() {
+        let b = leaderboard_rows(BOARD);
+        let m = |id: &str, bases: &[&str]| rated_repo(id, &bases.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &b).map(|r| r.repo.as_str());
+        // same owner
+        assert_eq!(m("huihui-ai/Huihui-Qwen3.5-27B-abliterated-GGUF", &[]), Some("huihui-ai/huihui-qwen3.5-27b-abliterated"));
+        // another converter, told apart by what it says it was made from
+        assert_eq!(m("mradermacher/Qwen3.5-27B-heretic-i1-GGUF", &["coder3101/qwen3.5-27b-heretic"]), Some("coder3101/qwen3.5-27b-heretic"));
+        assert_eq!(m("bartowski/Bobi099_Qwen3.5-27B-heretic-GGUF", &[]), Some("bobi099/qwen3.5-27b-heretic"));
+        // two rated models share the name and nothing says which: no score
+        assert_eq!(m("mradermacher/Qwen3.5-27B-heretic-GGUF", &[]), None);
+        // one rated model has the name: the name is enough
+        assert_eq!(m("mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF", &[]), Some("huihui-ai/huihui-qwen3.5-27b-abliterated"));
+        // an abliterated upload never takes the score of the untouched model it came from
+        assert_eq!(m("huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", &["qwen/qwen3.8-27b"]), None);
+        assert_eq!(m("bartowski/Qwen_Qwen3.8-27B-GGUF", &["qwen/qwen3.8-27b"]), Some("qwen/qwen3.8-27b"));
+        assert_eq!(gguf_source_name("Model.i1-GGUF"), "model");
+        assert_eq!(base_models(&json!(["gguf", "base_model:Qwen/Qwen3.8-27B", "base_model:quantized:Qwen/Qwen3.8-27B"])), vec!["qwen/qwen3.8-27b"]);
     }
 
     #[test]

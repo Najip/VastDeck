@@ -577,6 +577,51 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('Q. model search: order of the results and community scores');
+  {
+    const hits = [
+      {id: "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", downloads: 4601973, likes: 2751, created: "2026-08-16", uncensored: true},
+      {id: "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-GGUF", downloads: 63879, likes: 310, created: "2026-04-20", uncensored: true, ugi: 50.9, natint: 31.62, rated_as: "llmfan46/Qwen3.6-35B-A3B-uncensored-heretic"},
+      {id: "mradermacher/Huihui-Qwen3.5-27B-abliterated-GGUF", downloads: 43982, likes: 4100, created: "2026-03-12", uncensored: true, ugi: 47.19, natint: 23.05, rated_as: "huihui-ai/Huihui-Qwen3.5-27B-abliterated"},
+      {id: "bartowski/Qwen_Qwen3.8-27B-GGUF", downloads: 9000000, likes: 4000, created: "2026-08-10", uncensored: false, ugi: 21.5, natint: 41.2},
+      {id: "unsloth/Qwen3.5-27B-GGUF", downloads: 9900000, likes: 5000, created: "2026-03-01", uncensored: false}];
+    const t = await open(browser, { modelHits: hits });
+    const names = () => t.page.evaluate(() => [...document.querySelectorAll('#model-results .offer b')].map(b => b.textContent).filter(x => x.includes('/')));
+    const sortTo = async v => { const n = (await t.fake()).searches.length; await t.page.selectOption('#sel-model-sort', v);
+      await t.page.waitForFunction(k => window.__FAKE.searches.length > k, n); await t.page.waitForFunction(() => !/Searching/.test(document.getElementById('txt-model').textContent)); };
+    ok((await t.page.inputValue('#sel-model-sort')) === 'downloads' && (await t.page.locator('#sel-model-sort option').count()) === 4, 'four orders, most downloaded by default');
+    await t.page.fill('#in-model', 'qwen'); await t.page.click('#btn-model-search'); await t.page.waitForSelector('#model-results .offer');
+    let n = await names();
+    ok(n[0].startsWith('huihui-ai/Huihui-Qwen3.8') && (await t.fake()).searches[0].sort === 'downloads', 'most downloaded first: ' + n.join(' | '));
+    const rowOf = id => t.page.locator('#model-results .offer', {hasText: id}).locator('small').innerText();
+    ok(/score 50\.9 uncensored, 31\.6 intelligence/.test(await rowOf('llmfan46/')) && !/score|not rated/.test(await rowOf('huihui-ai/Huihui-Qwen3.8')), 'a rated model shows its score in any order; an unrated one shows nothing');
+    ok(/2 of 3 have a community score \(UGI Leaderboard/.test(await t.text('txt-model')), 'the note counts the rated ones: ' + await t.text('txt-model'));
+    await sortTo('likes'); n = await names();
+    ok(n[0].startsWith('mradermacher/') && (await t.fake()).searches.slice(-1)[0].sort === 'likes' && /most liked first/.test(await t.text('txt-model')), 'most liked first: ' + n.join(' | '));
+    await sortTo('score'); n = await names();
+    ok(n[0].startsWith('llmfan46/') && n[1].startsWith('mradermacher/') && n[2].startsWith('huihui-ai/'), 'best scored first, unrated last: ' + n.join(' | '));
+    ok(/not rated/.test(await rowOf('huihui-ai/Huihui-Qwen3.8')) && /best uncensored score first/.test(await t.text('txt-model')), 'unrated models are marked as such');
+    // Regular models are ranked by the intelligence score
+    await t.page.locator('#seg-kind button', {hasText: 'Regular'}).click();
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('bartowski/')));
+    n = await names();
+    ok(n[0].startsWith('bartowski/') && /best intelligence score first/.test(await t.text('txt-model')) && (await t.fake()).searches.slice(-1)[0].sort === 'score', 'regular: best intelligence score first: ' + n.join(' | '));
+    // nothing rated: say so instead of pretending
+    await t.page.evaluate(() => { window.__FAKE.modelHits = window.__FAKE.modelHits.filter(h => typeof h.ugi !== 'number'); });
+    await t.page.click('#btn-model-search'); await t.page.waitForFunction(() => /none of them has a score/.test(document.getElementById('txt-model').textContent));
+    ok(/0 of 1 have a community score/.test(await t.text('txt-model')), 'no scores: the list falls back to download order and says so');
+    // the score list cannot be loaded: the reason is shown, other orders still work
+    await t.page.evaluate(() => { window.__FAKE.scoreError = "The score list (UGI Leaderboard) could not be loaded: Hugging Face answered 503."; });
+    await t.page.click('#btn-model-search'); await t.page.waitForFunction(() => /could not be loaded/.test(document.getElementById('txt-model').textContent));
+    await sortTo('trending');
+    ok((await names()).length === 1 && /trending first/.test(await t.text('txt-model')), 'another order still works when the score list is down');
+    // the chosen order is remembered
+    await t.page.reload(); await t.page.waitForTimeout(150);
+    ok((await t.page.inputValue('#sel-model-sort')) === 'trending', 'the order is remembered');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

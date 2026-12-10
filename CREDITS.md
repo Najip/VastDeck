@@ -10,6 +10,7 @@ VastDeck claims no affiliation with or endorsement by any of them.
 ## Model catalogs
 - **Hugging Face** — model search and file sizes come from its public catalog. https://huggingface.co
 - **Ollama library** — typed model names are checked against it. https://ollama.com/library
+- **UGI Leaderboard** (DontPlanToEnd) — the community scores shown in the model search. https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard
 
 ## Inference engines
 - **Ollama** — MIT. https://github.com/ollama/ollama

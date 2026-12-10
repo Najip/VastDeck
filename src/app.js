@@ -63,7 +63,11 @@ function tookSecret(input, noteId){
 }
 
 // ---------------------------------------------------------------- the choice: model, GPU, options
-const pick = Object.assign({model:"q4", gpu:"pro6000", stack:"ollama", kind:"abl"}, store.get("vd.pick", {}));
+const pick = Object.assign({model:"q4", gpu:"pro6000", stack:"ollama", kind:"abl", sort:"downloads"}, store.get("vd.pick", {}));
+// Orders for the model search. "score" uses the UGI Leaderboard, a community
+// benchmark; only the models it has tested have a score.
+const MODEL_SORTS = [["downloads", "Most downloaded"], ["likes", "Most liked"], ["trending", "Trending now"], ["score", "Best scored"]];
+if(!MODEL_SORTS.some(x => x[0] === pick.sort)) pick.sort = "downloads";
 // Options. 0 or "auto" means "let VastDeck decide". The offer filters start at
 // the values a large model download wants: a dependable host with fast internet.
 const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price"};
@@ -335,24 +339,30 @@ async function searchModels(){
     // A pasted Hugging Face address goes straight to that model's files.
     const direct = /(?:huggingface\.co|hf\.co)\/([A-Za-z0-9_][\w\-]*\/[\w.\-]+)/i.exec(q);
     if(direct){ await showModelFiles(direct[1].replace(/\.git$/, "")); return; }
-    const abl = pick.kind === "abl";
-    const list = (await inv("model_search", {query: q, abliterated: abl})) || [];
+    const abl = pick.kind === "abl", sort = pick.sort;
+    const list = (await inv("model_search", {query: q, abliterated: abl, sort})) || [];
     if(looksLikeOllamaName(q))
       box.appendChild(resultRow("“" + q + "” in the Ollama library", "Use this exact name if you know it is there.", "Check", b => useOllamaName(q, b)));
     // Hugging Face itself says which uploads Ollama can pull. The ones it cannot
     // (models split over several files) stay in the list, marked, so it is clear
     // why a well-known upload is not offered.
-    let usable = 0;
+    let usable = 0, rated = 0;
     list.forEach(h => {
-      const stats = [fmtCount(h.downloads) + " downloads", fmtCount(h.likes) + " likes", h.created ? "added " + h.created : ""].filter(Boolean).join(" · ");
+      // A community score, where the UGI Leaderboard has tested the model this upload was made from.
+      const has = typeof h.ugi === "number"; if(has) rated++;
+      const score = has ? "score " + h.ugi.toFixed(1) + " uncensored, " + Number(h.natint || 0).toFixed(1) + " intelligence" : (sort === "score" ? "not rated" : "");
+      const stats = [score, fmtCount(h.downloads) + " downloads", fmtCount(h.likes) + " likes", h.created ? "added " + h.created : ""].filter(Boolean).join(" · ");
       if(h.pullable === "no"){ const r = resultRow(h.id, stats + " · split over several files, which Ollama cannot pull"); r.classList.add("off"); box.appendChild(r); }
       else { usable++; box.appendChild(resultRow(h.id, stats, "Choose size", () => showModelFiles(h.id))); }
     });
     box.hidden = !box.childNodes.length;
     const kind = abl ? "abliterated" : "regular";
+    const order = {downloads: "most downloaded first", likes: "most liked first", trending: "trending first",
+      score: rated ? "best " + (abl ? "uncensored" : "intelligence") + " score first" : "in download order, because none of them has a score"}[sort];
     note("txt-model", list.length
-      ? usable + " " + kind + " model(s) on Hugging Face" + (q ? " for “" + q + "”" : "") + " that Ollama can pull, most downloaded first." +
-        (list.length > usable ? " " + (list.length - usable) + " more cannot be pulled." : "")
+      ? usable + " " + kind + " model(s) on Hugging Face" + (q ? " for “" + q + "”" : "") + " that Ollama can pull, " + order + "." +
+        (list.length > usable ? " " + (list.length - usable) + " more cannot be pulled." : "") +
+        (sort === "score" || rated ? " " + rated + " of " + list.length + " have a community score (UGI Leaderboard, 0 to 100, higher is better); it only rates models someone sent in, so new ones are often missing." : "")
       : "No " + kind + " models found" + (q ? " for “" + q + "”" : "") + ". Try other words, or switch between Abliterated and Regular.", list.length ? "" : "warn");
   }catch(e){ note("txt-model", msg(e), "warn"); }
   finally{ searching = false; }
@@ -1288,6 +1298,8 @@ function wire(){
   };
   $("btn-cancel").onclick = () => { if(busy){ act("Cancelling…", "dim"); cancelJob(); } };
   $("btn-model-search").onclick = searchModels;
+  const ms = $("sel-model-sort"); MODEL_SORTS.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; ms.appendChild(o); }); ms.value = pick.sort;
+  ms.onchange = () => { pick.sort = ms.value; store.set("vd.pick", pick); if(!$("model-results").hidden || $("in-model").value.trim()) searchModels(); };
   $("in-model").addEventListener("keydown", e => { if(e.key === "Enter") searchModels(); });
   $("in-model").addEventListener("input", () => { tookSecret($("in-model"), "txt-model"); });
   $("in-gpu-filter").addEventListener("input", renderGpuList);

@@ -110,6 +110,7 @@ select:focus,textarea:focus{outline:1px solid var(--accent)}
 input[readonly]{color:var(--muted)}
 .inrow.wrapok{flex-wrap:wrap}
 .inrow.wrapok input{flex:1 1 260px}
+.inrow.wrapok select{width:auto;flex:0 0 auto}
 .seg.nowrap{flex-wrap:nowrap}
 .seg button[disabled]{opacity:.4;cursor:default}
 .seg button .x{margin-left:8px;color:var(--muted);font-weight:700}
