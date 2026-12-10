@@ -29,6 +29,8 @@ VastDeck claims no affiliation with or endorsement by any of them.
 
 ## System tools
 - **OpenSSH** — BSD-style licence. https://www.openssh.com (VastDeck uses the copy on your system)
+- **cloudflared** (Cloudflare) — Apache-2.0. https://github.com/cloudflare/cloudflared (desktop only; downloaded
+  from Cloudflare's releases on first use, not shipped with VastDeck)
 
 ## Framework
 - **Tauri** — MIT / Apache-2.0. https://tauri.app

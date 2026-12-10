@@ -1,3 +1,4 @@
+mod cloudflared;
 mod models;
 mod ssh;
 mod util;
@@ -425,6 +426,9 @@ pub fn run() {
             ssh::tunnel_stop,
             ssh::tunnel_status,
             ssh::lan_rule_remove,
+            cloudflared::cloudflared_status,
+            cloudflared::cloudflared_install,
+            cloudflared::cloudflared_remove,
             vast::vast_user,
             vast::vast_instances,
             vast::vast_instance,

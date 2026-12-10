@@ -573,6 +573,62 @@ pub fn has_number(text: &str, n: u16) -> bool {
     text.split(|c: char| !c.is_ascii_digit()).any(|t| t == want)
 }
 
+// ---------- cloudflared (desktop, for the coming Cloudflare Tunnel feature) ----------
+
+/// One pinned cloudflared release file (see cloudflared.json).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CfAsset {
+    pub url: String,
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+    pub archive: Option<String>,
+}
+
+/// The pinned cloudflared file for a system (`os` and `arch` as Rust names them,
+/// for example "windows" and "x86_64"), or None when there is none or the pin is
+/// not in the expected form. Only Cloudflare's own release address is accepted.
+pub fn cloudflared_asset(pin: &Value, os: &str, arch: &str) -> Option<CfAsset> {
+    let version = pin["version"].as_str()?;
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let f = &pin["files"][format!("{os}-{arch}")];
+    let name = f["name"].as_str()?;
+    let sha256 = f["sha256"].as_str()?.to_lowercase();
+    let size = f["size"].as_u64().filter(|s| *s > 0)?;
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return None;
+    }
+    if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let url = pin["url"].as_str()?.replace("{version}", version).replace("{name}", name);
+    if !url.starts_with("https://github.com/cloudflare/cloudflared/releases/download/") {
+        return None;
+    }
+    let archive = f["archive"].as_str().map(str::to_string);
+    if archive.as_deref().is_some_and(|a| a != "tgz") {
+        return None;
+    }
+    Some(CfAsset { url, name: name.to_string(), size, sha256, archive })
+}
+
+/// The version in `cloudflared --version` output ("cloudflared version 2026.12.0
+/// (built 2026-12-03-2153 UTC)" gives "2026.12.0").
+pub fn cloudflared_version(out: &str) -> Option<String> {
+    let mut words = out.split_whitespace();
+    while let Some(w) = words.next() {
+        if w.eq_ignore_ascii_case("version") {
+            let v = words.next()?.trim_start_matches('v');
+            if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
 // ---------- Vast offer search ----------
 
 fn round1(x: f64) -> f64 {
@@ -994,6 +1050,42 @@ mod tests {
         // Equal speed: the cheaper one comes first.
         assert_eq!(ids(rank_offers(vec![o(7, 0.9, 500.0, 0.99), o(8, 0.8, 500.0, 0.99)], "down", 12)), vec![8, 7]);
         assert!(rank_offers(vec![], "price", 12).is_empty());
+    }
+
+    #[test]
+    fn the_pinned_cloudflared_files_are_well_formed() {
+        let pin: Value = serde_json::from_str(include_str!("../cloudflared.json")).unwrap();
+        for (os, arch) in [("windows", "x86_64"), ("windows", "aarch64"), ("linux", "x86_64"), ("linux", "aarch64"), ("macos", "x86_64"), ("macos", "aarch64")] {
+            let a = cloudflared_asset(&pin, os, arch).unwrap_or_else(|| panic!("no file for {os}-{arch}"));
+            assert!(a.url.ends_with(&format!("/{}", a.name)) && a.url.contains(pin["version"].as_str().unwrap()));
+            assert_eq!(a.archive.is_some(), os == "macos");
+        }
+        // Windows on arm64 runs the x64 file: Cloudflare publishes no arm64 one.
+        assert_eq!(cloudflared_asset(&pin, "windows", "aarch64").unwrap().name, "cloudflared-windows-amd64.exe");
+        assert!(cloudflared_asset(&pin, "android", "aarch64").is_none());
+        assert!(cloudflared_asset(&pin, "freebsd", "x86_64").is_none());
+    }
+
+    #[test]
+    fn a_bad_cloudflared_pin_is_refused() {
+        let good = json!({ "version": "2026.12.0", "url": "https://github.com/cloudflare/cloudflared/releases/download/{version}/{name}",
+            "files": { "linux-x86_64": { "name": "cloudflared-linux-amd64", "size": 10, "sha256": "a".repeat(64) } } });
+        assert!(cloudflared_asset(&good, "linux", "x86_64").is_some());
+        let with = |path: &[&str], v: Value| { let mut p = good.clone(); let mut t = &mut p; for k in &path[..path.len() - 1] { t = &mut t[*k]; } t[path[path.len() - 1]] = v; p };
+        assert!(cloudflared_asset(&with(&["url"], json!("https://evil.example/{name}")), "linux", "x86_64").is_none());
+        assert!(cloudflared_asset(&with(&["version"], json!("1.0; rm -rf /")), "linux", "x86_64").is_none());
+        assert!(cloudflared_asset(&with(&["files", "linux-x86_64", "sha256"], json!("abc")), "linux", "x86_64").is_none());
+        assert!(cloudflared_asset(&with(&["files", "linux-x86_64", "name"], json!("../x")), "linux", "x86_64").is_none());
+        assert!(cloudflared_asset(&with(&["files", "linux-x86_64", "size"], json!(0)), "linux", "x86_64").is_none());
+        assert!(cloudflared_asset(&with(&["files", "linux-x86_64", "archive"], json!("zip")), "linux", "x86_64").is_none());
+    }
+
+    #[test]
+    fn cloudflared_version_output() {
+        assert_eq!(cloudflared_version("cloudflared version 2026.12.0 (built 2026-12-03-2153 UTC)\n").as_deref(), Some("2026.12.0"));
+        assert_eq!(cloudflared_version("cloudflared version 2024.6.1 (built 2024-06-12-1013 UTC)").as_deref(), Some("2024.6.1"));
+        assert_eq!(cloudflared_version("command not found"), None);
+        assert_eq!(cloudflared_version("version"), None);
     }
 
     #[test]

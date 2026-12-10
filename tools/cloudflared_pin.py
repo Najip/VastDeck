@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Pins, and checks the pin of, the cloudflared release VastDeck downloads on first use
+(src-tauri/cloudflared.json). cloudflared is Cloudflare's tunnel program, for the
+coming Cloudflare Tunnel feature on the desktop.
+
+  python3 tools/cloudflared_pin.py check [--local DIR]   download every pinned file
+                                                         (or read it from DIR) and
+                                                         compare size and SHA-256
+  python3 tools/cloudflared_pin.py latest                say whether Cloudflare has a
+                                                         newer release than the pin
+  python3 tools/cloudflared_pin.py bump [VERSION]        pin the latest (or VERSION)
+
+Each file is also compared with GitHub's own record of it (the SHA-256 "digest" of a
+release file) and with the checksums Cloudflare lists in the release notes, when
+those can be read. Set GITHUB_TOKEN to avoid the API's rate limit.
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.request
+
+PIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src-tauri", "cloudflared.json")
+REPO = "cloudflare/cloudflared"
+URL = "https://github.com/cloudflare/cloudflared/releases/download/{version}/{name}"
+# Which official file each system uses. Windows on arm64 runs the x64 file:
+# Cloudflare publishes no arm64 build for Windows.
+FILES = {
+    "windows-x86_64": ("cloudflared-windows-amd64.exe", None),
+    "windows-aarch64": ("cloudflared-windows-amd64.exe", None),
+    "linux-x86_64": ("cloudflared-linux-amd64", None),
+    "linux-aarch64": ("cloudflared-linux-arm64", None),
+    "macos-x86_64": ("cloudflared-darwin-amd64.tgz", "tgz"),
+    "macos-aarch64": ("cloudflared-darwin-arm64.tgz", "tgz"),
+}
+
+
+def request(url, accept=None):
+    req = urllib.request.Request(url, headers={"User-Agent": "VastDeck-pin-tool"})
+    if accept:
+        req.add_header("Accept", accept)
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        req.add_header("Authorization", "Bearer " + token)
+    return urllib.request.urlopen(req, timeout=60)
+
+
+def release(version=None):
+    """GitHub's record of a release, or None when the API cannot be read."""
+    path = f"tags/{version}" if version else "latest"
+    try:
+        with request(f"https://api.github.com/repos/{REPO}/releases/{path}", "application/vnd.github+json") as r:
+            return json.load(r)
+    except Exception as e:  # noqa: BLE001 - any failure just means "no second opinion"
+        print(f"note: GitHub's release record could not be read ({e}); checking the files alone.")
+        return None
+
+
+def notes_checksum(body, name):
+    """The SHA-256 Cloudflare lists for `name` in the release notes, if any."""
+    for line in (body or "").splitlines():
+        if name in line:
+            m = re.search(r"\b([0-9a-fA-F]{64})\b", line)
+            if m:
+                return m.group(1).lower()
+    return None
+
+
+def sha256_of(stream):
+    h, size = hashlib.sha256(), 0
+    while True:
+        chunk = stream.read(1 << 20)
+        if not chunk:
+            return h.hexdigest(), size
+        h.update(chunk)
+        size += len(chunk)
+
+
+def measure(version, name, local=None):
+    if local:
+        with open(os.path.join(local, name), "rb") as f:
+            return sha256_of(f)
+    with request(URL.format(version=version, name=name)) as r:
+        return sha256_of(r)
+
+
+def second_opinions(rel, name, sha):
+    """Compares `sha` with GitHub's digest and the release notes. Returns problems."""
+    if not rel:
+        return []
+    problems = []
+    asset = next((a for a in rel.get("assets", []) if a.get("name") == name), None)
+    digest = (asset or {}).get("digest") or ""
+    if digest.startswith("sha256:") and digest[7:].lower() != sha:
+        problems.append(f"{name}: GitHub records SHA-256 {digest[7:]}, the file has {sha}")
+    listed = notes_checksum(rel.get("body"), name)
+    if listed and listed != sha:
+        problems.append(f"{name}: the release notes list {listed}, the file has {sha}")
+    if not digest and not listed:
+        print(f"note: no published checksum found for {name}")
+    return problems
+
+
+def check(local=None):
+    pin = json.load(open(PIN))
+    version = pin["version"]
+    rel = release(version)
+    problems, seen = [], {}
+    for key, f in pin["files"].items():
+        name = f["name"]
+        if name not in seen:
+            # Each file once, even when two systems share it.
+            seen[name] = measure(version, name, local)
+            problems += second_opinions(rel, name, seen[name][0])
+        sha, size = seen[name]
+        if sha != f["sha256"] or size != f["size"]:
+            problems.append(f"{key}: pinned {f['sha256']} ({f['size']} bytes), the file is {sha} ({size} bytes)")
+        print(f"{key:16} {name:32} {size:>10}  {sha}")
+    for p in problems:
+        print("PROBLEM: " + p)
+    print("pin OK" if not problems else f"{len(problems)} problem(s)")
+    return 0 if not problems else 1
+
+
+def latest():
+    pin = json.load(open(PIN))
+    rel = release()
+    if not rel:
+        return 0
+    newest = rel.get("tag_name", "")
+    if newest and newest != pin["version"]:
+        # A notice, not a failure: updating the pin is a deliberate step.
+        print(f"::notice::cloudflared {newest} is out; VastDeck pins {pin['version']}. Run: python3 tools/cloudflared_pin.py bump")
+    else:
+        print(f"cloudflared {pin['version']} is the newest release.")
+    return 0
+
+
+def bump(version=None):
+    rel = release(version)
+    if not rel and not version:
+        print("Name the version: GitHub's release record could not be read.")
+        return 1
+    version = version or rel["tag_name"]
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", version):
+        print(f"Unexpected version {version!r}.")
+        return 1
+    pin = json.load(open(PIN))
+    files, seen, problems = {}, {}, []
+    for key, (name, archive) in FILES.items():
+        if name not in seen:
+            seen[name] = measure(version, name)
+            problems += second_opinions(rel, name, seen[name][0])
+        sha, size = seen[name]
+        entry = {"name": name, "size": size, "sha256": sha}
+        if archive:
+            entry["archive"] = archive
+        if key == "windows-aarch64":
+            entry["note"] = "no arm64 build; Windows runs the x64 one"
+        files[key] = entry
+    if problems:
+        for p in problems:
+            print("PROBLEM: " + p)
+        print("Not pinned.")
+        return 1
+    pin.update({"version": version, "url": URL, "files": files})
+    with open(PIN, "w") as f:
+        f.write(json.dumps(pin, indent=2) + "\n")
+    print(f"Pinned cloudflared {version}.")
+    return 0
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    cmd = args[0] if args else "check"
+    if cmd == "check":
+        sys.exit(check(args[2] if len(args) > 2 and args[1] == "--local" else None))
+    if cmd == "latest":
+        sys.exit(latest())
+    if cmd == "bump":
+        sys.exit(bump(args[1] if len(args) > 1 else None))
+    print(__doc__)
+    sys.exit(2)
