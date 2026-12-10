@@ -694,6 +694,194 @@ pub fn cloudflared_version(out: &str) -> Option<String> {
     None
 }
 
+// ---------- Cloudflare Tunnel: the chat on the web ----------
+
+/// The name in front of the user's domain ("chat" in chat.example.com). One DNS
+/// label only: Cloudflare's free certificate covers one name in front of a domain,
+/// so chat.example.com gets HTTPS and a.b.example.com would not.
+pub fn cf_label(name: &str) -> Result<String, String> {
+    let n = name.trim().trim_end_matches('.').to_ascii_lowercase();
+    if n.is_empty() {
+        return Err("Give the address a name, for example chat.".into());
+    }
+    if n.contains('.') {
+        return Err("Use one word without dots, for example chat: Cloudflare's free certificate covers one name in front of your domain.".into());
+    }
+    let chars_ok = n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !chars_ok || n.len() > 63 || n.starts_with('-') || n.ends_with('-') {
+        return Err("Use letters, digits and hyphens (not first or last), at most 63 characters.".into());
+    }
+    Ok(n)
+}
+
+/// True for a Cloudflare id (zone, account, tunnel or DNS record): hex digits and
+/// hyphens only, so an id can be put into an API path as it is.
+pub fn cf_id_ok(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// The tunnel's routing rules: the web address leads to the chat port on this
+/// device, and everything else gets a 404 (Cloudflare wants that catch-all last).
+/// Only the chat is ever published; the model API has no login and stays local.
+pub fn cf_ingress(hostname: &str, port: u16) -> Value {
+    json!({ "config": { "ingress": [
+        { "hostname": hostname, "service": format!("http://127.0.0.1:{port}"), "originRequest": {} },
+        { "service": "http_status:404" }
+    ] } })
+}
+
+/// The DNS record that points the web address at the tunnel.
+pub fn cf_dns_record(hostname: &str, tunnel_id: &str) -> Value {
+    json!({
+        "type": "CNAME",
+        "name": hostname,
+        "content": format!("{tunnel_id}.cfargotunnel.com"),
+        "proxied": true,
+        "comment": "VastDeck chat (Cloudflare Tunnel)"
+    })
+}
+
+/// The name of the tunnel VastDeck makes for a web address.
+pub fn cf_tunnel_name(hostname: &str) -> String {
+    format!("vastdeck-{}", hostname.replace('.', "-"))
+}
+
+/// Cloudflare's own words from a failed API answer ("errors": [{code, message}]).
+pub fn cf_error_text(v: &Value) -> Option<String> {
+    let msgs: Vec<String> = v["errors"]
+        .as_array()?
+        .iter()
+        .filter_map(|e| {
+            let m = e["message"].as_str()?.trim();
+            (!m.is_empty()).then(|| match e["code"].as_i64() {
+                Some(c) => format!("{m} ({c})"),
+                None => m.to_string(),
+            })
+        })
+        .collect();
+    (!msgs.is_empty()).then(|| msgs.join("; "))
+}
+
+/// The domains in a GET /zones answer: id, name, account id and name, status.
+/// Entries without a usable id or account are left out.
+pub fn cf_zones(v: &Value) -> Vec<Value> {
+    let mut out: Vec<Value> = v["result"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|z| z["id"].as_str().is_some_and(cf_id_ok) && z["account"]["id"].as_str().is_some_and(cf_id_ok))
+                .filter_map(|z| {
+                    Some(json!({
+                        "id": z["id"],
+                        "name": z["name"].as_str()?.to_ascii_lowercase(),
+                        "account": z["account"]["id"],
+                        "accountName": z["account"]["name"],
+                        "status": z["status"],
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    out
+}
+
+/// The quick link's address in a line cloudflared prints
+/// ("|  https://random-words-here.trycloudflare.com   |").
+pub fn cf_quick_url(line: &str) -> Option<String> {
+    let rest = &line[line.find("https://")?..];
+    let end = rest.find(|c: char| c.is_whitespace() || c == '|' || c == '"').unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches('/');
+    let host = url.strip_prefix("https://")?;
+    let sub = host.strip_suffix(".trycloudflare.com")?;
+    let ok = !sub.is_empty() && sub != "api" && sub.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    ok.then(|| url.to_string())
+}
+
+/// The email addresses (or *@domain for everyone at a domain) allowed to open a
+/// protected quick link, from what was typed: commas, semicolons, spaces or lines
+/// between them. Empty input means no list.
+pub fn cf_emails(text: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|e| !e.is_empty()) {
+        let e = e.to_ascii_lowercase();
+        let bad = || format!("{e} is not an email address.");
+        let (user, domain) = e.split_once('@').ok_or_else(bad)?;
+        let user_ok = user == "*" || (!user.is_empty() && user.chars().all(|c| c.is_ascii_alphanumeric() || "._%+-".contains(c)));
+        let domain_ok = domain.contains('.')
+            && !domain.starts_with(['.', '-'])
+            && !domain.ends_with(['.', '-'])
+            && !domain.contains("..")
+            && domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+        if !user_ok || !domain_ok {
+            return Err(bad());
+        }
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    if out.len() > 20 {
+        return Err("At most 20 addresses.".into());
+    }
+    Ok(out)
+}
+
+/// What the chat (Open WebUI) tells anyone about its login, from its public
+/// /api/config, judged before it goes on the internet: (reasons to hold it back,
+/// things to know).
+pub fn chat_web_check(v: &Value) -> (Vec<String>, Vec<String>) {
+    let (mut stop, mut note) = (Vec::new(), Vec::new());
+    let known = v.is_object() && (v["version"].is_string() || v["features"].is_object());
+    if !known {
+        note.push("VastDeck could not read the chat's login settings. Make sure it asks for a login before you share the address.".to_string());
+        return (stop, note);
+    }
+    if v["features"]["auth"] == json!(false) {
+        stop.push("The chat runs without a login (WEBUI_AUTH is off), so anyone with the address could use it.".to_string());
+    }
+    if v["onboarding"] == json!(true) {
+        stop.push("No account exists in the chat yet, and the first account made in it becomes its administrator. Press Open chat, create your account, and the address goes live by itself.".to_string());
+    }
+    if v["features"]["enable_signup"] == json!(true) {
+        note.push("New sign-ups are open in the chat: anyone with the address can ask for an account (by default a new account waits for your approval). You can close sign-ups in the chat under Admin Panel → Settings → General.".to_string());
+    }
+    (stop, note)
+}
+
+/// Connections cloudflared holds to Cloudflare, from its metrics /ready answer
+/// ({"status":200,"readyConnections":4,...}).
+pub fn cf_ready_connections(body: &str) -> u64 {
+    serde_json::from_str::<Value>(body).ok().and_then(|v| v["readyConnections"].as_u64()).unwrap_or(0)
+}
+
+/// A cloudflared log line without its time stamp, and whether it is an error
+/// ("2026-12-10T11:01:29Z ERR message" gives (true, "message")).
+pub fn cf_log_parts(line: &str) -> (bool, String) {
+    let t = strip_ansi(line);
+    let t = t.trim();
+    let mut it = t.splitn(3, ' ');
+    match (it.next(), it.next(), it.next()) {
+        (Some(ts), Some(level), Some(rest)) if ts.len() >= 20 && ts.contains('T') && ["DBG", "INF", "WRN", "ERR", "FTL"].contains(&level) => {
+            (level == "ERR" || level == "FTL", rest.trim().to_string())
+        }
+        _ => (false, t.to_string()),
+    }
+}
+
+/// True when a dotted version ("2026.12.0") is at least `min` ("2026.9.2").
+#[cfg(any(feature = "desktop", test))]
+pub fn version_at_least(v: &str, min: &str) -> bool {
+    let nums = |s: &str| s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (a, b) = (nums(v), nums(min));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    true
+}
+
 // ---------- Vast offer search ----------
 
 fn round1(x: f64) -> f64 {
@@ -1221,5 +1409,111 @@ mod tests {
         assert_eq!(s["datacenter"], false);
         assert_eq!(s["down_cost"], 0.0065);
         assert_eq!(offer_summary(&json!({ "id": 1, "hosting_type": 1 }))["datacenter"], true);
+    }
+
+    #[test]
+    fn cloudflare_address_names() {
+        assert_eq!(cf_label(" Chat ").unwrap(), "chat");
+        assert_eq!(cf_label("my-chat2.").unwrap(), "my-chat2");
+        assert!(cf_label("").is_err());
+        assert!(cf_label("a.b").unwrap_err().contains("one word"));
+        assert!(cf_label("-chat").is_err());
+        assert!(cf_label("chat-").is_err());
+        assert!(cf_label("ch at").is_err());
+        assert!(cf_label("chät").is_err());
+        assert!(cf_label(&"a".repeat(64)).is_err());
+        assert!(cf_label(&"a".repeat(63)).is_ok());
+        assert!(cf_id_ok("023e105f4ecef8ad9ca31a8372d0c353"));
+        assert!(cf_id_ok("c1744f8b-faa1-48a4-9e5c-02ac921467fa"));
+        assert!(!cf_id_ok("../zones"));
+        assert!(!cf_id_ok(""));
+        assert_eq!(cf_tunnel_name("chat.example.com"), "vastdeck-chat-example-com");
+    }
+
+    #[test]
+    fn cloudflare_bodies() {
+        let i = cf_ingress("chat.example.com", 8081);
+        let rules = i["config"]["ingress"].as_array().unwrap();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0]["hostname"], "chat.example.com");
+        assert_eq!(rules[0]["service"], "http://127.0.0.1:8081");
+        assert_eq!(rules[1], json!({"service": "http_status:404"}));
+        let d = cf_dns_record("chat.example.com", "c1744f8b-faa1-48a4-9e5c-02ac921467fa");
+        assert_eq!(d["type"], "CNAME");
+        assert_eq!(d["content"], "c1744f8b-faa1-48a4-9e5c-02ac921467fa.cfargotunnel.com");
+        assert_eq!(d["proxied"], true);
+    }
+
+    #[test]
+    fn cloudflare_answers() {
+        let err = json!({"success": false, "errors": [{"code": 9109, "message": "Invalid access token"}, {"code": 7003, "message": " "}]});
+        assert_eq!(cf_error_text(&err).unwrap(), "Invalid access token (9109)");
+        assert_eq!(cf_error_text(&json!({"errors": []})), None);
+        assert_eq!(cf_error_text(&json!("x")), None);
+        let zones = cf_zones(&json!({"result": [
+            {"id": "bbbb0000000000000000000000000002", "name": "Zeta.org", "status": "active", "account": {"id": "aaaa0000000000000000000000000001", "name": "Me"}},
+            {"id": "bbbb0000000000000000000000000001", "name": "example.com", "status": "pending", "account": {"id": "aaaa0000000000000000000000000001", "name": "Me"}},
+            {"id": "../bad", "name": "bad.com", "account": {"id": "aaaa0000000000000000000000000001"}},
+            {"id": "bbbb0000000000000000000000000003", "name": "noaccount.com"}
+        ]}));
+        let names: Vec<&str> = zones.iter().map(|z| z["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["example.com", "zeta.org"]);
+        assert_eq!(zones[0]["status"], "pending");
+        assert_eq!(zones[0]["account"], "aaaa0000000000000000000000000001");
+        assert_eq!(cf_ready_connections(r#"{"status":200,"readyConnections":4,"connectorId":"x"}"#), 4);
+        assert_eq!(cf_ready_connections("not json"), 0);
+    }
+
+    #[test]
+    fn cloudflare_quick_links_and_logs() {
+        let line = "2026-12-10T11:01:29Z INF |  https://ontario-now-scholar-app.trycloudflare.com                    |";
+        assert_eq!(cf_quick_url(line).unwrap(), "https://ontario-now-scholar-app.trycloudflare.com");
+        assert_eq!(cf_quick_url("Requesting new quick Tunnel on trycloudflare.com..."), None);
+        assert_eq!(cf_quick_url("see https://www.cloudflare.com/website-terms/ for terms"), None);
+        assert_eq!(cf_quick_url("failed: https://api.trycloudflare.com/tunnel"), None);
+        assert_eq!(cf_quick_url("https://evil.com/.trycloudflare.com"), None);
+        assert_eq!(
+            cf_log_parts("2026-12-10T11:01:29Z ERR edge discovery: the DNS query failed event=0"),
+            (true, "edge discovery: the DNS query failed event=0".to_string())
+        );
+        assert_eq!(cf_log_parts("2026-12-10T11:01:29Z INF Starting tunnel"), (false, "Starting tunnel".to_string()));
+        assert_eq!(cf_log_parts("Provided Tunnel token is not valid."), (false, "Provided Tunnel token is not valid.".to_string()));
+    }
+
+    #[test]
+    fn cloudflare_email_lists() {
+        assert_eq!(cf_emails("").unwrap(), Vec::<String>::new());
+        assert_eq!(cf_emails(" Me@Example.com, friend@example.org;me@example.com\n*@team.example.com ").unwrap(),
+                   ["me@example.com", "friend@example.org", "*@team.example.com"]);
+        assert!(cf_emails("me").is_err());
+        assert!(cf_emails("me@localhost").is_err());
+        assert!(cf_emails("a@b..com").is_err());
+        assert!(cf_emails("a b@c.com").is_err()); // "a" alone is not an address
+        assert!(cf_emails("x@-y.com").is_err());
+        assert!(cf_emails(&(0..21).map(|i| format!("u{i}@example.com")).collect::<Vec<_>>().join(",")).is_err());
+    }
+
+    #[test]
+    fn chat_login_checks_before_going_public() {
+        let fresh = json!({"onboarding": true, "status": true, "name": "Open WebUI", "version": "0.7.2", "features": {"auth": true, "enable_signup": true}});
+        let (stop, note) = chat_web_check(&fresh);
+        assert_eq!(stop.len(), 1);
+        assert!(stop[0].contains("first account"));
+        assert_eq!(note.len(), 1);
+        let ready = json!({"status": true, "name": "Open WebUI", "version": "0.7.2", "features": {"auth": true, "enable_signup": false}});
+        assert_eq!(chat_web_check(&ready), (vec![], vec![]));
+        let open = json!({"version": "0.7.2", "features": {"auth": false}});
+        assert!(chat_web_check(&open).0[0].contains("without a login"));
+        let (stop, note) = chat_web_check(&Value::Null);
+        assert!(stop.is_empty() && note[0].contains("could not read"));
+    }
+
+    #[test]
+    fn dotted_versions() {
+        assert!(version_at_least("2026.12.0", "2026.9.2"));
+        assert!(version_at_least("2026.9.2", "2026.9.2"));
+        assert!(!version_at_least("2026.9.1", "2026.9.2"));
+        assert!(!version_at_least("2025.11.1", "2026.9.2"));
+        assert!(version_at_least("v2027.1", "2026.9.2"));
     }
 }

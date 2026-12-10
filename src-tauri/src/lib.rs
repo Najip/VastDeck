@@ -12,6 +12,7 @@ compile_error!("Build VastDeck with the \"desktop\" or the \"cli\" feature.");
 
 #[cfg(feature = "cli")]
 pub mod cli;
+mod cloudflare;
 #[cfg(feature = "desktop")]
 mod cloudflared;
 #[cfg(feature = "desktop")]
@@ -67,6 +68,9 @@ pub struct AppState {
     /// True while an instance is billing: closing the window then asks first.
     pub close_guard: AtomicBool,
     pub close_asked: Mutex<Option<Instant>>,
+    /// cloudflared, while the chat is on the web (desktop; on Android the keeper has it).
+    #[cfg(feature = "desktop")]
+    pub cf: cloudflare::CfShared,
 }
 
 impl AppState {
@@ -78,6 +82,8 @@ impl AppState {
             log: Mutex::new(LogState { enabled, diagnostic, lines: VecDeque::new() }),
             close_guard: AtomicBool::new(false),
             close_asked: Mutex::new(None),
+            #[cfg(feature = "desktop")]
+            cf: Default::default(),
         }
     }
 }

@@ -12,6 +12,10 @@
 //!   tunnel.json     the tunnel that should be open; the keeper holds it open
 //!   tunnel.state    what the keeper reports back (see `keeper`)
 //!   keeper.pid      the keeper's process
+//!   cloudflare.json the Cloudflare API token and the web address (cloudflare.rs)
+//!   cloudflare.want the chat on the web, wanted while the tunnel is open; the
+//!                   keeper runs cloudflared for it (cloudflare.state, cloudflared.pid,
+//!                   cloudflared.log)
 //!
 //! Usage:
 //!   vastdeck-cli call <command> [<arguments: JSON, base64>]   one step: one JSON
@@ -24,9 +28,9 @@
 //!   vastdeck-cli version
 
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
-use crate::util::{base64_decode, cloudflared_version, gki_kmi, url_ok_to_open};
+use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_kmi, url_ok_to_open};
 use crate::basics::{local_http_ready, settings_set_key, settings_status};
-use crate::{api_key, build_label, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
+use crate::{api_key, build_label, cloudflare, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -251,6 +255,20 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         // No firewall rule to remove on Android.
         "lan_rule_remove" => Ok(json!(false)),
         "cloudflared_status" => Ok(cloudflared_status(app)),
+        "cf_status" => to_json(block_on(cloudflare::cf_status(h()))),
+        "cf_set_token" => to_json(block_on(cloudflare::cf_set_token(h(), arg_str(a, "token")?))),
+        "cf_forget_token" => to_json(block_on(cloudflare::cf_forget_token(h()))),
+        "cf_zones" => to_json(block_on(cloudflare::cf_zones(h()))),
+        "cf_setup" => to_json(block_on(cloudflare::cf_setup(h(), arg_str(a, "zoneId")?, arg_str(a, "name")?, arg_u16(a, "port")?))),
+        "cf_remove" => to_json(block_on(cloudflare::cf_remove(h()))),
+        "cf_check_chat" => to_json(block_on(cloudflare::cf_check_chat(arg_u16(a, "port")?))),
+        "cf_start" => to_json(block_on(cloudflare::cf_start(
+            h(),
+            arg_str(a, "mode")?,
+            arg_u16(a, "port")?,
+            a["emails"].as_str().unwrap_or("").to_string(),
+        ))),
+        "cf_stop" => to_json(block_on(cloudflare::cf_stop(h()))),
         "vast_user" => to_json(block_on(vast::vast_user(h()))),
         "vast_instances" => to_json(block_on(vast::vast_instances(h()))),
         "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),
@@ -368,6 +386,7 @@ fn cloudflared_status(app: &AppHandle) -> Value {
         "source": if path.is_file() { "module" } else { "none" },
         "version": version.flatten(),
         "supported": true,
+        "usable": path.is_file(),
     })
 }
 
@@ -712,16 +731,32 @@ fn keeper(app: &AppHandle) -> i32 {
     let _ = std::fs::write("/proc/self/oom_score_adj", "-800");
     let state_path = home.join("tunnel.state");
     let mut current: Option<(u64, Child)> = None;
+    // The chat's port on this phone while the tunnel is up (cloudflared serves it).
+    let mut live_chat: Option<u16> = None;
+    let mut cf = CfKeep::default();
     let (mut fails, mut next_try, mut idle) = (0u32, Instant::now(), 0u32);
+    let mut beat = 0u32;
     loop {
+        // The log settings can change while the keeper runs (the Log tab): follow them.
+        beat = beat.wrapping_add(1);
+        if beat % 6 == 1 {
+            if let Some(lj) = read_json(&home.join("log.json")) {
+                if let Ok(mut l) = app.0.state.log.lock() {
+                    l.enabled = lj["enabled"].as_bool().unwrap_or(true);
+                    l.diagnostic = lj["diagnostic"].as_bool().unwrap_or(false);
+                }
+            }
+        }
         let want = read_json(&home.join("tunnel.json"));
         let Some(w) = want else {
             // Nothing wanted: close and leave (tunnel_start starts a new keeper).
+            cf_kill(app, &mut cf, true);
             if let Some((_, mut c)) = current.take() {
                 let _ = c.kill();
                 let _ = c.wait();
                 write_json(&state_path, &json!({ "gen": 0, "state": "closed" }));
             }
+            live_chat = None;
             idle += 1;
             if idle > 4 {
                 break;
@@ -738,6 +773,9 @@ fn keeper(app: &AppHandle) -> i32 {
             Some(_) => true,
             None => true,
         };
+        if dropped {
+            live_chat = None;
+        }
         if dropped && Instant::now() >= next_try {
             if let Some((g, mut c)) = current.take() {
                 let _ = c.kill();
@@ -750,6 +788,7 @@ fn keeper(app: &AppHandle) -> i32 {
             match open_tunnel(app, &w) {
                 Ok((child, info)) => {
                     fails = 0;
+                    live_chat = info["localChat"].as_u64().and_then(|p| u16::try_from(p).ok());
                     let mut st = info;
                     st["gen"] = json!(gen);
                     st["state"] = json!("up");
@@ -794,10 +833,232 @@ fn keeper(app: &AppHandle) -> i32 {
                 }
             }
         }
+        keep_cloudflared(app, &mut cf, live_chat);
         std::thread::sleep(Duration::from_millis(500));
     }
     let _ = std::fs::remove_file(home.join("keeper.pid"));
     0
+}
+
+// ---------- the chat on the web: cloudflared, held by the keeper ----------
+//
+// cf_start writes cloudflare.want; the keeper runs the module's cloudflared for it
+// while the tunnel is up (on the tunnel's chat port), restarts it when it stops,
+// and reports in cloudflare.state. cf_stop removes the wish.
+
+struct CfChild {
+    gen: u64,
+    port: u16,
+    metrics: u16,
+    child: Child,
+    log_pos: u64,
+    started: Instant,
+    url: Option<String>,
+    error: Option<String>,
+    plain: Option<String>,
+}
+
+#[derive(Default)]
+struct CfKeep {
+    cur: Option<CfChild>,
+    fails: u32,
+    next_try: Option<Instant>,
+}
+
+fn is_cloudflared(pid: i32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| c.windows(11).any(|w| w == b"cloudflared")).unwrap_or(false)
+}
+
+fn cf_state(app: &AppHandle, v: &Value) {
+    write_json(&app.home().join("cloudflare.state"), v);
+}
+
+fn cf_report(app: &AppHandle, c: &CfChild) {
+    cf_state(app, &json!({ "gen": c.gen, "port": c.port, "metrics": c.metrics, "pid": c.child.id(), "url": c.url, "error": c.error }));
+}
+
+fn cf_kill(app: &AppHandle, k: &mut CfKeep, report: bool) {
+    if let Some(mut c) = k.cur.take() {
+        let _ = c.child.kill();
+        let _ = c.child.wait();
+        let _ = std::fs::remove_file(app.home().join("cloudflared.pid"));
+        if report {
+            cf_state(app, &json!({ "gen": 0, "state": "stopped" }));
+        }
+    }
+}
+
+/// Reads what cloudflared printed since the last look: the quick link, errors, and
+/// whether it reached Cloudflare.
+fn cf_scan(app: &AppHandle, c: &mut CfChild) {
+    let path = app.home().join("cloudflared.log");
+    let Ok(mut f) = std::fs::File::open(&path) else { return };
+    if f.seek(SeekFrom::Start(c.log_pos)).is_err() {
+        return;
+    }
+    let mut text = String::new();
+    if f.read_to_string(&mut text).is_err() {
+        return;
+    }
+    // Only whole lines; a half-written last line waits for the next look.
+    let Some(end) = text.rfind('\n') else { return };
+    c.log_pos += end as u64 + 1;
+    let before = (c.url.clone(), c.error.clone());
+    for line in text[..end].lines() {
+        let (is_err, msg) = cf_log_parts(line);
+        if msg.is_empty() {
+            continue;
+        }
+        log(app, true, format!("cloudflared: {msg}"));
+        if let Some(u) = cf_quick_url(line) {
+            c.url = Some(u);
+        }
+        if msg.starts_with("Registered tunnel connection") {
+            c.error = None;
+        } else if is_err {
+            c.error = Some(msg);
+        } else if c.plain.is_none() && !line.starts_with(|ch: char| ch.is_ascii_digit()) {
+            c.plain = Some(msg);
+        }
+    }
+    if before != (c.url.clone(), c.error.clone()) {
+        cf_report(app, c);
+    }
+}
+
+fn cf_spawn(app: &AppHandle, w: &Value, gen: u64, port: u16) -> Result<CfChild, String> {
+    let exe = app.bin_dir().join("cloudflared");
+    if !exe.is_file() {
+        return Err("This module has no cloudflared.".into());
+    }
+    let metrics = cloudflare::free_local_port().ok_or("No free port on this phone for cloudflared's status.")?;
+    let (args, token) = cloudflare::launch(app, w, metrics)?;
+    let log_path = app.home().join("cloudflared.log");
+    let out = std::fs::File::create(&log_path).map_err(|e| format!("Could not write {}: {e}", log_path.display()))?;
+    let mut cmd = Command::new(exe);
+    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(out)).env("HOME", app.home());
+    if let Some(t) = token {
+        cmd.env("TUNNEL_TOKEN", t);
+    }
+    let child = cmd.spawn().map_err(|e| format!("Could not run cloudflared: {e}"))?;
+    let _ = std::fs::write(app.home().join("cloudflared.pid"), child.id().to_string());
+    log(app, false, format!("cloudflared started ({}, chat port {port})", w["mode"].as_str().unwrap_or("")));
+    Ok(CfChild { gen, port, metrics, child, log_pos: 0, started: Instant::now(), url: None, error: None, plain: None })
+}
+
+fn keep_cloudflared(app: &AppHandle, k: &mut CfKeep, live_chat: Option<u16>) {
+    let Some(w) = read_json(&app.home().join("cloudflare.want")) else {
+        cf_kill(app, k, true);
+        k.fails = 0;
+        k.next_try = None;
+        return;
+    };
+    let gen = w["gen"].as_u64().unwrap_or(0);
+    let wanted_port = w["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0);
+    let port = live_chat.unwrap_or(wanted_port);
+    if let Some(c) = k.cur.as_mut() {
+        cf_scan(app, c);
+    }
+    // Another wish, or the tunnel's chat port moved: start over.
+    if k.cur.as_ref().is_some_and(|c| c.gen != gen || c.port != port) {
+        cf_kill(app, k, false);
+        k.fails = 0;
+        k.next_try = None;
+    }
+    // Ended by itself: report why and try again later.
+    if let Some(c) = k.cur.as_mut() {
+        if !matches!(c.child.try_wait(), Ok(None)) {
+            cf_scan(app, c);
+            let why = c.error.clone().or(c.plain.clone()).unwrap_or_else(|| "cloudflared stopped.".into());
+            let held = c.started.elapsed() > Duration::from_secs(60);
+            cf_kill(app, k, false);
+            // A run that held for a while counts as a drop, not as a failure to start.
+            k.fails = if held { 1 } else { k.fails + 1 };
+            k.next_try = Some(Instant::now() + backoff(k.fails));
+            log(app, false, format!("cloudflared stopped: {why}"));
+            cf_state(app, &json!({ "gen": gen, "port": port, "error": why }));
+        }
+    }
+    // Start it once the tunnel is up and it is time.
+    if k.cur.is_none() && live_chat.is_some() && k.next_try.map(|t| Instant::now() >= t).unwrap_or(true) {
+        let mut w2 = w.clone();
+        w2["port"] = json!(port);
+        match cf_spawn(app, &w2, gen, port) {
+            Ok(c) => {
+                cf_report(app, &c);
+                k.cur = Some(c);
+            }
+            Err(e) => {
+                k.fails += 1;
+                k.next_try = Some(Instant::now() + backoff(k.fails));
+                log(app, false, format!("cloudflared could not start: {e}"));
+                cf_state(app, &json!({ "gen": gen, "port": port, "error": e }));
+            }
+        }
+    }
+}
+
+pub fn cf_run_start(app: &AppHandle, w: Value) -> Result<bool, String> {
+    let home = app.home();
+    if !app.bin_dir().join("cloudflared").is_file() {
+        return Err("This module has no cloudflared.".into());
+    }
+    let same = read_json(&home.join("cloudflare.want"))
+        .is_some_and(|c| c["mode"] == w["mode"] && c["port"] == w["port"] && c["emails"] == w["emails"]);
+    if same && keeper_alive(app) {
+        return Ok(false);
+    }
+    let mut w2 = w;
+    w2["gen"] = json!(now_ms());
+    write_json(&home.join("cloudflare.want"), &w2);
+    // The keeper starts it as soon as the tunnel is up (it starts with the tunnel).
+    if home.join("tunnel.json").exists() {
+        ensure_keeper(app)?;
+    }
+    Ok(true)
+}
+
+pub fn cf_run_stop(app: &AppHandle) {
+    let home = app.home();
+    let had = home.join("cloudflare.want").exists();
+    let _ = std::fs::remove_file(home.join("cloudflare.want"));
+    // The keeper stops it within half a second; make sure it is gone either way.
+    let pid = || read_pid(&home.join("cloudflared.pid")).filter(|p| alive(*p) && is_cloudflared(*p));
+    for _ in 0..10 {
+        if pid().is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    if let Some(p) = pid() {
+        kill(p);
+    }
+    cf_state(app, &json!({ "gen": 0, "state": "stopped" }));
+    if had {
+        log(app, false, "cloudflared stopped");
+    }
+}
+
+pub fn cf_run_status(app: &AppHandle) -> Value {
+    let home = app.home();
+    let Some(w) = read_json(&home.join("cloudflare.want")) else {
+        return json!({ "active": false });
+    };
+    let st = read_json(&home.join("cloudflare.state")).unwrap_or(Value::Null);
+    let running = st["gen"] == w["gen"] && read_pid(&home.join("cloudflared.pid")).is_some_and(|p| alive(p) && is_cloudflared(p));
+    let metrics = st["metrics"].as_u64().and_then(|m| u16::try_from(m).ok()).unwrap_or(0);
+    let (conns, quick) = if running && metrics > 0 { cloudflare::probe(metrics) } else { (0, None) };
+    let url = st["url"].as_str().map(str::to_string).or(quick);
+    json!({
+        "active": true,
+        "mode": w["mode"],
+        "port": st["port"].as_u64().or(w["port"].as_u64()),
+        "running": running,
+        "online": conns > 0,
+        "connections": conns,
+        "url": cloudflare::address(app, &w, url),
+        "error": if conns > 0 || st["gen"] != w["gen"] { Value::Null } else { st["error"].clone() },
+    })
 }
 
 /// Run once at boot (service.sh): load the kernel check, then reopen a tunnel that

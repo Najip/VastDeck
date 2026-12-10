@@ -25,7 +25,9 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
+import uuid
 import warnings
 
 import asyncssh
@@ -57,6 +59,152 @@ for tool in ("ssh", "ssh-keygen"):
     shutil.copy(os.path.join(os.environ["VD_SSH_DIR"], tool), os.path.join(BIN, tool))
 ENV = dict(os.environ, VASTDECK_HOME=HOME)
 
+# ---- stand-ins for Cloudflare: its API, and cloudflared itself ----
+
+CF_RUNS = os.path.join(ROOT, "cf-runs.jsonl")
+ZONE = {"id": "bbbb0000000000000000000000000001", "name": "example.com", "status": "active", "account": {"id": "aaaa0000000000000000000000000001", "name": "Me"}}
+ZONE2 = {"id": "bbbb0000000000000000000000000002", "name": "zeta.org", "status": "pending", "account": {"id": "aaaa0000000000000000000000000001", "name": "Me"}}
+CF = {"tunnels": {}, "configs": {}, "deleted": [],
+      "dns": {"dddd0000000000000000000000000000": {"id": "dddd0000000000000000000000000000", "zone": ZONE["id"], "type": "A", "name": "taken.example.com", "content": "192.0.2.1"}}}
+
+
+class FakeCloudflare(http.server.BaseHTTPRequestHandler):
+    def reply(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def ok(self, result):
+        self.reply(200, {"success": True, "errors": [], "messages": [], "result": result, "result_info": {"page": 1, "total_pages": 1}})
+
+    def route(self, method):
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"null") if n else None
+        if self.headers.get("Authorization") != "Bearer good-cf-token":
+            return self.reply(403, {"success": False, "errors": [{"code": 9109, "message": "Invalid access token"}], "result": None})
+        parts = u.path.removeprefix("/client/v4").strip("/").split("/")
+        if parts == ["zones"] and method == "GET":
+            return self.ok([ZONE, ZONE2])
+        if parts[0] == "zones" and len(parts) == 2:
+            return self.ok(next(z for z in (ZONE, ZONE2) if z["id"] == parts[1]))
+        if parts[0] == "zones" and parts[2] == "dns_records":
+            if method == "GET":
+                return self.ok([r for r in CF["dns"].values() if r["zone"] == parts[1] and r["name"] == q.get("name", [""])[0]])
+            if method == "POST":
+                rid = uuid.uuid4().hex
+                CF["dns"][rid] = dict(body, id=rid, zone=parts[1])
+                return self.ok(CF["dns"][rid])
+            if method == "DELETE":
+                CF["dns"].pop(parts[3], None)
+                CF["deleted"].append(("dns", parts[3]))
+                return self.ok({"id": parts[3]})
+        if parts[0] == "accounts" and parts[2] == "cfd_tunnel":
+            if len(parts) == 3 and method == "GET":
+                return self.ok([t for t in CF["tunnels"].values() if t["name"] == q.get("name", [""])[0]])
+            if len(parts) == 3 and method == "POST":
+                tid = str(uuid.uuid4())
+                CF["tunnels"][tid] = {"id": tid, "name": body["name"], "config_src": body.get("config_src")}
+                return self.ok(CF["tunnels"][tid])
+            tid = parts[3]
+            if len(parts) == 5 and parts[4] == "configurations" and method == "PUT":
+                CF["configs"][tid] = body
+                return self.ok(body)
+            if len(parts) == 5 and parts[4] == "token":
+                return self.ok("eyJhIjoiZmFrZSJ9secrettoken" + tid[:8])
+            if len(parts) == 5 and parts[4] == "connections":
+                return self.ok(None)
+            if len(parts) == 4 and method == "DELETE":
+                CF["tunnels"].pop(tid, None)
+                CF["deleted"].append(("tunnel", tid))
+                return self.ok({"id": tid})
+        self.reply(404, {"success": False, "errors": [{"code": 7003, "message": "No route for that URI"}]})
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+    def log_message(self, *a):
+        pass
+
+
+CF_SRV = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeCloudflare)
+threading.Thread(target=CF_SRV.serve_forever, daemon=True).start()
+ENV["VASTDECK_CF_API"] = f"http://127.0.0.1:{CF_SRV.server_address[1]}/client/v4"
+ENV["VD_CF_RUNS"] = CF_RUNS
+
+# cloudflared: notes how it was started (arguments, and whether a tunnel token came in
+# its environment), answers on its status port, and prints what the real one prints.
+FAKE_CLOUDFLARED = r"""#!/usr/bin/env python3
+import http.server, json, os, sys, threading, time
+args = sys.argv[1:]
+if "--version" in args:
+    print("cloudflared version 2026.12.0 (built 2026-12-03-14:52 UTC)")
+    sys.exit(0)
+runs = os.environ["VD_CF_RUNS"]
+with open(runs, "a") as f:
+    f.write(json.dumps({"args": args, "token": os.environ.get("TUNNEL_TOKEN"), "pid": os.getpid()}) + "\n")
+if os.path.exists(runs + ".fail"):
+    print("Provided Tunnel token is not valid.", file=sys.stderr)
+    print("See 'cloudflared tunnel run --help'.", file=sys.stderr)
+    sys.exit(1)
+host, port = args[args.index("--metrics") + 1].rsplit(":", 1)
+quick = "--url" in args
+NAME = "test-fake-words.trycloudflare.com"
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = {"/ready": {"status": 200, "readyConnections": 4, "connectorId": "x"}, "/quicktunnel": {"hostname": NAME if quick else ""}}.get(self.path)
+        if body is None:
+            self.send_response(404); self.end_headers(); return
+        b = json.dumps(body).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a):
+        pass
+srv = http.server.ThreadingHTTPServer((host, int(port)), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+if quick:
+    print(ts + " INF |  https://" + NAME + "                    |", file=sys.stderr, flush=True)
+print(ts + " INF Registered tunnel connection connIndex=0 connection=abc event=0 ip=198.41.200.13 location=sin01 protocol=quic", file=sys.stderr, flush=True)
+while True:
+    time.sleep(1)
+"""
+with open(os.path.join(BIN, "cloudflared"), "w") as f:
+    f.write(FAKE_CLOUDFLARED)
+os.chmod(os.path.join(BIN, "cloudflared"), 0o755)
+
+
+def cf_runs():
+    try:
+        return [json.loads(l) for l in open(CF_RUNS)]
+    except FileNotFoundError:
+        return []
+
+
+def wait_for(pred, secs=20):
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            v = pred()
+            if v:
+                return v
+        except Exception:
+            pass
+        time.sleep(0.4)
+    return None
+
 
 def call(cmd, args=None, cli=CLI):
     argv = [cli, "call", cmd] + ([b64(args)] if args is not None else [])
@@ -86,7 +234,9 @@ def free_port():
 
 class Quiet(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = self.server.reply.encode()
+        # The chat's public settings (Open WebUI's /api/config), when a test sets them.
+        config = getattr(self.server, "config", None)
+        body = (json.dumps(config) if self.path == "/api/config" and config is not None else self.server.reply).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -96,13 +246,18 @@ class Quiet(http.server.BaseHTTPRequestHandler):
         pass
 
 
+SERVERS_HTTP = []
+
+
 def http_server(reply):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
     srv.reply = reply
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    SERVERS_HTTP.append(srv)
     return srv.server_address[1]
 
 
+CHAT_SRV = None
 CHAT, OLLAMA = http_server("<title>Open WebUI</title>"), http_server('{"version":"0.40.21"}')
 SSH_PORT = free_port()
 loop = asyncio.new_event_loop()
@@ -224,8 +379,90 @@ try:
     call("log_clear")
     ok(call("log_since", {"from": 0})["ok"]["lines"] == [], "Clear empties it")
 
+    print("5. the chat on the web (Cloudflare)")
+    chat_srv = SERVERS_HTTP[0]
+    r = call("cf_status")["ok"]
+    ok(r["hasToken"] is False and r["web"] is None and r["run"] == {"active": False}, "nothing set up yet")
+    r = call("cf_set_token", {"token": "bad"})
+    ok("did not accept the token" in r.get("err", "") and "not kept" in r["err"], "a refused token is not kept: " + r.get("err", "")[:80])
+    r = call("cf_set_token", {"token": "good-cf-token"})
+    ok([z["name"] for z in r.get("ok", {}).get("zones", [])] == ["example.com", "zeta.org"], "a good token is kept and lists the domains")
+    cfj = os.path.join(HOME, "cloudflare.json")
+    ok(oct(os.stat(cfj).st_mode & 0o777) == "0o600", "cloudflare.json is readable by root only")
+    r = call("cf_setup", {"zoneId": ZONE["id"], "name": "taken", "port": 8080})
+    ok("already in use" in r.get("err", "") and not CF["tunnels"] and len(CF["dns"]) == 1, "a name already used in Cloudflare is refused, and nothing is made")
+    r = call("cf_setup", {"zoneId": ZONE["id"], "name": "Chat", "port": 8080})
+    ok(r.get("ok", {}).get("web", {}).get("hostname") == "chat.example.com", "the address is set up: " + json.dumps(r)[:120])
+    tid = next(iter(CF["tunnels"]), "")
+    ok(CF["tunnels"].get(tid, {}).get("name") == "vastdeck-chat-example-com" and CF["tunnels"][tid]["config_src"] == "cloudflare", "a tunnel is made in the account")
+    rules = CF["configs"].get(tid, {}).get("config", {}).get("ingress", [])
+    ok(len(rules) == 2 and rules[0] == {"hostname": "chat.example.com", "service": "http://127.0.0.1:8080", "originRequest": {}} and rules[1] == {"service": "http_status:404"},
+       "it leads only to the chat port; anything else gets a 404")
+    rec = [d for d in CF["dns"].values() if d["name"] == "chat.example.com"]
+    ok(len(rec) == 1 and rec[0]["type"] == "CNAME" and rec[0]["content"] == tid + ".cfargotunnel.com" and rec[0]["proxied"] is True, "the DNS name points at the tunnel")
+    r = call("cf_setup", {"zoneId": ZONE["id"], "name": "chat", "port": 8080})
+    ok("ok" in r and len(CF["tunnels"]) == 1 and len([d for d in CF["dns"].values() if d["name"] == "chat.example.com"]) == 1, "setting it up again reuses both")
+    r = call("cf_setup", {"zoneId": ZONE["id"], "name": "other", "port": 8080})
+    ok("set up already" in r.get("err", ""), "a second address waits until the first is removed")
+    r = call("tunnel_start", targs)
+    chat = r["ok"]["local_chat"]
+    chat_srv.config = {"onboarding": True, "name": "Open WebUI", "version": "0.7.2", "features": {"auth": True, "enable_signup": True}}
+    r = call("cf_check_chat", {"port": chat})["ok"]
+    ok(len(r["stop"]) == 1 and "first account" in r["stop"][0] and len(r["note"]) == 1, "a chat without its first account is held back")
+    chat_srv.config = {"name": "Open WebUI", "version": "0.7.2", "features": {"auth": True, "enable_signup": False}}
+    ok(call("cf_check_chat", {"port": chat})["ok"] == {"stop": [], "note": []}, "a chat with a login and its administrator may go")
+    r = call("cf_start", {"mode": "own", "port": chat, "emails": ""})
+    ok(r.get("ok", {}).get("started") is True, "the own address starts: " + json.dumps(r)[:100])
+    run = wait_for(lambda: (lambda x: x if x["online"] else None)(call("cf_status")["ok"]["run"]))
+    ok(run and run["url"] == "https://chat.example.com" and run["connections"] == 4 and run["mode"] == "own", "it is online at the address: " + json.dumps(run)[:140])
+    last = cf_runs()[-1]
+    ok(last["token"] and last["token"].startswith("eyJ") and not any("secrettoken" in a for a in last["args"]), "cloudflared gets the tunnel's token in its environment, not on its command line")
+    a = last["args"]
+    ok(a[0] == "tunnel" and "--no-autoupdate" in a and a[-1] == "run" and a[a.index("--metrics") + 1].startswith("127.0.0.1:") and os.path.exists(a[a.index("--config") + 1]),
+       "it runs with its own empty config and a local status port")
+    ok(CF["configs"][tid]["config"]["ingress"][0]["service"] == f"http://127.0.0.1:{chat}", "the address now leads to the chat's port on this phone (%d)" % chat)
+    ok(call("cf_start", {"mode": "own", "port": chat, "emails": ""})["ok"]["started"] is False, "asking again leaves it running")
+    os.kill(last["pid"], signal.SIGKILL)
+    back = wait_for(lambda: len(cf_runs()) >= 2 and call("cf_status")["ok"]["run"]["online"], 25)
+    ok(back, "cloudflared that stops is started again by the keeper")
+    r = call("cf_start", {"mode": "quick", "port": chat, "emails": "A@b.com, c@d.org"})
+    ok(r.get("ok", {}).get("started") is True, "a quick link replaces it")
+    run = wait_for(lambda: (lambda x: x if x["online"] and x["mode"] == "quick" else None)(call("cf_status")["ok"]["run"]))
+    ok(run and run["url"] == "https://test-fake-words.trycloudflare.com", "the quick link's address is known: " + json.dumps(run)[:120])
+    last = cf_runs()[-1]
+    a = last["args"]
+    ok(last["token"] is None and a[a.index("--url") + 1] == f"http://127.0.0.1:{chat}" and [a[i + 1] for i, x in enumerate(a) if x == "--allowed-mail"] == ["a@b.com", "c@d.org"],
+       "it carries only the chat port and the listed people, and no token")
+    r = call("cf_start", {"mode": "quick", "port": chat, "emails": "nope"})
+    ok("nope is not an email address" in r.get("err", ""), "a wrong address is refused")
+    open(CF_RUNS + ".fail", "w").close()
+    os.kill(last["pid"], signal.SIGKILL)
+    err = wait_for(lambda: (lambda e: e if e and "not valid" in e else None)(call("cf_status")["ok"]["run"]["error"]), 25)
+    ok(err, "why cloudflared cannot run is reported: %s" % err)
+    os.remove(CF_RUNS + ".fail")
+    ok(wait_for(lambda: call("cf_status")["ok"]["run"]["online"], 30), "and it comes back by itself once it can")
+    pid = cf_runs()[-1]["pid"]
+    r = call("cf_stop")
+    ok(r.get("ok") == {"active": False} and wait_for(lambda: not os.path.exists(f"/proc/{pid}") or open(f"/proc/{pid}/stat").read().split()[2] == "Z", 10), "Stop ends it")
+    call("cf_start", {"mode": "quick", "port": chat, "emails": ""})
+    ok(wait_for(lambda: call("cf_status")["ok"]["run"]["online"]), "on again")
+    pid = cf_runs()[-1]["pid"]
+    call("tunnel_stop")
+    ok(wait_for(lambda: not os.path.exists(f"/proc/{pid}") or open(f"/proc/{pid}/stat").read().split()[2] == "Z", 15), "closing the tunnel ends it too")
+    call("cf_stop")
+    r = call("cf_remove")
+    ok(r.get("ok", {}).get("web") is None and ("tunnel", tid) in CF["deleted"] and not CF["tunnels"] and not [d for d in CF["dns"].values() if d["name"] == "chat.example.com"],
+       "Remove deletes the DNS name and the tunnel")
+    ok(len(CF["dns"]) == 1, "and leaves other DNS records alone")
+    logtext = open(os.path.join(HOME, "vastdeck.log")).read()
+    ok("good-cf-token" not in logtext and "secrettoken" not in logtext, "no token ever reaches the log")
+    ok("cloudflared: Registered tunnel connection" in logtext and "cloudflared started (own" in logtext,
+       "cloudflared's own lines do (at Diagnostic level, which the keeper follows while it runs)")
+    r = call("cf_forget_token")["ok"]
+    ok(r["hasToken"] is False and "good-cf-token" not in open(cfj).read(), "the token can be removed again")
+
     if os.environ.get("VD_CLI_GATE"):
-        print("5. release build on an unsupported kernel")
+        print("6. release build on an unsupported kernel")
         r = call("app_info", cli=os.environ["VD_CLI_GATE"])
         ok(r["ok"]["supported"] is False and r["ok"]["unsupported"] == "VastDeck does not support this device.", "app_info says so: " + json.dumps(r["ok"]))
         ok(call("vast_user", cli=os.environ["VD_CLI_GATE"]).get("err") == "VastDeck does not support this device.", "and every step is refused")

@@ -771,6 +771,7 @@ pub async fn lan_rule_remove(app: AppHandle) -> Result<bool, String> {
 #[cfg(feature = "desktop")]
 pub fn kill_all(app: &AppHandle) {
     stop_tunnel(app, false);
+    crate::cloudflare::stop_for_exit(app);
     let state = app.state::<AppState>();
     let jobs: Vec<Arc<Mutex<std::process::Child>>> =
         state.jobs.lock().map(|j| j.values().cloned().collect()).unwrap_or_default();

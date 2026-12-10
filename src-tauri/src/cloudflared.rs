@@ -8,10 +8,11 @@
 //! is already installed on the system (winget, Homebrew, a package manager) is used
 //! in preference, so each system keeps its own copy up to date its own way.
 //!
-//! Nothing in the window uses this yet; the Cloudflare Tunnel screen comes later.
+//! To run a tunnel (cloudflare.rs), a system copy is only used when it is recent
+//! enough for everything VastDeck asks of it; otherwise VastDeck's own copy is.
 
 use crate::ssh::{quiet, which};
-use crate::util::{cloudflared_asset, cloudflared_version};
+use crate::util::{cloudflared_asset, cloudflared_version, version_at_least};
 use crate::{blocking, build_label, data_dir, log};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -50,14 +51,35 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The oldest cloudflared that has everything VastDeck uses (--allowed-mail for
+/// protected quick links came in 2026.9.2).
+const MIN_VERSION: &str = "2026.9.2";
+
+fn own_path(app: &AppHandle) -> Option<String> {
+    own_dir(app).ok().map(|d| d.join(exe_name())).filter(|f| f.exists()).map(|f| f.to_string_lossy().to_string())
+}
+
+/// The cloudflared to run a tunnel with: the system's own copy when it is recent
+/// enough (the system's tools keep it up to date), otherwise VastDeck's. None when
+/// neither is there yet (cloudflared_install fetches VastDeck's copy).
+pub(crate) fn binary(app: &AppHandle) -> Option<String> {
+    let own = own_path(app);
+    let system = which("cloudflared").filter(|s| Some(s) != own.as_ref());
+    if let Some(s) = system {
+        if version_of(&s).is_some_and(|v| version_at_least(&v, MIN_VERSION)) {
+            return Some(s);
+        }
+    }
+    own
+}
+
 fn status(app: &AppHandle) -> Value {
     let p = pin();
     let asset = cloudflared_asset(&p, std::env::consts::OS, std::env::consts::ARCH);
-    let own = own_dir(app).ok().map(|d| d.join(exe_name())).filter(|f| f.exists());
-    let own_path = own.as_ref().map(|f| f.to_string_lossy().to_string());
-    let system = which("cloudflared").filter(|s| Some(s) != own_path.as_ref());
+    let own = own_path(app);
+    let system = which("cloudflared").filter(|s| Some(s) != own.as_ref());
     // The system's own copy first: it is kept up to date by the system's tools.
-    let (path, source) = match (&system, &own_path) {
+    let (path, source) = match (&system, &own) {
         (Some(s), _) => (Some(s.clone()), "system"),
         (None, Some(o)) => (Some(o.clone()), "vastdeck"),
         _ => (None, "none"),
@@ -69,11 +91,13 @@ fn status(app: &AppHandle) -> Value {
         "version": path.as_deref().and_then(version_of),
         "pinned": p["version"],
         "supported": asset.is_some(),
+        // Ready to run a tunnel without a download first.
+        "usable": binary(app).is_some(),
     })
 }
 
-/// Where cloudflared is and which version, for the coming Cloudflare Tunnel screen:
-/// { installed, path, source: "system" | "vastdeck" | "none", version, pinned, supported }.
+/// Where cloudflared is and which version: { installed, path, source: "system" |
+/// "vastdeck" | "none", version, pinned, supported, usable }.
 #[tauri::command]
 pub async fn cloudflared_status(app: AppHandle) -> Result<Value, String> {
     blocking(move || Ok(status(&app))).await
