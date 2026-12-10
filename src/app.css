@@ -192,3 +192,4 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 @media (max-width:560px){.fix{grid-template-columns:1fr;gap:4px}}
 .rules{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.5}
 .offer.off{opacity:.55}
+.banner.warnbar{background:#2a1416;border-color:#6b2a30;color:#ffd7d9}

@@ -6,32 +6,53 @@ authors = ["Najip Ali Munajat"]
 license = "MIT"
 repository = "https://github.com/Najip/VastDeck"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.85"
 
-# A lib target is required so the same code builds for desktop and Android (mobile
-# entry point lives in run()). main.rs just calls vastdeck_lib::run().
+# One code base, two programs:
+#  * the desktop app (Tauri window; feature "desktop", on by default; main.rs), and
+#  * the Android command-line program behind the KernelSU WebUI (feature "cli";
+#    src/bin/vastdeck-cli.rs). It has no window: the WebUI calls it for each step.
 [lib]
 name = "vastdeck_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[bin]]
+name = "vastdeck"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "vastdeck-cli"
+path = "src/bin/vastdeck-cli.rs"
+required-features = ["cli"]
+
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-shell = "2"
-tauri-plugin-store = "2"
-sysinfo = "0.33"
-# native-tls = the OS's own TLS (Schannel on Windows): no extra build tools needed.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+tauri = { version = "2", features = [], optional = true }
+tauri-plugin-shell = { version = "2", optional = true }
+tauri-plugin-store = { version = "2", optional = true }
+sysinfo = { version = "0.33", optional = true }
+# TLS: the OS's own on the desktop (Schannel on Windows: no extra build tools).
+# On Android (a program outside any app, so no system TLS library) rustls, trusting
+# both its built-in root list and the phone's own certificate store.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # SHA-256, to check the cloudflared download against its pinned checksum.
-sha2 = "0.11"
+sha2 = { version = "0.11", optional = true }
+libc = { version = "0.2", optional = true }
 
 [features]
-# Full is the superset build; default (no features) is Lite.
-full = []
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-plugin-shell", "dep:tauri-plugin-store", "dep:sysinfo", "dep:sha2", "dep:tauri-build", "reqwest/native-tls"]
+# Full is the superset desktop build; the default desktop build is Lite.
+full = ["desktop"]
+# The Android command-line program.
+cli = ["dep:libc", "reqwest/rustls-tls-webpki-roots", "reqwest/rustls-tls-native-roots"]
+# Release builds of the Android module: only run on supported kernels.
+gate = ["cli"]
 
 # Small binary for low-spec machines.
 [profile.release]

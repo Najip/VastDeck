@@ -17,7 +17,7 @@ use crate::{blocking, log};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use crate::host::AppHandle;
 
 const UGI_CSV: &str = "https://huggingface.co/spaces/DontPlanToEnd/UGI-Leaderboard/resolve/main/ugi-leaderboard-data.csv";
 
@@ -193,7 +193,7 @@ fn rated_candidates(app: &AppHandle, board: &[Rated], query: &str, abliterated: 
 /// "score": models rated by the UGI Leaderboard first, best first (by its UGI score
 /// for abliterated models, by its intelligence score for regular ones), then the
 /// rest by downloads. Whatever the order, a rated model carries its scores.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn model_search(app: AppHandle, query: String, abliterated: bool, sort: Option<String>) -> Result<Value, String> {
     blocking(move || {
         let q: String = query.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
@@ -281,7 +281,7 @@ pub async fn model_search(app: AppHandle, query: String, abliterated: bool, sort
 /// Lists the model files of one Hugging Face repository that Ollama can pull, with
 /// their sizes, the name to pull each one by (`ollama`), and the model's context
 /// length when the repository states it.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> {
     blocking(move || {
         let repo = repo.trim().trim_matches('/').to_string();
@@ -322,7 +322,7 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
 /// Confirms that Ollama can pull one file of a Hugging Face repository and
 /// returns the name to pull it by and its real download size (the model plus, for
 /// models that see images, their projector file).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn model_check(app: AppHandle, repo: String, tag: String) -> Result<Value, String> {
     blocking(move || {
         if !hf_repo_ok(&repo) || !ollama_tag_ok(&tag) {
@@ -338,7 +338,7 @@ pub async fn model_check(app: AppHandle, repo: String, tag: String) -> Result<Va
 
 /// Checks a model name typed by hand against the Ollama library and returns its
 /// download size.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ollama_lookup(app: AppHandle, name: String) -> Result<Value, String> {
     blocking(move || {
         let name = name.trim().to_string();

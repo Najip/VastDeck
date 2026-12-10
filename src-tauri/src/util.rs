@@ -573,8 +573,72 @@ pub fn has_number(text: &str, n: u16) -> bool {
     text.split(|c: char| !c.is_ascii_digit()).any(|t| t == want)
 }
 
+/// True for an address VastDeck may open in the browser: https, or this device's
+/// own chat through the tunnel. Nothing that could be read as an option.
+pub fn url_ok_to_open(url: &str) -> bool {
+    let ok_scheme = url.starts_with("https://") || url.starts_with("http://localhost:") || url.starts_with("http://127.0.0.1:");
+    ok_scheme && !url.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'' || c == '`' || c == '$' || c == ';' || c.is_control())
+}
+
+/// The GKI kernel family ("KMI") of a kernel release string, for example
+/// "6.1.118-android14-11-g8f1a2b3c4d5e" gives "android14-6.1". None for kernels
+/// that are not GKI (no "-androidNN-" part) or that VastDeck does not support.
+#[cfg(any(feature = "cli", test))]
+pub fn gki_kmi(release: &str) -> Option<String> {
+    // The same list CI builds the kernel part for.
+    const FAMILIES: &str = include_str!("../../android/kmi/families");
+    let mut parts = release.trim().split('-');
+    let ver = parts.next()?;
+    let mut nums = ver.split('.');
+    let (major, minor) = (nums.next()?, nums.next()?);
+    if major.is_empty() || minor.is_empty() || !major.chars().chain(minor.chars()).all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let android = parts.find(|p| p.strip_prefix("android").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())))?;
+    let kmi = format!("{android}-{major}.{minor}");
+    FAMILIES.lines().any(|line| line.trim() == kmi).then_some(kmi)
+}
+
+/// Decodes standard base64 (with or without padding). The WebUI hands its
+/// arguments to the Android program this way, so they pass through the shell as
+/// plain letters and digits.
+#[cfg(any(feature = "cli", test))]
+pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let body = bytes.iter().position(|&b| b == b'=').map(|i| &bytes[..i]).unwrap_or(&bytes);
+    if body.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    for chunk in body.chunks(4) {
+        let mut acc = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            acc |= val(c)? << (18 - 6 * i);
+        }
+        out.push((acc >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((acc >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(acc as u8);
+        }
+    }
+    Some(out)
+}
+
 // ---------- cloudflared (desktop, for the coming Cloudflare Tunnel feature) ----------
 
+#[cfg(any(feature = "desktop", test))]
 /// One pinned cloudflared release file (see cloudflared.json).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CfAsset {
@@ -588,6 +652,7 @@ pub struct CfAsset {
 /// The pinned cloudflared file for a system (`os` and `arch` as Rust names them,
 /// for example "windows" and "x86_64"), or None when there is none or the pin is
 /// not in the expected form. Only Cloudflare's own release address is accepted.
+#[cfg(any(feature = "desktop", test))]
 pub fn cloudflared_asset(pin: &Value, os: &str, arch: &str) -> Option<CfAsset> {
     let version = pin["version"].as_str()?;
     if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
@@ -1050,6 +1115,52 @@ mod tests {
         // Equal speed: the cheaper one comes first.
         assert_eq!(ids(rank_offers(vec![o(7, 0.9, 500.0, 0.99), o(8, 0.8, 500.0, 0.99)], "down", 12)), vec![8, 7]);
         assert!(rank_offers(vec![], "price", 12).is_empty());
+    }
+
+    #[test]
+    fn urls_that_may_be_opened() {
+        assert!(url_ok_to_open("https://cloud.vast.ai/instances/"));
+        assert!(url_ok_to_open("http://localhost:8080"));
+        assert!(url_ok_to_open("http://127.0.0.1:8081/"));
+        assert!(!url_ok_to_open("http://example.com"));
+        assert!(!url_ok_to_open("file:///etc/passwd"));
+        assert!(!url_ok_to_open("https://a.b/ x"));
+        assert!(!url_ok_to_open("https://a.b/'; reboot"));
+        assert!(!url_ok_to_open("https://a.b/$(reboot)"));
+    }
+
+    #[test]
+    fn gki_kernel_families() {
+        assert_eq!(gki_kmi("6.1.118-android14-11-g8f1a2b3c4d5e").as_deref(), Some("android14-6.1"));
+        assert_eq!(gki_kmi("5.10.209-android12-9-00001-gabcdef").as_deref(), Some("android12-5.10"));
+        assert_eq!(gki_kmi("5.15.149-android13-8-gdeadbeef-ab12345").as_deref(), Some("android13-5.15"));
+        assert_eq!(gki_kmi("6.6.50-android15-8-g1-4k").as_deref(), Some("android15-6.6"));
+        assert_eq!(gki_kmi("6.12.23-android16-5-gabc").as_deref(), Some("android16-6.12"));
+        assert_eq!(gki_kmi("6.18.2-android17-0-gabc\n").as_deref(), Some("android17-6.18"));
+        // every family in android/kmi/families is well formed and recognised
+        for family in include_str!("../../android/kmi/families").lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let (android, ver) = family.split_once('-').expect(family);
+            assert_eq!(gki_kmi(&format!("{ver}.1-{android}-0-gabc")).as_deref(), Some(family));
+        }
+        // not GKI, or not a supported family
+        assert_eq!(gki_kmi("4.19.191-26062022"), None);
+        assert_eq!(gki_kmi("4.14.186-perf+"), None);
+        assert_eq!(gki_kmi("5.4.210-qgki-g123"), None);
+        assert_eq!(gki_kmi("5.10.100-android11-x"), None);
+        assert_eq!(gki_kmi("6.1.0-android"), None);
+        assert_eq!(gki_kmi(""), None);
+    }
+
+    #[test]
+    fn base64_round_trip() {
+        assert_eq!(base64_decode("eyJhIjoxfQ==").unwrap(), br#"{"a":1}"#);
+        assert_eq!(base64_decode("eyJhIjoxfQ").unwrap(), br#"{"a":1}"#);
+        assert_eq!(base64_decode("").unwrap(), b"");
+        assert_eq!(base64_decode("TWFu").unwrap(), b"Man");
+        assert_eq!(base64_decode("TWE=").unwrap(), b"Ma");
+        assert_eq!(base64_decode("w6nDqA==").unwrap(), "éè".as_bytes());
+        assert!(base64_decode("ab$d").is_none());
+        assert!(base64_decode("a").is_none());
     }
 
     #[test]

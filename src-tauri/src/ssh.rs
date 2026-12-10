@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::host::{AppHandle, Emitter, Manager};
 
 /// Stops a console window from flashing up on Windows for each helper process.
 pub fn quiet(cmd: &mut Command) -> &mut Command {
@@ -25,7 +25,14 @@ pub fn quiet(cmd: &mut Command) -> &mut Command {
 }
 
 /// Full path (or bare name when it is on PATH) of an OpenSSH tool, if present.
+/// Tools that came with VastDeck (the Android module brings its own ssh) win.
 pub fn which(name: &str) -> Option<String> {
+    if let Some(dir) = std::env::var_os("VASTDECK_BIN_DIR") {
+        let own = PathBuf::from(dir).join(name);
+        if own.is_file() {
+            return Some(own.to_string_lossy().to_string());
+        }
+    }
     #[cfg(windows)]
     {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
@@ -55,7 +62,9 @@ pub fn which(name: &str) -> Option<String> {
 }
 
 fn home() -> PathBuf {
-    std::env::var("USERPROFILE")
+    // The Android program keeps everything, its key included, in its own folder.
+    std::env::var("VASTDECK_HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
         .or_else(|_| std::env::var("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))
@@ -82,14 +91,20 @@ fn known_hosts(app: &AppHandle) -> Result<String, String> {
 
 /// Options shared by every ssh call. The host and port are validated, so nothing
 /// typed or pasted by the user can be read as an option or a command.
-fn base_args(app: &AppHandle, host: &str, port: u16) -> Result<Vec<String>, String> {
+pub(crate) fn base_args(app: &AppHandle, host: &str, port: u16) -> Result<Vec<String>, String> {
     if !valid_host(host) || port == 0 {
         return Err("The SSH host or port does not look right.".into());
     }
     if !key_path().exists() {
         return Err("This PC has no VastDeck SSH key yet. Create it under Connect first.".into());
     }
-    Ok(vec![
+    let mut args: Vec<String> = Vec::new();
+    if cfg!(feature = "cli") {
+        // No config file at all: on Android, ssh would otherwise look for (and try
+        // to create) a .ssh folder in root's home, which is the read-only "/".
+        args.extend(["-F".to_string(), "/dev/null".to_string()]);
+    }
+    args.extend([
         "-i".into(),
         key_path().to_string_lossy().to_string(),
         "-p".into(),
@@ -115,10 +130,11 @@ fn base_args(app: &AppHandle, host: &str, port: u16) -> Result<Vec<String>, Stri
         "-o".into(),
         "ServerAliveCountMax=4".into(),
         format!("root@{host}"),
-    ])
+    ]);
+    Ok(args)
 }
 
-fn ssh_bin() -> Result<String, String> {
+pub(crate) fn ssh_bin() -> Result<String, String> {
     which("ssh").ok_or_else(|| "OpenSSH is not installed on this PC. Install it under Connect first.".to_string())
 }
 
@@ -130,7 +146,7 @@ pub struct SshStatus {
     pubkey: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ssh_status(app: AppHandle) -> Result<SshStatus, String> {
     blocking(move || {
         let st = SshStatus {
@@ -146,7 +162,7 @@ pub async fn ssh_status(app: AppHandle) -> Result<SshStatus, String> {
 }
 
 /// Creates the VastDeck key pair if it does not exist and returns the public key.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ensure_key(app: AppHandle) -> Result<String, String> {
     blocking(move || {
         let keygen = which("ssh-keygen");
@@ -194,7 +210,7 @@ pub async fn ensure_key(app: AppHandle) -> Result<String, String> {
 
 /// Windows only: installs the OpenSSH client that ships with Windows as an
 /// optional feature. Windows shows its own administrator prompt for this.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn install_ssh(app: AppHandle) -> Result<String, String> {
     blocking(move || {
         if which("ssh").is_some() {
@@ -227,7 +243,7 @@ pub async fn install_ssh(app: AppHandle) -> Result<String, String> {
 
 /// Forgets the remembered host key for one host and port. Vast reuses addresses
 /// for new instances, and a stale entry would block the connection.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ssh_forget(app: AppHandle, host: String, port: u16) -> Result<(), String> {
     blocking(move || {
         if !valid_host(&host) {
@@ -249,7 +265,7 @@ pub async fn ssh_forget(app: AppHandle, host: String, port: u16) -> Result<(), S
 }
 
 /// Quick connection check: logs in and runs one harmless command.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn ssh_test(app: AppHandle, host: String, port: u16) -> Result<String, String> {
     blocking(move || {
         let mut args = base_args(&app, &host, port)?;
@@ -319,7 +335,7 @@ fn pump<R: Read + Send + 'static>(mut reader: R, app: AppHandle, id: String, err
 /// Runs a shell script on the instance. Returns at once; output arrives as
 /// "vd-out" events and the exit code as a "vd-done" event, both tagged with `id`.
 /// While it runs it can be stopped with `remote_cancel`.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn remote_run(app: AppHandle, host: String, port: u16, script: String, id: String) -> Result<(), String> {
     blocking(move || {
         let state = app.state::<AppState>();
@@ -335,6 +351,10 @@ pub async fn remote_run(app: AppHandle, host: String, port: u16, script: String,
             .spawn()
             .map_err(|e| format!("Could not run ssh: {e}"))?;
         log(&app, false, format!("[{id}] started on {host}:{port}"));
+        // The Android program runs once per step, so a later run must be able to
+        // find this one's ssh to cancel it.
+        #[cfg(feature = "cli")]
+        crate::cli::job_started(&app, &id, child.id());
         if let Some(mut stdin) = child.stdin.take() {
             // Dropping stdin afterwards tells the remote shell the script is complete.
             let _ = stdin.write_all(script.replace("\r\n", "\n").as_bytes());
@@ -366,6 +386,8 @@ pub async fn remote_run(app: AppHandle, host: String, port: u16, script: String,
             if let Ok(mut jobs) = state.jobs.lock() {
                 jobs.remove(&id);
             };
+            #[cfg(feature = "cli")]
+            crate::cli::job_ended(&app2, &id);
             log(&app2, false, format!("[{id}] finished with exit code {code}"));
             let _ = app2.emit("vd-done", Done { id, code });
         });
@@ -376,7 +398,7 @@ pub async fn remote_run(app: AppHandle, host: String, port: u16, script: String,
 
 /// Stops a script started with `remote_run` by ending its ssh process. Returns
 /// true when there was one to stop. The "vd-done" event still follows.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub fn remote_cancel(app: AppHandle, id: String) -> bool {
     let state = app.state::<AppState>();
     let job = state.jobs.lock().ok().and_then(|j| j.get(&id).cloned());
@@ -385,6 +407,13 @@ pub fn remote_cancel(app: AppHandle, id: String) -> bool {
             if let Ok(mut c) = child.lock() {
                 let _ = c.kill();
             }
+            log(&app, false, format!("[{id}] cancelled"));
+            true
+        }
+        // On Android the step runs in another run of the program: stop it by the
+        // ssh process it noted down.
+        #[cfg(feature = "cli")]
+        None if crate::cli::job_kill(&app, &id) => {
             log(&app, false, format!("[{id}] cancelled"));
             true
         }
@@ -399,7 +428,7 @@ pub fn remote_cancel(app: AppHandle, id: String) -> bool {
 /// Both forms of "localhost" are tried. A program inside WSL can be reachable from
 /// Windows on the IPv6 form only; a browser sent to http://localhost:<port> would
 /// then land on that program instead of on the tunnel.
-fn port_taken(port: u16, lan: bool) -> bool {
+pub(crate) fn port_taken(port: u16, lan: bool) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let addr6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
     let wait = Duration::from_millis(250);
@@ -413,7 +442,7 @@ fn port_taken(port: u16, lan: bool) -> bool {
 }
 
 /// The wanted port, or the next free one above it (never `avoid`).
-fn free_port(want: u16, avoid: u16, lan: bool) -> Option<u16> {
+pub(crate) fn free_port(want: u16, avoid: u16, lan: bool) -> Option<u16> {
     (want..=want.saturating_add(25)).find(|p| *p != avoid && *p != 0 && !port_taken(*p, lan))
 }
 
@@ -428,16 +457,16 @@ pub fn lan_ip() -> Option<String> {
 
 #[derive(Serialize)]
 pub struct TunnelInfo {
-    /// Port on this PC that leads to the model API (Ollama) on the instance.
-    local_api: u16,
-    /// Port on this PC that leads to the chat UI on the instance.
-    local_chat: u16,
+    /// Port on this device that leads to the model API (Ollama) on the instance.
+    pub(crate) local_api: u16,
+    /// Port on this device that leads to the chat UI on the instance.
+    pub(crate) local_chat: u16,
     /// True when other devices on the local network can reach the chat port.
-    shared: bool,
-    /// This PC's address on the local network, when the chat is shared with it.
-    lan_ip: Option<String>,
+    pub(crate) shared: bool,
+    /// This device's address on the local network, when the chat is shared with it.
+    pub(crate) lan_ip: Option<String>,
     /// Why sharing was asked for but did not happen (the tunnel itself is open).
-    share_note: Option<String>,
+    pub(crate) share_note: Option<String>,
 }
 
 /// Opens the SSH tunnel: a local port -> Ollama on the instance, and a local port
@@ -448,8 +477,9 @@ pub struct TunnelInfo {
 /// `lan`: also let other devices on the local network reach the chat port. Only
 /// the chat is shared that way (it has its own login). The model API has no login
 /// at all, so it always stays reachable from this PC only.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "desktop")]
 pub async fn tunnel_start(
     app: AppHandle,
     host: String,
@@ -547,6 +577,7 @@ pub async fn tunnel_start(
     .await
 }
 
+#[cfg(feature = "desktop")]
 fn stop_tunnel(app: &AppHandle, announce: bool) {
     let state = app.state::<AppState>();
     let child = state.tunnel.lock().ok().and_then(|mut t| t.take());
@@ -559,13 +590,15 @@ fn stop_tunnel(app: &AppHandle, announce: bool) {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(feature = "desktop")]
 pub fn tunnel_stop(app: AppHandle) {
     stop_tunnel(&app, true);
 }
 
 /// True while the tunnel process is still running.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(feature = "desktop")]
 pub fn tunnel_status(app: AppHandle) -> bool {
     let state = app.state::<AppState>();
     let mut ended = None;
@@ -608,17 +641,20 @@ pub fn tunnel_status(app: AppHandle) -> bool {
 
 /// Shows a line in the Activity box (and the log) from the backend.
 #[cfg(windows)]
+#[cfg(feature = "desktop")]
 fn say(app: &AppHandle, line: String) {
     log(app, false, line.clone());
     let _ = app.emit("vd-out", OutLine { id: "tunnel".into(), line, replace: false, err: false });
 }
 
 #[cfg(windows)]
+#[cfg(feature = "desktop")]
 const FW_RULE: &str = "VastDeck-chat-LAN";
 
 /// Windows: true when the VastDeck firewall rule exists and, with `port`, is for
 /// that port. Reading the rules needs no administrator rights.
 #[cfg(windows)]
+#[cfg(feature = "desktop")]
 fn fw_rule_present(port: Option<u16>) -> bool {
     let out = quiet(Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", &format!("name={FW_RULE}")]))
         .stdin(Stdio::null())
@@ -641,6 +677,7 @@ fn fw_rule_present(port: Option<u16>) -> bool {
 /// shows its own permission prompt. The result is judged by looking at the rule
 /// afterwards, not only by the exit code.
 #[cfg(windows)]
+#[cfg(feature = "desktop")]
 fn fw_rule_set(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
     // Always remove the old rule first, so there is never more than one.
     let mut line = format!("/c netsh advfirewall firewall delete rule name={FW_RULE}");
@@ -691,6 +728,7 @@ fn fw_rule_set(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
 /// permission only when the rule is not there yet. Called before ssh listens on the
 /// network. On systems other than Windows VastDeck manages no firewall.
 #[cfg(windows)]
+#[cfg(feature = "desktop")]
 fn allow_lan_port(app: &AppHandle, port: u16) -> Result<(), String> {
     if fw_rule_present(Some(port)) {
         return Ok(());
@@ -700,13 +738,15 @@ fn allow_lan_port(app: &AppHandle, port: u16) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
+#[cfg(feature = "desktop")]
 fn allow_lan_port(_app: &AppHandle, _port: u16) -> Result<(), String> {
     Ok(())
 }
 
 /// Removes the firewall rule that sharing the chat added (Windows only). Returns
 /// true when there was a rule and it is gone now, false when there was none.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(feature = "desktop")]
 pub async fn lan_rule_remove(app: AppHandle) -> Result<bool, String> {
     blocking(move || {
         #[cfg(windows)]
@@ -728,6 +768,7 @@ pub async fn lan_rule_remove(app: AppHandle) -> Result<bool, String> {
 }
 
 /// Ends the tunnel and every running remote script. Called when the app exits.
+#[cfg(feature = "desktop")]
 pub fn kill_all(app: &AppHandle) {
     stop_tunnel(app, false);
     let state = app.state::<AppState>();

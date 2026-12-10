@@ -1,7 +1,8 @@
 {
-  "_about": "cloudflared, Cloudflare's tunnel program, for the coming Cloudflare Tunnel feature (desktop only). VastDeck downloads the file for its system the first time it is needed and keeps it only when its SHA-256 matches. Update with: python3 tools/cloudflared_pin.py bump",
+  "_about": "cloudflared, Cloudflare's tunnel program, for the coming Cloudflare Tunnel feature. The desktop app downloads the file for its system the first time it is needed and keeps it only when its SHA-256 matches; the Android module carries its own build of the same release. Update with: python3 tools/cloudflared_pin.py bump",
   "version": "2026.12.0",
   "url": "https://github.com/cloudflare/cloudflared/releases/download/{version}/{name}",
+  "android": { "note": "Cloudflare publishes no Android build, so the Android module builds this tag from source (the Linux files cannot look up addresses on Android).", "commit": "735442ba3f83806cb7e9c350d94b1b3904de1638" },
   "files": {
     "windows-x86_64": { "name": "cloudflared-windows-amd64.exe", "size": 55584112, "sha256": "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba" },
     "windows-aarch64": { "name": "cloudflared-windows-amd64.exe", "size": 55584112, "sha256": "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba", "note": "no arm64 build; Windows runs the x64 one" },

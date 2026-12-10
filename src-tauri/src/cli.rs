@@ -1,0 +1,813 @@
+//! The Android command-line program behind the KernelSU WebUI module.
+//!
+//! The WebUI runs no Rust of its own: for each step it runs this program as root
+//! (KernelSU's ksu.exec / ksu.spawn) and reads JSON back. The program uses the same
+//! code as the desktop app. What a window would hold between steps lives in files
+//! in VastDeck's folder (/data/adb/vastdeck, readable by root only):
+//!
+//!   settings.json   the Vast API key
+//!   .ssh/           VastDeck's own SSH key and the hosts it has seen
+//!   vastdeck.log    the log (log.json: on/off and level)
+//!   jobs/<id>.pid   the ssh of a running instance script, so Cancel can stop it
+//!   tunnel.json     the tunnel that should be open; the keeper holds it open
+//!   tunnel.state    what the keeper reports back (see `keeper`)
+//!   keeper.pid      the keeper's process
+//!
+//! Usage:
+//!   vastdeck-cli call <command> [<arguments: JSON, base64>]   one step: one JSON
+//!       line back, {"ok": value} or {"err": "message"}
+//!   vastdeck-cli run <{host, port, script, id}: JSON, base64>  an instance script:
+//!       {"started":true}, then {"ev":"vd-out","p":{..}} lines, then
+//!       {"ev":"vd-done","p":{"id":..,"code":..}}
+//!   vastdeck-cli keeper     holds the tunnel open (started by tunnel_start, and at boot)
+//!   vastdeck-cli boot       run once at boot by the module's service.sh
+//!   vastdeck-cli version
+
+use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
+use crate::util::{base64_decode, cloudflared_version, gki_kmi, url_ok_to_open};
+use crate::basics::{local_http_ready, settings_set_key, settings_status};
+use crate::{api_key, build_label, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
+use host::{AppHandle, Inner};
+use serde_json::{json, Value};
+use std::future::Future;
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+const DEFAULT_HOME: &str = "/data/adb/vastdeck";
+const LOG_FILE: &str = "vastdeck.log";
+const LOG_MAX_BYTES: u64 = 1 << 20;
+
+pub mod host {
+    //! The command-line program's stand-in for Tauri's app handle (see host.rs).
+    use crate::AppState;
+    use serde::Serialize;
+    use std::any::Any;
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    pub struct Inner {
+        pub(super) state: AppState,
+        pub(super) home: PathBuf,
+        pub(super) bin: PathBuf,
+        /// Finished instance scripts (id, exit code), for `run` to wait on.
+        pub(super) done: Mutex<Vec<(String, i32)>>,
+        pub(super) done_cv: Condvar,
+        /// True for runs nobody reads (keeper, boot): events are not printed.
+        pub(super) quiet: bool,
+    }
+
+    #[derive(Clone)]
+    pub struct AppHandle(pub(super) Arc<Inner>);
+
+    impl AppHandle {
+        pub fn home(&self) -> &Path {
+            &self.0.home
+        }
+        pub fn bin_dir(&self) -> &Path {
+            &self.0.bin
+        }
+    }
+
+    pub trait Manager {
+        fn state<T: Any + Send + Sync>(&self) -> &T;
+    }
+
+    impl Manager for AppHandle {
+        fn state<T: Any + Send + Sync>(&self) -> &T {
+            (&self.0.state as &dyn Any).downcast_ref::<T>().expect("VastDeck keeps one AppState")
+        }
+    }
+
+    pub trait Emitter {
+        fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) -> Result<(), String>;
+    }
+
+    impl Emitter for AppHandle {
+        /// Events become JSON lines on standard output, which the WebUI reads.
+        fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) -> Result<(), String> {
+            if event == "vd-log" {
+                return Ok(()); // the WebUI reads the log from its file
+            }
+            let p = serde_json::to_value(&payload).map_err(|e| e.to_string())?;
+            if !self.0.quiet {
+                let mut out = std::io::stdout().lock();
+                let _ = writeln!(out, "{}", serde_json::json!({ "ev": event, "p": p }));
+                let _ = out.flush();
+            }
+            if event == "vd-done" {
+                let id = p["id"].as_str().unwrap_or("").to_string();
+                let code = p["code"].as_i64().unwrap_or(-1) as i32;
+                if let Ok(mut d) = self.0.done.lock() {
+                    d.push((id, code));
+                }
+                self.0.done_cv.notify_all();
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Runs an async command function to its end. They never wait on anything (the
+/// command-line `blocking` runs its work at once), so a simple loop is enough.
+fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::yield_now();
+    }
+}
+
+pub fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let cmd = args.get(1).cloned().unwrap_or_default();
+    let home = std::env::var_os("VASTDECK_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(DEFAULT_HOME));
+    let bin = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+    // The shared SSH code finds VastDeck's key and the module's own ssh through these.
+    std::env::set_var("VASTDECK_HOME", &home);
+    std::env::set_var("VASTDECK_BIN_DIR", &bin);
+    // HTTPS also trusts the phone's own certificate store (where Android keeps it).
+    if std::env::var_os("SSL_CERT_DIR").is_none() {
+        if let Some(d) = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"].iter().find(|d| Path::new(d).is_dir()) {
+            std::env::set_var("SSL_CERT_DIR", d);
+        }
+    }
+    if std::fs::create_dir_all(&home).is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700));
+    }
+    let lj: Value = std::fs::read_to_string(home.join("log.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let app = AppHandle(Arc::new(Inner {
+        state: AppState::new(lj["enabled"].as_bool().unwrap_or(true), lj["diagnostic"].as_bool().unwrap_or(false)),
+        home,
+        bin,
+        done: Mutex::new(Vec::new()),
+        done_cv: Condvar::new(),
+        quiet: cmd != "call" && cmd != "run",
+    }));
+    let code = match cmd.as_str() {
+        "call" => call(&app, args.get(2).map(String::as_str).unwrap_or(""), args.get(3).map(String::as_str)),
+        "run" => run(&app, args.get(2).map(String::as_str)),
+        "keeper" => keeper(&app),
+        "boot" => boot(&app),
+        "version" => {
+            println!("{}", build_label());
+            0
+        }
+        _ => {
+            eprintln!("usage: vastdeck-cli call <command> [<base64 JSON>] | run <base64 JSON> | keeper | boot | version");
+            2
+        }
+    };
+    std::process::exit(code);
+}
+
+fn decode_args(b64: Option<&str>) -> Result<Value, String> {
+    let Some(b) = b64.filter(|b| !b.is_empty()) else { return Ok(json!({})) };
+    let bytes = base64_decode(b).ok_or("The arguments are not valid base64.")?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("The arguments are not valid JSON: {e}"))?;
+    if v.is_object() {
+        Ok(v)
+    } else {
+        Err("The arguments must be a JSON object.".into())
+    }
+}
+
+fn arg_str(a: &Value, k: &str) -> Result<String, String> {
+    a[k].as_str().map(str::to_string).ok_or_else(|| format!("Missing argument: {k}"))
+}
+fn arg_u64(a: &Value, k: &str) -> Result<u64, String> {
+    a[k].as_u64().ok_or_else(|| format!("Missing or bad number: {k}"))
+}
+fn arg_u16(a: &Value, k: &str) -> Result<u16, String> {
+    arg_u64(a, k).and_then(|n| u16::try_from(n).map_err(|_| format!("Not a port number: {k}")))
+}
+
+fn to_json<T: serde::Serialize>(r: Result<T, String>) -> Result<Value, String> {
+    r.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// One step for the WebUI: always exactly one line of JSON on standard output.
+fn call(app: &AppHandle, name: &str, b64: Option<&str>) -> i32 {
+    let result = decode_args(b64).and_then(|a| {
+        if name != "app_info" {
+            gate(app)?;
+        }
+        dispatch(app, name, &a)
+    });
+    let line = match result {
+        Ok(v) => json!({ "ok": v }),
+        Err(e) => json!({ "err": e }),
+    };
+    println!("{line}");
+    0
+}
+
+/// The commands the window's app.js calls, by the same names and with the same
+/// arguments as the desktop app's (camelCase, as Tauri hands them over).
+fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
+    let h = || app.clone();
+    match name {
+        "app_info" => Ok(app_info(app)),
+        "detect_specs" => Ok(json!({ "cores": 0, "ram_gb": 0, "recommend_lite": false, "reason": "" })),
+        "close_guard" | "app_quit" => Ok(Value::Null),
+        "open_url" => open_url(app, &arg_str(a, "url")?).map(|_| Value::Null),
+        "local_http_ready" => to_json(block_on(local_http_ready(arg_u16(a, "port")?))),
+        "settings_status" => to_json(block_on(settings_status(h()))),
+        "settings_set_key" => to_json(block_on(settings_set_key(h(), arg_str(a, "key")?))),
+        "log_config" => log_config(app, a["enabled"].as_bool().unwrap_or(true), a["diagnostic"].as_bool().unwrap_or(false)),
+        "log_get" => Ok(json!(log_since(app, 0).0)),
+        "log_since" => {
+            let (lines, next) = log_since(app, a["from"].as_u64().unwrap_or(0));
+            Ok(json!({ "lines": lines, "next": next }))
+        }
+        "log_clear" => {
+            let _ = std::fs::write(app.home().join(LOG_FILE), "");
+            Ok(Value::Null)
+        }
+        "log_save" => log_save(app).map(Value::String),
+        "ssh_status" => to_json(block_on(ssh::ssh_status(h()))),
+        "ensure_key" => to_json(block_on(ssh::ensure_key(h()))),
+        "install_ssh" => to_json(block_on(ssh::install_ssh(h()))),
+        "ssh_forget" => to_json(block_on(ssh::ssh_forget(h(), arg_str(a, "host")?, arg_u16(a, "port")?))),
+        "ssh_test" => to_json(block_on(ssh::ssh_test(h(), arg_str(a, "host")?, arg_u16(a, "port")?))),
+        "remote_cancel" => Ok(json!(ssh::remote_cancel(h(), arg_str(a, "id")?))),
+        "remote_run" => Err("Instance scripts are run with `vastdeck-cli run`.".into()),
+        "tunnel_start" => tunnel_start(app, a),
+        "tunnel_stop" => {
+            tunnel_stop(app);
+            Ok(Value::Null)
+        }
+        "tunnel_status" => Ok(json!(tunnel_status(app))),
+        // No firewall rule to remove on Android.
+        "lan_rule_remove" => Ok(json!(false)),
+        "cloudflared_status" => Ok(cloudflared_status(app)),
+        "vast_user" => to_json(block_on(vast::vast_user(h()))),
+        "vast_instances" => to_json(block_on(vast::vast_instances(h()))),
+        "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),
+        "vast_search" => to_json(block_on(vast::vast_search(h(), a["filter"].clone()))),
+        "vast_gpu_names" => to_json(block_on(vast::vast_gpu_names(h()))),
+        "vast_gpu_info" => to_json(block_on(vast::vast_gpu_info(h(), arg_str(a, "name")?))),
+        "vast_create" => {
+            let disk = u32::try_from(arg_u64(a, "disk")?).map_err(|_| "Disk size is out of range.".to_string())?;
+            to_json(block_on(vast::vast_create(
+                h(),
+                arg_u64(a, "offerId")?,
+                disk,
+                arg_str(a, "image")?,
+                arg_str(a, "onstart")?,
+                a["env"].clone(),
+                arg_str(a, "label")?,
+            )))
+        }
+        "vast_set_state" => to_json(block_on(vast::vast_set_state(h(), arg_u64(a, "id")?, arg_str(a, "state")?))),
+        "vast_destroy" => to_json(block_on(vast::vast_destroy(h(), arg_u64(a, "id")?))),
+        "vast_add_key" => to_json(block_on(vast::vast_add_key(h(), arg_str(a, "pubkey")?))),
+        "vast_attach_key" => to_json(block_on(vast::vast_attach_key(h(), arg_u64(a, "id")?, arg_str(a, "pubkey")?))),
+        "model_search" => to_json(block_on(models::model_search(
+            h(),
+            arg_str(a, "query")?,
+            a["abliterated"].as_bool().unwrap_or(true),
+            a["sort"].as_str().map(str::to_string),
+        ))),
+        "model_files" => to_json(block_on(models::model_files(h(), arg_str(a, "repo")?))),
+        "model_check" => to_json(block_on(models::model_check(h(), arg_str(a, "repo")?, arg_str(a, "tag")?))),
+        "ollama_lookup" => to_json(block_on(models::ollama_lookup(h(), arg_str(a, "name")?))),
+        other => Err(format!("Unknown command: {other}")),
+    }
+}
+
+fn app_info(app: &AppHandle) -> Value {
+    let (supported, _) = match gate(app) {
+        Ok(()) => (true, ()),
+        Err(_) => (false, ()),
+    };
+    json!({
+        "name": "VastDeck",
+        "version": build_label(),
+        "edition": "Android",
+        "os": "android",
+        "supported": supported,
+        "unsupported": if supported { Value::Null } else { json!(UNSUPPORTED) },
+    })
+}
+
+// ---------- the gate: release builds run on supported kernels only ----------
+
+const UNSUPPORTED: &str = "VastDeck does not support this device.";
+
+#[cfg(feature = "gate")]
+fn gate(app: &AppHandle) -> Result<(), String> {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let kmi = gki_kmi(&release).ok_or(UNSUPPORTED)?;
+    let want = format!("vastdeck {kmi}");
+    let present = || std::fs::read_to_string("/proc/vastdeck").map(|s| s.trim() == want).unwrap_or(false);
+    if present() {
+        return Ok(());
+    }
+    let ko = app.bin_dir().join("..").join("kmi").join(&kmi).join("vastdeck.ko");
+    // A load that never finished (the phone restarted while loading) is not tried
+    // again until the module is installed anew, so it can never loop.
+    let marker = app.home().join(".kmi-loading");
+    if !ko.is_file() || marker.exists() {
+        return Err(UNSUPPORTED.into());
+    }
+    let _ = std::fs::write(&marker, &kmi);
+    let loaded = Command::new("insmod").arg(&ko).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = std::fs::remove_file(&marker);
+    log(app, false, format!("kernel check for {kmi}: {}", if loaded.map(|s| s.success()).unwrap_or(false) { "loaded" } else { "not loaded" }));
+    if present() {
+        Ok(())
+    } else {
+        Err(UNSUPPORTED.into())
+    }
+}
+
+#[cfg(not(feature = "gate"))]
+fn gate(_app: &AppHandle) -> Result<(), String> {
+    // Only release builds check the kernel. Use the KMI helper so builds without the
+    // check still compile it.
+    let _ = gki_kmi;
+    Ok(())
+}
+
+// ---------- small commands ----------
+
+fn open_url(app: &AppHandle, url: &str) -> Result<(), String> {
+    if !url_ok_to_open(url) {
+        return Err("Refusing to open that address.".into());
+    }
+    log(app, true, format!("open in browser: {url}"));
+    Command::new("am")
+        .args(["start", "--user", "current", "-a", "android.intent.action.VIEW", "-d", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Could not open the browser: {e}"))
+        .and_then(|s| if s.success() { Ok(()) } else { Err("Android did not open the browser.".into()) })
+}
+
+fn cloudflared_status(app: &AppHandle) -> Value {
+    let path = app.bin_dir().join("cloudflared");
+    let version = path.is_file().then(|| {
+        Command::new(&path).arg("--version").stdin(Stdio::null()).output().ok().and_then(|o| cloudflared_version(&String::from_utf8_lossy(&o.stdout)))
+    });
+    json!({
+        "installed": path.is_file(),
+        "path": path.is_file().then(|| path.to_string_lossy().to_string()),
+        "source": if path.is_file() { "module" } else { "none" },
+        "version": version.flatten(),
+        "supported": true,
+    })
+}
+
+// ---------- the log (a file, so every run and the WebUI share it) ----------
+
+pub fn append_log(app: &AppHandle, line: &str) {
+    let path = app.home().join(LOG_FILE);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{line}");
+    }
+    // Keep the file small: past 1 MB only the newest lines stay.
+    if std::fs::metadata(&path).map(|m| m.len() > LOG_MAX_BYTES).unwrap_or(false) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let lines: Vec<&str> = text.lines().collect();
+            let keep = lines[lines.len().saturating_sub(3000)..].join("\n");
+            let _ = std::fs::write(&path, keep + "\n");
+        }
+    }
+}
+
+/// Log lines from byte `from` on (from the start when the file got shorter, as
+/// after Clear), at most the newest 5000, and where the next read starts.
+fn log_since(app: &AppHandle, from: u64) -> (Vec<String>, u64) {
+    let path = app.home().join(LOG_FILE);
+    let Ok(mut f) = std::fs::File::open(&path) else { return (Vec::new(), 0) };
+    let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = if from > size { 0 } else { from };
+    let _ = f.seek(SeekFrom::Start(start));
+    let mut text = String::new();
+    let _ = f.read_to_string(&mut text);
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let skip = lines.len().saturating_sub(5000);
+    (lines[skip..].to_vec(), start + text.len() as u64)
+}
+
+fn log_config(app: &AppHandle, enabled: bool, diagnostic: bool) -> Result<Value, String> {
+    let _ = std::fs::write(app.home().join("log.json"), json!({ "enabled": enabled, "diagnostic": diagnostic }).to_string());
+    if let Ok(mut l) = app.0.state.log.lock() {
+        l.enabled = enabled;
+        l.diagnostic = diagnostic;
+    }
+    log(app, false, format!("logging on (level: {})", if diagnostic { "Diagnostic" } else { "Normal" }));
+    Ok(Value::Null)
+}
+
+/// Saves the log to /sdcard/Download, where it can be shared like any other file.
+fn log_save(app: &AppHandle) -> Result<String, String> {
+    let (lines, _) = log_since(app, 0);
+    let (y, m, d, h, mi, s) = utc_parts(epoch_secs());
+    let dir = Path::new("/sdcard/Download");
+    let path = dir.join(format!("vastdeck-log-{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}.txt"));
+    let head = format!(
+        "VastDeck {} (Android module) on {}\nSaved {y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC, {} lines\n\n",
+        build_label(),
+        std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim(),
+        lines.len()
+    );
+    std::fs::write(&path, head + &lines.join("\n") + "\n").map_err(|e| format!("Could not write the log file: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+// ---------- instance scripts, one run per script ----------
+
+fn run(app: &AppHandle, b64: Option<&str>) -> i32 {
+    let say_err = |e: String| {
+        println!("{}", json!({ "err": e }));
+        1
+    };
+    let a = match decode_args(b64) {
+        Ok(a) => a,
+        Err(e) => return say_err(e),
+    };
+    if let Err(e) = gate(app) {
+        return say_err(e);
+    }
+    let (host, port, script, id) = match (arg_str(&a, "host"), arg_u16(&a, "port"), arg_str(&a, "script"), arg_str(&a, "id")) {
+        (Ok(h), Ok(p), Ok(s), Ok(i)) => (h, p, s, i),
+        _ => return say_err("Missing host, port, script or id.".into()),
+    };
+    if let Err(e) = block_on(ssh::remote_run(app.clone(), host, port, script, id.clone())) {
+        return say_err(e);
+    }
+    println!("{}", json!({ "started": true }));
+    let _ = std::io::stdout().flush();
+    // Wait for the script's end; remote_run reports it as a vd-done event.
+    let inner = &app.0;
+    let mut done = inner.done.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if let Some(pos) = done.iter().position(|(i, _)| *i == id) {
+            return done.remove(pos).1.clamp(0, 255);
+        }
+        done = inner.done_cv.wait(done).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+fn job_file(app: &AppHandle, id: &str) -> Option<PathBuf> {
+    let ok = !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok.then(|| app.home().join("jobs").join(format!("{id}.pid")))
+}
+
+pub fn job_started(app: &AppHandle, id: &str, pid: u32) {
+    if let Some(f) = job_file(app, id) {
+        let _ = std::fs::create_dir_all(f.parent().unwrap_or(app.home()));
+        let _ = std::fs::write(f, pid.to_string());
+    }
+}
+
+pub fn job_ended(app: &AppHandle, id: &str) {
+    if let Some(f) = job_file(app, id) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+/// Stops the ssh of a script another run started. True when there was one.
+pub fn job_kill(app: &AppHandle, id: &str) -> bool {
+    let Some(f) = job_file(app, id) else { return false };
+    let pid = std::fs::read_to_string(&f).ok().and_then(|t| t.trim().parse::<i32>().ok());
+    let _ = std::fs::remove_file(&f);
+    match pid {
+        Some(p) if is_ssh(p) => kill(p),
+        _ => false,
+    }
+}
+
+fn alive(pid: i32) -> bool {
+    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+}
+
+fn kill(pid: i32) -> bool {
+    pid > 0 && unsafe { libc::kill(pid, libc::SIGKILL) } == 0
+}
+
+/// True when `pid` is still an ssh process (not a recycled number).
+fn is_ssh(pid: i32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|c| c.split(|b| *b == 0).next().map(|exe| exe.ends_with(b"ssh")).unwrap_or(false))
+        .unwrap_or(false)
+}
+
+fn read_pid(path: &Path) -> Option<i32> {
+    std::fs::read_to_string(path).ok().and_then(|t| t.trim().parse().ok())
+}
+
+// ---------- the tunnel and its keeper ----------
+//
+// On Android the window comes and goes, so the tunnel is held by a separate root
+// process, the keeper. tunnel_start writes the wanted tunnel to tunnel.json and
+// waits for the keeper's answer in tunnel.state; tunnel_stop removes tunnel.json.
+// The keeper opens ssh, notes how it went, and when an open tunnel drops (bad
+// signal, the phone waking up) opens it again, also after a reboot. A tunnel whose
+// first try fails is reported and given up, like on the desktop. When the instance
+// is no longer running, the keeper stops trying.
+
+fn write_json(path: &Path, v: &Value) {
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, v.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn tunnel_start(app: &AppHandle, a: &Value) -> Result<Value, String> {
+    let gen = now_ms();
+    let want = json!({
+        "gen": gen,
+        "host": arg_str(a, "host")?,
+        "port": arg_u16(a, "port")?,
+        "ollamaPort": arg_u16(a, "ollamaPort")?,
+        "chatPort": arg_u16(a, "chatPort")?,
+        "localChatPort": arg_u16(a, "localChatPort")?,
+        "localApiPort": arg_u16(a, "localApiPort")?,
+        "lan": a["lan"].as_bool().unwrap_or(false),
+        "instanceId": a["instanceId"].as_u64().unwrap_or(0),
+        "upOnce": false,
+    });
+    write_json(&app.home().join("tunnel.json"), &want);
+    ensure_keeper(app)?;
+    let deadline = Instant::now() + Duration::from_secs(70);
+    let mut restarted = false;
+    while Instant::now() < deadline {
+        if let Some(st) = read_json(&app.home().join("tunnel.state")).filter(|s| s["gen"].as_u64() == Some(gen)) {
+            match st["state"].as_str() {
+                Some("up") => {
+                    return serde_json::to_value(TunnelInfo {
+                        local_api: st["localApi"].as_u64().unwrap_or(0) as u16,
+                        local_chat: st["localChat"].as_u64().unwrap_or(0) as u16,
+                        shared: st["shared"].as_bool().unwrap_or(false),
+                        lan_ip: st["lanIp"].as_str().map(str::to_string),
+                        share_note: None,
+                    })
+                    .map_err(|e| e.to_string())
+                }
+                Some("error") => return Err(st["msg"].as_str().unwrap_or("The tunnel could not be opened.").to_string()),
+                _ => {}
+            }
+        }
+        if !keeper_alive(app) && !restarted {
+            restarted = true;
+            ensure_keeper(app)?;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Err("The tunnel did not come up within a minute. Check the internet connection and that the instance is running.".into())
+}
+
+fn tunnel_stop(app: &AppHandle) {
+    let _ = std::fs::remove_file(app.home().join("tunnel.json"));
+    // The keeper notices within half a second; make sure ssh is gone either way.
+    for _ in 0..20 {
+        if !read_pid(&app.home().join("tunnel.pid")).map(alive).unwrap_or(false) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    if let Some(p) = read_pid(&app.home().join("tunnel.pid")).filter(|p| is_ssh(*p)) {
+        kill(p);
+    }
+    log(app, false, "tunnel closed");
+}
+
+fn tunnel_status(app: &AppHandle) -> bool {
+    let wanted = app.home().join("tunnel.json").exists();
+    let up = read_json(&app.home().join("tunnel.state")).map(|s| s["state"] == "up").unwrap_or(false);
+    let ssh_alive = read_pid(&app.home().join("tunnel.pid")).map(|p| alive(p) && is_ssh(p)).unwrap_or(false);
+    wanted && up && ssh_alive
+}
+
+fn keeper_alive(app: &AppHandle) -> bool {
+    read_pid(&app.home().join("keeper.pid"))
+        .filter(|p| alive(*p))
+        .map(|p| {
+            // Our own program, not a recycled process number.
+            std::fs::read(format!("/proc/{p}/cmdline")).map(|c| c.windows(6).any(|w| w == b"keeper")).unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+fn ensure_keeper(app: &AppHandle) -> Result<(), String> {
+    if keeper_alive(app) {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("Could not find VastDeck's program: {e}"))?;
+    // Detached: no shared input or output, its own process group, so the WebUI's
+    // call returns at once and the keeper outlives it.
+    Command::new(exe)
+        .arg("keeper")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Could not start the tunnel keeper: {e}"))?;
+    for _ in 0..20 {
+        if keeper_alive(app) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("The tunnel keeper did not start.".into())
+}
+
+/// Opens ssh for the wanted tunnel and waits until its local chat port answers.
+fn open_tunnel(app: &AppHandle, w: &Value) -> Result<(Child, Value), String> {
+    let host = w["host"].as_str().unwrap_or("").to_string();
+    let port = w["port"].as_u64().unwrap_or(0) as u16;
+    let (ollama, chat) = (w["ollamaPort"].as_u64().unwrap_or(0) as u16, w["chatPort"].as_u64().unwrap_or(0) as u16);
+    let lan = w["lan"].as_bool().unwrap_or(false);
+    if ollama == 0 || chat == 0 {
+        return Err("A port number is missing.".into());
+    }
+    let tail = base_args(app, &host, port)?;
+    let bin = ssh_bin()?;
+    let want_api = w["localApiPort"].as_u64().unwrap_or(11434) as u16;
+    let want_chat = w["localChatPort"].as_u64().unwrap_or(8080) as u16;
+    let local_api = free_port(want_api, 0, false).ok_or_else(|| format!("No free port near {want_api} on this phone for the model API."))?;
+    let local_chat = free_port(want_chat, local_api, lan).ok_or_else(|| format!("No free port near {want_chat} on this phone for the chat."))?;
+    let chat_bind = if lan { format!("0.0.0.0:{local_chat}") } else { local_chat.to_string() };
+    let mut args: Vec<String> = vec![
+        "-N".into(),
+        "-o".into(),
+        "ExitOnForwardFailure=yes".into(),
+        "-L".into(),
+        format!("{local_api}:127.0.0.1:{ollama}"),
+        "-L".into(),
+        format!("{chat_bind}:127.0.0.1:{chat}"),
+    ];
+    args.extend(tail);
+    let err_path = app.home().join("tunnel.err");
+    let err_file = std::fs::File::create(&err_path).map_err(|e| format!("Could not write {}: {e}", err_path.display()))?;
+    let mut child = Command::new(bin)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(err_file))
+        .spawn()
+        .map_err(|e| format!("Could not run ssh: {e}"))?;
+    let _ = std::fs::write(app.home().join("tunnel.pid"), child.id().to_string());
+    let addr = SocketAddr::from(([127, 0, 0, 1], local_chat));
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        if let Ok(Some(_)) = child.try_wait() {
+            let last = std::fs::File::open(&err_path)
+                .ok()
+                .and_then(|f| std::io::BufReader::new(f).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).last())
+                .unwrap_or_else(|| "no answer".into());
+            return Err(format!("The tunnel could not be opened: {last}"));
+        }
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+            break;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The tunnel did not come up within 45 seconds.".into());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let ip = if lan { lan_ip() } else { None };
+    log(app, false, format!("tunnel open: localhost:{local_api} -> Ollama {ollama}, localhost:{local_chat} -> chat {chat}{}", if lan { " (shared with the local network)" } else { "" }));
+    Ok((child, json!({ "localApi": local_api, "localChat": local_chat, "shared": lan, "lanIp": ip })))
+}
+
+/// Waits before the next try: 3 s, then doubling up to a minute.
+fn backoff(fails: u32) -> Duration {
+    Duration::from_secs((3u64 << fails.min(5).saturating_sub(1)).min(60))
+}
+
+fn keeper(app: &AppHandle) -> i32 {
+    if keeper_alive(app) {
+        return 0; // one keeper at a time
+    }
+    let home = app.home().to_path_buf();
+    let _ = std::fs::write(home.join("keeper.pid"), std::process::id().to_string());
+    // Last in line when Android runs short of memory.
+    let _ = std::fs::write("/proc/self/oom_score_adj", "-800");
+    let state_path = home.join("tunnel.state");
+    let mut current: Option<(u64, Child)> = None;
+    let (mut fails, mut next_try, mut idle) = (0u32, Instant::now(), 0u32);
+    loop {
+        let want = read_json(&home.join("tunnel.json"));
+        let Some(w) = want else {
+            // Nothing wanted: close and leave (tunnel_start starts a new keeper).
+            if let Some((_, mut c)) = current.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+                write_json(&state_path, &json!({ "gen": 0, "state": "closed" }));
+            }
+            idle += 1;
+            if idle > 4 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        idle = 0;
+        let gen = w["gen"].as_u64().unwrap_or(0);
+        let up_once = w["upOnce"].as_bool().unwrap_or(false);
+        // Still holding the wanted tunnel?
+        let dropped = match current.as_mut() {
+            Some((g, c)) if *g == gen => !matches!(c.try_wait(), Ok(None)),
+            Some(_) => true,
+            None => true,
+        };
+        if dropped && Instant::now() >= next_try {
+            if let Some((g, mut c)) = current.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+                if g == gen {
+                    log(app, false, "the tunnel dropped; reconnecting");
+                    write_json(&state_path, &json!({ "gen": gen, "state": "reconnecting", "msg": "The tunnel dropped. Reconnecting…" }));
+                }
+            }
+            match open_tunnel(app, &w) {
+                Ok((child, info)) => {
+                    fails = 0;
+                    let mut st = info;
+                    st["gen"] = json!(gen);
+                    st["state"] = json!("up");
+                    write_json(&state_path, &st);
+                    if !up_once {
+                        let mut w2 = w.clone();
+                        w2["upOnce"] = json!(true);
+                        // Only when tunnel_start has not asked for another one meanwhile.
+                        if read_json(&home.join("tunnel.json")).map(|n| n["gen"].as_u64() == Some(gen)).unwrap_or(false) {
+                            write_json(&home.join("tunnel.json"), &w2);
+                        }
+                    }
+                    current = Some((gen, child));
+                }
+                Err(e) => {
+                    fails += 1;
+                    if !up_once {
+                        // Never opened: report it and give up, as on the desktop.
+                        write_json(&state_path, &json!({ "gen": gen, "state": "error", "msg": e }));
+                        if read_json(&home.join("tunnel.json")).map(|n| n["gen"].as_u64() == Some(gen)).unwrap_or(false) {
+                            let _ = std::fs::remove_file(home.join("tunnel.json"));
+                        }
+                        continue;
+                    }
+                    write_json(&state_path, &json!({ "gen": gen, "state": "reconnecting", "msg": e }));
+                    next_try = Instant::now() + backoff(fails);
+                    // Do not keep reconnecting to an instance that was stopped or destroyed.
+                    let id = w["instanceId"].as_u64().unwrap_or(0);
+                    if fails >= 2 && id > 0 && api_key(app).is_ok() {
+                        let still = block_on(vast::vast_instance(app.clone(), id));
+                        let running = match &still {
+                            Ok(Value::Null) => Some(false),
+                            Ok(v) => Some(v["status"] == "running"),
+                            Err(_) => None, // no answer from Vast: keep trying
+                        };
+                        if running == Some(false) {
+                            log(app, false, format!("instance {id} is no longer running; the tunnel stays closed"));
+                            write_json(&state_path, &json!({ "gen": gen, "state": "stopped", "msg": "The instance is no longer running." }));
+                            let _ = std::fs::remove_file(home.join("tunnel.json"));
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let _ = std::fs::remove_file(home.join("keeper.pid"));
+    0
+}
+
+/// Run once at boot (service.sh): load the kernel check, then reopen a tunnel that
+/// was open before the restart.
+fn boot(app: &AppHandle) -> i32 {
+    if gate(app).is_err() {
+        return 0;
+    }
+    if app.home().join("tunnel.json").exists() {
+        let _ = ensure_keeper(app);
+    }
+    0
+}

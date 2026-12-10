@@ -9,7 +9,7 @@ use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::Duration;
-use tauri::AppHandle;
+use crate::host::AppHandle;
 
 const HOST: &str = "https://console.vast.ai";
 
@@ -104,13 +104,19 @@ fn request(
             }
         };
         let status = resp.status();
-        let code = status.as_u16();
+        let mut code = status.as_u16();
         if (code == 429 || code >= 500) && attempt < tries {
             std::thread::sleep(Duration::from_millis(2000 * attempt as u64));
             continue;
         }
         let text = resp.text().unwrap_or_default();
         let value: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text }));
+        // Vast answers a wrong or revoked key with 404 and "auth_error". Read as a
+        // 404, it would look like "this instance no longer exists" and VastDeck
+        // would stop following an instance that still bills. It is a key problem.
+        if value["error"].as_str() == Some("auth_error") {
+            code = 401;
+        }
         if !status.is_success() || value["success"] == json!(false) {
             let msg = value["msg"]
                 .as_str()
@@ -126,7 +132,7 @@ fn request(
                 429 => " (too many requests, wait a few seconds)",
                 _ => "",
             };
-            log(app, false, format!("vast api error {status} on {method} {path}: {msg}"));
+            log(app, false, format!("vast api error {code} on {method} {path}: {msg}"));
             return Err(format!("Vast.ai answered {code}: {msg}{hint}"));
         }
         return Ok(value);
@@ -139,7 +145,7 @@ fn is_status(err: &str, code: u16) -> bool {
 
 /// The account's credit in dollars (None when Vast does not report it). Nothing
 /// else from the account record leaves this function.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_user(app: AppHandle) -> Result<Value, String> {
     blocking(move || {
         let v = call(&app, "GET", "/users/current", &[], None, true)?;
@@ -149,47 +155,37 @@ pub async fn vast_user(app: AppHandle) -> Result<Value, String> {
 }
 
 fn list_all(app: &AppHandle) -> Result<Vec<Value>, String> {
-    // The v1 list is paginated; the old v0 list is deprecated but kept as a fallback.
+    // The v1 list, page by page (the old v0 list is gone: it answers 410).
     let mut rows: Vec<Value> = Vec::new();
     let mut after: Option<String> = None;
-    let v1 = (|| -> Result<(), String> {
-        for _ in 0..40 {
-            let mut q = vec![
-                ("select_filters", "{}".to_string()),
-                ("order_by", r#"[{"col":"id","dir":"asc"}]"#.to_string()),
-                ("limit", "25".to_string()),
-            ];
-            if let Some(t) = &after {
-                q.push(("after_token", t.clone()));
-            }
-            let v = call(app, "GET", "/api/v1/instances/", &q, None, true)?;
-            if let Some(a) = v["instances"].as_array() {
-                rows.extend(a.iter().cloned());
-            }
-            after = match &v["next_token"] {
-                Value::String(s) if !s.is_empty() => Some(s.clone()),
-                Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            };
-            if after.is_none() {
-                break;
-            }
+    for _ in 0..40 {
+        let mut q = vec![
+            ("select_filters", "{}".to_string()),
+            ("order_by", r#"[{"col":"id","dir":"asc"}]"#.to_string()),
+            ("limit", "25".to_string()),
+        ];
+        if let Some(t) = &after {
+            q.push(("after_token", t.clone()));
         }
-        Ok(())
-    })();
-    match v1 {
-        Ok(()) => Ok(rows),
-        Err(e) if is_status(&e, 401) || is_status(&e, 403) || e.starts_with("Could not reach") || e.starts_with("No Vast API key") => Err(e),
-        Err(_) => {
-            let v = call(app, "GET", "/instances/", &[("owner", "me".to_string())], None, true)?;
-            Ok(v["instances"].as_array().cloned().unwrap_or_default())
+        let v = call(app, "GET", "/api/v1/instances/", &q, None, true)?;
+        if let Some(a) = v["instances"].as_array() {
+            rows.extend(a.iter().cloned());
+        }
+        after = match &v["next_token"] {
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        };
+        if after.is_none() {
+            break;
         }
     }
+    Ok(rows)
 }
 
 /// Lists the account's instances (a short summary of each). Also used to check
 /// that the API key works.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_instances(app: AppHandle) -> Result<Value, String> {
     blocking(move || {
         let rows = list_all(&app)?;
@@ -199,7 +195,7 @@ pub async fn vast_instances(app: AppHandle) -> Result<Value, String> {
 }
 
 /// One instance, or null when it no longer exists on the account.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_instance(app: AppHandle, id: u64) -> Result<Value, String> {
     blocking(move || match call(&app, "GET", &format!("/instances/{id}/"), &[("owner", "me".to_string())], None, true) {
         Ok(v) if v["instances"].is_object() => Ok(instance_summary(&v["instances"])),
@@ -255,7 +251,7 @@ fn search_offers(app: &AppHandle, body: &Value, public: bool) -> Result<Vec<Valu
 /// Searches on-demand offers, with the filters chosen in the window (see
 /// util::offer_query for the fields). Returns a short summary of each offer, in
 /// the order asked for.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String> {
     blocking(move || {
         let body = offer_query(&filter)?;
@@ -268,7 +264,7 @@ pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String>
 }
 
 /// Every GPU model name Vast knows, for the "Other GPU" list. Public: no key needed.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_gpu_names(app: AppHandle) -> Result<Value, String> {
     blocking(move || {
         let v = call_public(&app, "GET", "/gpu_names/unique/", &[], None)?;
@@ -286,7 +282,7 @@ pub async fn vast_gpu_names(app: AppHandle) -> Result<Value, String> {
 /// What VastDeck needs to know about one GPU model before offering it: the memory
 /// of one card and the cheapest price it rents for right now. Taken from the
 /// cheapest current offer; null when nobody offers that model at the moment.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_gpu_info(app: AppHandle, name: String) -> Result<Value, String> {
     blocking(move || {
         let mut body = offer_query(&json!({ "gpuNames": [name], "disk": 10, "direct": false }))?;
@@ -302,7 +298,7 @@ pub async fn vast_gpu_info(app: AppHandle, name: String) -> Result<Value, String
 
 /// Rents an offer. Returns the new instance id. This is the call that starts billing,
 /// so it is sent exactly once (never retried).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_create(
     app: AppHandle,
     offer_id: u64,
@@ -339,7 +335,7 @@ pub async fn vast_create(
 }
 
 /// state is "running" or "stopped".
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_set_state(app: AppHandle, id: u64, state: String) -> Result<(), String> {
     blocking(move || {
         if state != "running" && state != "stopped" {
@@ -353,7 +349,7 @@ pub async fn vast_set_state(app: AppHandle, id: u64, state: String) -> Result<()
 }
 
 /// Destroys an instance. "Not found" counts as done: it is already gone.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_destroy(app: AppHandle, id: u64) -> Result<(), String> {
     blocking(move || {
         match call(&app, "DELETE", &format!("/instances/{id}/"), &[], Some(json!({})), true) {
@@ -368,7 +364,7 @@ pub async fn vast_destroy(app: AppHandle, id: u64) -> Result<(), String> {
 }
 
 /// Adds this PC's public SSH key to the Vast account. "Already exists" is fine.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_add_key(app: AppHandle, pubkey: String) -> Result<String, String> {
     blocking(move || {
         let pubkey = pubkey.trim().to_string();
@@ -390,7 +386,7 @@ pub async fn vast_add_key(app: AppHandle, pubkey: String) -> Result<String, Stri
 }
 
 /// Attaches the public key to one instance (covers instances created before the key).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_attach_key(app: AppHandle, id: u64, pubkey: String) -> Result<(), String> {
     blocking(move || {
         call(&app, "POST", &format!("/instances/{id}/ssh/"), &[], Some(json!({ "ssh_key": pubkey.trim() })), false)?;

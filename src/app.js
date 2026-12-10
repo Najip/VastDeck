@@ -455,6 +455,16 @@ const conn = Object.assign({}, CONN0, {ollamaPort:11434, chatPort:8080, localCha
 conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
 let credit = null, hasKey = false, account = [];
 const lanOn = () => !!store.get("vd.lan", false);
+// The device VastDeck runs on, in messages: the Android module runs on a phone.
+const dev = () => os === "android" ? "phone" : "PC";
+// Static texts in the page say "this PC"; on Android they are changed once.
+function deviceWords(){
+  if(os !== "android") return;
+  const fix = t => t.replace(/\bthis PC\b/g, "this phone").replace(/\bThis PC\b/g, "This phone");
+  const walk = n => { if(n.nodeType === 3) n.nodeValue = fix(n.nodeValue); else n.childNodes.forEach(walk); };
+  walk(document.body);
+  document.querySelectorAll("[placeholder]").forEach(e => { e.placeholder = fix(e.placeholder); });
+}
 
 function saveConn(){ store.set("vd.conn", conn); renderConn(); }
 function clearConn(){ Object.assign(conn, CONN0, {addrs:[], ollamaPort:11434, chatPort:8080}); saveConn(); }
@@ -487,10 +497,10 @@ function tunnelText(up){
 function renderLan(){
   const on = lanOn(), t = $("txt-lan"); $("opt-lan").checked = on; t.hidden = !on;
   t.textContent = !on ? "" :
-    "While the tunnel is open, phones and PCs on the same Wi-Fi or LAN can open the chat at http://" + (conn.shared && conn.lanIp ? conn.lanIp : "this PC's address") + ":" + chatPortNow() +
-    ". Only the chat is shared. It asks for its own login, and the first account made in it is its administrator, so make yours before you share. The model API stays on this PC only. " +
+    "While the tunnel is open, phones and PCs on the same Wi-Fi or LAN can open the chat at http://" + (conn.shared && conn.lanIp ? conn.lanIp : "this " + dev() + "'s address") + ":" + chatPortNow() +
+    ". Only the chat is shared. It asks for its own login, and the first account made in it is its administrator, so make yours before you share. The model API stays on this " + dev() + " only. " +
     (os === "windows" ? "VastDeck adds one Windows Firewall rule for that port, for your local network only (Windows asks for permission), and removes it when you switch this off."
-                      : "If this PC runs a firewall, allow that port in it.");
+                      : "If this " + dev() + " runs a firewall, allow that port in it.");
 }
 let guardOn = null;
 function renderConn(){
@@ -532,7 +542,7 @@ async function refreshPc(){
     const st = await inv("ssh_status");
     pubkey = st.pubkey || "";
     dot("dot-ssh", st.ssh ? "ok" : "bad");
-    $("txt-ssh").textContent = st.ssh ? "OpenSSH is installed" : "OpenSSH is not installed on this PC";
+    $("txt-ssh").textContent = st.ssh ? "OpenSSH is installed" : "OpenSSH is not installed on this " + dev();
     $("btn-ssh-install").hidden = !!st.ssh;
     dot("dot-key", pubkey ? "ok" : (st.ssh ? "wait" : ""));
     $("txt-key").textContent = pubkey ? "SSH key ready (made for VastDeck)" : "No VastDeck SSH key yet";
@@ -734,7 +744,7 @@ async function rentAndLaunch(offer){
   if(!p) throw "Your model, GPU or options changed. Press Find offers again.";
   if(conn.id) throw "You already have instance #" + conn.id + ". Destroy it first, or press Provision & launch to continue with it.";
   const pk = await ensurePc();
-  act("Adding this PC's public key to your Vast account…", "step");
+  act("Adding this " + dev() + "'s public key to your Vast account…", "step");
   await inv("vast_add_key", {pubkey: pk});
   checkCancel();
   act("Renting " + (offer.num_gpus > 1 ? offer.num_gpus + "× " : "") + (offer.gpu_name || "the GPU") + " at $" + Number(offer.dph_total || 0).toFixed(3) + "/hr…", "step");
@@ -823,7 +833,7 @@ async function waitSsh(){
       err = msg(e); checkCancel(); hintFor(err);
       if(/permission denied/i.test(err) && conn.id && pubkey && !attached){
         attached = true; await attachKey();
-        actProgress("This PC's key was not on the instance yet. Added it; trying again…");
+        actProgress("This " + dev() + "'s key was not on the instance yet. Added it; trying again…");
       }else{
         if(/host key verification|identification has changed/i.test(err)){ try{ await inv("ssh_forget", {host: a.host, port: a.port}); }catch(e2){} }
         actProgress("Not reachable yet (" + err.slice(0, 90) + "), trying again…");
@@ -833,8 +843,8 @@ async function waitSsh(){
   }
   let hint = "";
   if(/permission denied/i.test(err)) hint = conn.id
-    ? " The instance does not accept this PC's key."
-    : " For an instance rented by hand, add this PC's key first: Copy public key (step 2), then follow steps A1 and A6 on the Manual tab.";
+    ? " The instance does not accept this " + dev() + "'s key."
+    : " For an instance rented by hand, add this " + dev() + "'s key first: Copy public key (step 2), then follow steps A1 and A6 on the Manual tab.";
   throw "SSH did not come up: " + err + "." + hint;
 }
 
@@ -952,17 +962,19 @@ function updateScript(){
   ].join("\n");
 }
 let keeperBusy = false, keeperFails = 0;
+// instanceId: the Android tunnel keeper uses it to stop reconnecting to an
+// instance that was stopped or destroyed (the desktop ignores it).
 const tunnelArgs = (chatPort, apiPort) => ({host: conn.host, port: conn.port, ollamaPort: conn.ollamaPort, chatPort: conn.chatPort,
-                                            localChatPort: chatPort, localApiPort: apiPort, lan: lanOn()});
+                                            localChatPort: chatPort, localApiPort: apiPort, lan: lanOn(), instanceId: conn.id || 0});
 // Tells what the "other devices" switch came to after the tunnel opened. The
 // backend adds the firewall rule first and shares the port only when that worked.
 function lanReport(info){
   if(!lanOn()) return;
   const port = info.local_chat;
-  if(!info.shared) act("The chat is not shared with your network: " + (info.share_note || "the port could not be opened to the network.") + " It still works on this PC. Switch the sharing off and on to try again.", "err");
+  if(!info.shared) act("The chat is not shared with your network: " + (info.share_note || "the port could not be opened to the network.") + " It still works on this " + dev() + ". Switch the sharing off and on to try again.", "err");
   else act(info.lan_ip
     ? "Other devices on your network can open the chat at http://" + info.lan_ip + ":" + port + " (it asks for its own login)."
-    : "The chat is shared with your network, but this PC's network address could not be found. Look it up in your network settings and add :" + port + ".", "good");
+    : "The chat is shared with your network, but this " + dev() + "'s network address could not be found. Look it up in your network settings and add :" + port + ".", "good");
 }
 // Windows only: takes away the firewall rule that sharing added (asks for permission).
 async function removeLanRule(){
@@ -978,8 +990,8 @@ async function openTunnel(){
   const info = await inv("tunnel_start", tunnelArgs(conn.localChat, 11434));
   conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; conn.wantTunnel = true; keeperFails = 0; saveConn();
   let extra = "";
-  if(info.local_chat !== conn.localChat) extra += " Port " + conn.localChat + " is in use on this PC, so the chat uses " + info.local_chat + ".";
-  if(info.local_api !== 11434) extra += " Port 11434 is in use on this PC (another Ollama?), so the model API uses " + info.local_api + ".";
+  if(info.local_chat !== conn.localChat) extra += " Port " + conn.localChat + " is in use on this " + dev() + ", so the chat uses " + info.local_chat + ".";
+  if(info.local_api !== 11434) extra += " Port 11434 is in use on this " + dev() + " (another Ollama?), so the model API uses " + info.local_api + ".";
   act("Tunnel open: chat at http://localhost:" + info.local_chat + ", model API at http://localhost:" + info.local_api + "." + extra, "good");
   lanReport(info);
   pollTunnel();
@@ -1410,6 +1422,11 @@ function wire(){
   if(inApp) pushLog();
 }
 
+function showUnsupported(text){
+  const bar = el("div", "banner warnbar"); bar.appendChild(el("span", null, text));
+  $("advisory-slot").appendChild(bar);
+  ["btn-launch","btn-offers","btn-api-save"].forEach(id => { $(id).disabled = true; });
+}
 function showAdvisory(s){
   const bar = document.createElement("div"); bar.className = "banner";
   const txt = document.createElement("span"); txt.style.flex = "1";
@@ -1443,11 +1460,14 @@ async function init(){
   });
   T.event.listen("vd-done", e => { const w = waiters[e.payload.id]; if(w){ delete waiters[e.payload.id]; w(e.payload.code); } });
   T.event.listen("vd-close-asked", showQuit);
+  // Earlier log lines first; a failure here (a refused device) must not stop the rest.
+  try{ (await inv("log_get")).forEach(l => appendLine($("log-out"), l)); }catch(e){}
   try{
-    (await inv("log_get")).forEach(l => appendLine($("log-out"), l));
     const info = await inv("app_info"); os = info.os || "";
     $("edtag").textContent = info.edition + " edition · v" + info.version;
-    guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); renderLan();
+    guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); renderLan(); deviceWords();
+    // A release build of the Android module only runs on supported kernels.
+    if(info.supported === false) showUnsupported(info.unsupported || "VastDeck does not support this device.");
     if (info.edition === "Full") {
       const specs = await inv("detect_specs");
       if (specs && specs.recommend_lite) showAdvisory(specs);

@@ -1,0 +1,6 @@
+/* Only in the Android module: keep the page clear of the status and navigation bars
+   (the manager's /internal/insets.css sets these; older managers fall back to 0). */
+:root{--vd-top:var(--safe-area-inset-top,0px);--vd-bottom:var(--window-inset-bottom,0px)}
+body{padding-top:var(--vd-top);padding-bottom:var(--vd-bottom)}
+.toast{bottom:calc(22px + var(--vd-bottom))}
+.modal{padding-top:var(--vd-top);padding-bottom:var(--vd-bottom)}
