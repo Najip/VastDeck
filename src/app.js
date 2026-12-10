@@ -535,7 +535,9 @@ function readPorts(){
 }
 
 // ---------------------------------------------------------------- Deck: this PC and the account
-let pubkey = "", os = "";
+// os: the system this build of VastDeck is made for, as the app reports it (app_info).
+// Outside the app there is no build to ask, so nothing waits for it there.
+let pubkey = "", os = "", osReady = !inApp;
 async function refreshPc(){
   if(!inApp){ $("txt-ssh").textContent = "OpenSSH: checked inside the app"; $("txt-key").textContent = "SSH key: checked inside the app"; return; }
   try{
@@ -1127,13 +1129,11 @@ function wireSshLine(inputId, noteId){
 // command cannot be copied until it is there.
 let guideDirty = true;
 const guide = {view: store.get("vd.guide.view", "all"), done: store.get("vd.guide.done", {})};
-// The system the guide is written for: the app's own (from app_info), otherwise
-// the one this browser runs on. Each system gets its own terminal's commands.
-function guideOs(){
-  if(os) return os;
-  const ua = navigator.userAgent || "";
-  return /Android/i.test(ua) ? "android" : /Windows/i.test(ua) ? "windows" : /Mac OS X|Macintosh/i.test(ua) ? "macos" : "linux";
-}
+// The system the guide is written for: the one this build is made for (the app
+// reports the system it was compiled for), so the Windows build always gets
+// PowerShell and the Android module Termux. Nothing is guessed from the browser; a
+// page opened outside the app shows the general text.
+const guideOs = () => os;
 // Text that differs per system (see manual.js): the system's own entry, then
 // "unix" for everything but Windows, then "other".
 function osText(x){
@@ -1183,6 +1183,7 @@ const stepShown = s => (!s.stack || s.stack === mplan.s) && forOs(s) &&
   (guide.view === "all" || (guide.view === "instance" && s.when !== "once") || (guide.view === "session" && s.when === "session"));
 let guideSig = "";
 function renderGuide(){
+  if(!osReady) return;  // drawn once the app has said which system it is built for
   guideDirty = false;
   const vals = guideValues(), root = $("steps");
   // Nothing that the guide shows has changed: leave it (and any focus in it) alone.
@@ -1244,6 +1245,7 @@ function renderGuide(){
       k => { guide.view = k; store.set("vd.guide.view", k); renderGuide(); });
 }
 function renderFixes(){
+  if(!osReady) return;
   const f = $("in-fix").value.trim().toLowerCase(), box = $("fixes"), vals = guideValues(); box.innerHTML = "";
   GUIDE_FIXES.filter(x => forOs(x) && (!f || (x.err + " " + x.when + " " + osText(x.fix)).toLowerCase().includes(f))).forEach(x => {
     const row = box.appendChild(el("div", "fix")), th = row.appendChild(el("div", "ferr", x.err));
@@ -1463,7 +1465,7 @@ async function init(){
   // Earlier log lines first; a failure here (a refused device) must not stop the rest.
   try{ (await inv("log_get")).forEach(l => appendLine($("log-out"), l)); }catch(e){}
   try{
-    const info = await inv("app_info"); os = info.os || "";
+    const info = await inv("app_info"); os = info.os || ""; osReady = true;
     $("edtag").textContent = info.edition + " edition · v" + info.version;
     guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); renderLan(); deviceWords();
     // A release build of the Android module only runs on supported kernels.
@@ -1472,7 +1474,10 @@ async function init(){
       const specs = await inv("detect_specs");
       if (specs && specs.recommend_lite) showAdvisory(specs);
     }
-  } catch (e) { /* not in app context */ }
+  } catch (e) {
+    // Not in the app, or it did not answer: show the guide with its general text.
+    if(!osReady){ osReady = true; guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); }
+  }
   // Pick up where the last session left off: this PC, instance status, then the tunnel.
   // Not awaited: a slow or unreachable Vast must not hold up the rest of the start.
   setInterval(pollTunnel, 10000);

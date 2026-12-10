@@ -15,8 +15,8 @@ const mock = fs.readFileSync(__dirname + '/mock.js', 'utf8');
 let failed = 0;
 const ok = (c, m) => { if(c) console.log('   ok  ' + m); else { failed++; console.log('   FAIL ' + m); } };
 
-async function open(browser, scen, storage){
-  const ctx = await browser.newContext({ viewport: {width: 1040, height: 900} });
+async function open(browser, scen, storage, ctxOpts){
+  const ctx = await browser.newContext(Object.assign({ viewport: {width: 1040, height: 900} }, ctxOpts || {}));
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
@@ -260,11 +260,14 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
 
   console.log('J. outside the app (plain browser)');
   {
-    const t = await open(browser, null);
+    // A Windows browser: the guide must still not guess the system from it.
+    const t = await open(browser, null, null, {userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0'});
     ok((await t.page.locator('#seg-model button').count()) === 2 && (await t.page.locator('#sum .pill2').count()) === 5, 'Deck renders the chooser and summary');
     await t.page.click('[data-tab="manual"]');
     ok((await t.page.locator('#plan .row').count()) === 7, 'Manual shows the plan table');
     ok((await t.page.locator('#steps .gstep').count()) >= 10, 'Manual shows the guide steps');
+    const general = await t.page.locator('#steps').innerText();
+    ok(!/PowerShell/.test(general) && /This PC · Terminal/.test(general), 'with no app to ask, the general text, nothing guessed from the browser');
     await t.page.click('[data-tab="deck"]');
     await t.page.click('#btn-launch');
     ok((await t.page.locator('#toast').innerText()).includes('inside the VastDeck app'), 'explains it needs the app');

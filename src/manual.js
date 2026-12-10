@@ -7,7 +7,8 @@
 // which is also why every command says where it is run.
 //
 // Each system uses its own terminal: commands for this device are written for
-// PowerShell on Windows, the Terminal on Linux and macOS, and Termux on Android.
+// PowerShell on Windows, the Terminal on Linux and macOS, and Termux on Android,
+// following the system the build is made for (never guessed from the browser).
 // Text that differs per system is an object keyed by system ("windows", "linux",
 // "macos", "android"), with "unix" for the last three and "other" for the rest.
 // A step or item with `os` shows only on those systems.
@@ -15,7 +16,7 @@
 const GUIDE_WHERE = {
   vast: "Browser · vast.ai",
   inst: "Instance · terminal",
-  pc:   {windows:"This PC · PowerShell", linux:"This PC · Terminal", macos:"This Mac · Terminal", android:"This phone · Termux"},
+  pc:   {windows:"This PC · PowerShell", linux:"This PC · Terminal", macos:"This Mac · Terminal", android:"This phone · Termux", other:"This PC · Terminal"},
   chat: "Chat app · browser"
 };
 

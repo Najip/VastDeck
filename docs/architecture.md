@@ -118,12 +118,13 @@ and the instance's values, each labelled with where it is run, with a copy butto
 refuses while a value is missing. It also lists fixes for known error messages; the
 ones VastDeck can recognise in what the instance prints are shown in Activity as tips.
 
-Each system uses its own terminal: commands for this device are written for
-PowerShell on Windows, the Terminal on Linux and macOS, and Termux on Android, and
-the optional chat app on the PC is set up without WSL (Open WebUI through uv on
-Windows and macOS, Docker on Linux, on port 3000 so it never clashes with the
-tunnel's 8080). Steps, items and fixes that only apply to some systems say so in
-`manual.js`.
+Each system uses its own terminal, the one of the system the build is made for
+(the app reports the system it was compiled for; nothing is guessed from the
+browser): commands for this device are written for PowerShell on Windows, the
+Terminal on Linux and macOS, and Termux on Android, and the optional chat app on
+the PC is set up without WSL (Open WebUI through uv on Windows and macOS, Docker on
+Linux, on port 3000 so it never clashes with the tunnel's 8080). Steps, items and
+fixes that only apply to some systems say so in `manual.js`.
 
 ## Android module
 
