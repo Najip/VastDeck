@@ -189,13 +189,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up the Android NDK
-        id: ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: ${{ env.NDK_VERSION }}
-          add-to-path: false
-
       - name: Kernel part (cached)
         id: kmi
         uses: actions/cache@v6
@@ -207,6 +200,14 @@ jobs:
         if: steps.kmi.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          # The DDK images take up to about 3 GB to download and several times that
+          # unpacked, more than the runner has free. Make room first by removing
+          # preinstalled tools this job does not use (its NDK comes later, from
+          # setup-ndk), and clear Docker after each family.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af >/dev/null
+          echo "free: $(df -h --output=avail / | tail -1)"
           for kmi in $(grep -E '^android[0-9]+-[0-9]+\.[0-9]+$' android/kmi/families); do
             img="ghcr.io/ylarod/ddk-min:${kmi}-${DDK_RELEASE}"
             work="$RUNNER_TEMP/kmi-$kmi"
@@ -215,9 +216,17 @@ jobs:
             docker run --rm -v "$work:/src" -w /src "$img" bash -c "make VD_KMI=$kmi >/dev/null && llvm-strip -d vastdeck.ko"
             mkdir -p "parts/kmi/$kmi"
             cp "$work/vastdeck.ko" "parts/kmi/$kmi/vastdeck.ko"
-            docker rmi -f "$img" >/dev/null   # each image is a few GB
-            echo "$kmi: $(stat -c %s "parts/kmi/$kmi/vastdeck.ko") bytes"
+            docker rmi -f "$img" >/dev/null
+            docker system prune -af >/dev/null
+            echo "$kmi: $(stat -c %s "parts/kmi/$kmi/vastdeck.ko") bytes, free: $(df -h --output=avail / | tail -1)"
           done
+
+      - name: Set up the Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: false
 
       - name: OpenSSH (cached)
         id: ssh
