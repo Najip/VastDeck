@@ -340,6 +340,7 @@ function render(){
   $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + ".";
 
   renderManualPlan(); guideDirty = true; if(tab === "manual") renderGuide();
+  if(gpuView === "rank" && !$("gpu-results").hidden) renderGpuRank();
 }
 
 // The Manual tab's plan table and the server command for the chosen stack.
@@ -558,7 +559,7 @@ function addModel(m){
 // The five built-in GPUs carry tuned settings. Any other GPU types Vast offers can
 // be chosen in a tree like Vast's own (one type, a few, or whole groups); the
 // settings then follow from the memory of the smallest card among them.
-let gpuNames = null, gpuTree = null, gpuView = "groups", gpuRankBy = "chat", gpuSpeeds = null, gpuSpeedsAt = 0, gpuSpeedsBusy = false;
+let gpuNames = null, gpuTree = null, gpuView = "groups", gpuRankBy = "model", gpuSpeeds = null, gpuSpeedsAt = 0, gpuSpeedsBusy = false;
 const gpuChosen = new Set(), gpuOpen = new Set(), gpuGroupOf = {};
 // Vast's GPU types grouped the way Vast's search groups them. A type goes to the
 // first rule that takes it, depth first (a group's own rule after its subgroups'),
@@ -644,6 +645,7 @@ function renderGpuTree(){
 // offers up right now (vast_gpu_speeds), taken again after ten minutes. Types
 // nobody offers now cannot be rented and go last.
 const RANK_BY = [
+  {key:"model", name:"My model", val: () => 0},
   {key:"chat", name:"Chat speed", val: s => s.mem_bw,
    hint:"Chat speed: how fast the card's memory is. A chat model reads all of it for every word it writes, so this sets how fast answers come."},
   {key:"dlperf", name:"DLPerf", val: s => s.dlperf,
@@ -651,6 +653,40 @@ const RANK_BY = [
   {key:"value", name:"Speed per $", val: s => s.mem_bw && s.dph ? s.mem_bw / s.dph : 0,
    hint:"Speed per $: chat speed for each dollar per hour, at the cheapest price seen right now."}
 ];
+// My model: rough estimates for the chosen model on each GPU type.
+// Size: the model's file plus the context, which Ollama keeps in 8-bit on cards of
+// 40 GB or more and in 4-bit on smaller ones (as VastDeck sets it), plus about
+// 1.2 GB per card for the rest. A model that does not fit spills over to the CPU
+// and answers slowly. Speed: a chat model reads its weights once for every word,
+// so tokens per second come to memory speed / the part read (an MoE model such as
+// 35B-A3B reads only its active part, here counted twice for its routing), times
+// how much of that speed llama.cpp (which Ollama runs) gets: about 80% on gaming
+// cards, less on the fastest datacenter cards. The context's memory per token is
+// guessed from the model's size.
+const QBITS = {Q2: 2.9, Q3: 3.9, Q4: 4.8, Q5: 5.7, Q6: 6.6, Q8: 8.5, F16: 16, BF16: 16};
+const KVF = {q4_0: 0.28, q8_0: 0.53, f16: 1};
+const CTX_STEPS = [262144, 131072, 65536, 32768, 16384, 8192, 4096];
+const kOf = c => Math.round(c / 1024) + "K";
+function modelShape(p){
+  const name = (p.m.name || "") + " " + (p.id || "");
+  const bits = QBITS[((/^(Q\d|BF16|F16)/i.exec(p.build || "") || ["Q4"])[0]).toUpperCase()] || 4.8, fromSize = p.need * 8 / bits;
+  const moe = /(\d+(?:\.\d+)?)B-A(\d+(?:\.\d+)?)B/i.exec(name), named = parseFloat(moe ? moe[1] : (/(\d+(?:\.\d+)?)B\b/i.exec(name) || [])[1]);
+  // A size in the name that does not match the file (8x7B, say) is not used.
+  const total = named && Math.abs(Math.log(named / fromSize)) < Math.log(2) ? named : fromSize;
+  return {total, active: moe ? Math.min(total, parseFloat(moe[2])) : total, moe: !!moe};
+}
+function modelFit(name, s){
+  // The build Auto would take on this card (Q8 where it fits with room, as modelBuild).
+  const n = plan.n, b = modelBuild(plan.m, {vram: s.vram_gb}, n), p = {m: plan.m, id: b.id, build: b.label, need: b.size}, sh = modelShape(p);
+  const kv = (CAT.gpus.find(g => g.vast.includes(name)) || {opt: gpuOpt(s.vram_gb)}).opt.kv;
+  const perTok = 45 * Math.sqrt(sh.active) / 1e6 * (KVF[kv] || 0.53);   // GB of context per token
+  const room = n * s.vram_gb * 0.95 - 1.2 * n - p.need, cap = p.m.maxCtx > 0 ? p.m.maxCtx : 262144;
+  const maxCtx = room > 0 ? CTX_STEPS.find(c => c <= Math.min(cap, room / perTok)) || 0 : 0;
+  const want = Math.min(opt.ctx > 0 ? opt.ctx : (p.m.defaultCtx || 32768), cap);
+  const read = p.need * (sh.moe ? Math.min(1, 2 * sh.active / sh.total) : 1);
+  const eff = 0.8 * Math.min(1, Math.sqrt(1500 / (s.mem_bw || 1500)));
+  return {fits: maxCtx >= want, room: room > 0, maxCtx, want, build: b.label, tps: s.mem_bw ? eff * s.mem_bw / read : 0};
+}
 async function loadGpuSpeeds(){
   if(gpuSpeedsBusy) return;
   gpuSpeedsBusy = true;
@@ -663,12 +699,28 @@ function renderGpuRank(){
   const box = $("gpu-tree"); box.innerHTML = "";
   const by = RANK_BY.find(r => r.key === gpuRankBy) || RANK_BY[0];
   seg("seg-grank", RANK_BY, by.key, k => { gpuRankBy = k; renderGpuTree(); });
-  $("txt-grank").textContent = by.hint + " Vast's measurements on the offers up now.";
+  const twoBuilds = !plan.m.custom && !!plan.m.ollamaBig && opt.build === "auto";
+  $("txt-grank").textContent = by.key === "model"
+    ? plan.m.name + " (" + (twoBuilds ? "Q8 where it fits, else Q4" : (plan.build ? plan.build + ", " : "") + plan.need + " GB") + "), " + kOf(Math.min(opt.ctx > 0 ? opt.ctx : (plan.m.defaultCtx || 32768), plan.m.maxCtx > 0 ? plan.m.maxCtx : 262144)) +
+      " context, " + plan.n + " card" + (plan.n > 1 ? "s" : "") + ": estimated speed at the start of a chat (long pasted code slows it). Cards that cannot hold it all go last; they would spill over to the CPU."
+    : by.hint + " Vast's measurements on the offers up now.";
   if(!gpuSpeeds || Date.now() - gpuSpeedsAt > 600000){
     box.appendChild(el("p", "dimtxt", "Measuring the GPU types Vast offers right now…"));
     loadGpuSpeeds(); syncGpuTree(); return;
   }
   const f = $("in-gpu-filter").value.trim().toLowerCase(), names = gpuAll().filter(n => !f || n.toLowerCase().includes(f));
+  if(by.key === "model"){
+    const offered = names.filter(n => gpuSpeeds[n] && gpuSpeeds[n].vram_gb), fit = {};
+    offered.forEach(n => { fit[n] = modelFit(n, gpuSpeeds[n]); });
+    const good = offered.filter(n => fit[n].fits).sort((a, b) => fit[b].tps - fit[a].tps || gpuOrder(a, b));
+    const over = offered.filter(n => !fit[n].fits).sort((a, b) => fit[b].maxCtx - fit[a].maxCtx || fit[b].tps - fit[a].tps || gpuOrder(a, b));
+    good.forEach((n, i) => box.appendChild(rankRow(n, i + 1, by, fit[n])));
+    if(over.length){ box.appendChild(el("div", "rk-sep", "Would overflow at " + kOf(fit[over[0]].want) + " context")); over.forEach(n => box.appendChild(rankRow(n, 0, by, fit[n]))); }
+    const none = names.filter(n => !offered.includes(n));
+    if(none.length){ box.appendChild(el("div", "rk-sep", "Nobody offers these right now")); none.forEach(n => box.appendChild(rankRow(n, 0, by))); }
+    if(!names.length) box.appendChild(el("p", "dimtxt", "No GPU type with that name."));
+    syncGpuTree(); return;
+  }
   const v = n => gpuSpeeds[n] ? by.val(gpuSpeeds[n]) || 0 : 0;
   const up = names.filter(n => v(n) > 0).sort((a, b) => v(b) - v(a) || gpuOrder(a, b));
   const other = names.filter(n => gpuSpeeds[n] && !(v(n) > 0)), none = names.filter(n => !gpuSpeeds[n]);
@@ -680,7 +732,7 @@ function renderGpuRank(){
 }
 // One type in the ranked list: its numbers, the one ranked by in bold, and its
 // memory in orange when the chosen model does not fit on the chosen number of cards.
-function rankRow(n, rank, by){
+function rankRow(n, rank, by, fit){
   const s = gpuSpeeds[n], l = el("label", "gt-row rk"), c = document.createElement("input");
   c.type = "checkbox"; c.dataset.n = n;
   c.onchange = () => { if(c.checked) gpuChosen.add(n); else gpuChosen.delete(n); syncGpuTree(); };
@@ -688,7 +740,15 @@ function rankRow(n, rank, by){
   if(rank) top.appendChild(el("span", "rk-no", rank + "."));
   top.appendChild(el("b", null, n)); top.appendChild(el("span", "rk-grp", gpuGroupOf[n] || ""));
   main.appendChild(top);
-  if(s){
+  if(s && fit){
+    const nums = el("div", "rk-nums");
+    if(!plan.m.custom && plan.m.ollamaBig && fit.build) nums.appendChild(el("span", "", fit.build));
+    if(fit.fits){ nums.appendChild(el("span", "on", "≈" + Math.round(fit.tps) + " tok/s")); nums.appendChild(el("span", "", "fits up to " + kOf(fit.maxCtx))); }
+    else nums.appendChild(el("span", "small", fit.maxCtx ? "fits only " + kOf(fit.maxCtx) : "too small for the model"));
+    if(s.dph) nums.appendChild(el("span", "", "from $" + Number(s.dph).toFixed(2) + "/hr"));
+    nums.appendChild(el("span", "", s.vram_gb + " GB"));
+    main.appendChild(nums);
+  }else if(s){
     const nums = el("div", "rk-nums"), part = (k, t) => nums.appendChild(el("span", k === by.key ? "on" : "", t));
     if(s.mem_bw) part("chat", Math.round(s.mem_bw) + " GB/s");
     if(s.dlperf) part("dlperf", "DLPerf " + Math.round(s.dlperf));

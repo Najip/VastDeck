@@ -90,7 +90,11 @@ through two searches, both against public catalogs and without any login:
   **Fastest for AI** ranks the same types by what Vast measured on the offers up right
   now (`vast_gpu_speeds`: a few searches over batches of types, medians per type):
   memory speed (a chat model reads all its weights for every word it writes, so this
-  sets the speed of answers), DLPerf, or memory speed per dollar. Vast's TFLOPS figure
+  sets the speed of answers), DLPerf, or memory speed per dollar. **My model** puts
+  the chosen model on each type: the build Auto would take there, whether it and the
+  context fit in the card's memory (the context's size per token is estimated from
+  the model's size; an MoE model's from its active part), and an estimated speed in
+  tokens per second; types where it would spill over to the CPU go last. Vast's TFLOPS figure
   is left out: it counts plain math, not the AI math, and puts an RTX 4090 above an
   H100.
 

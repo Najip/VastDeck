@@ -542,11 +542,27 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#seg-gpu .more').click(); await t.page.locator('#seg-gpu .more').click();   // closed and opened again: the current choice
     await t.page.click('#seg-gview button:has-text("Fastest for AI")');
     await t.page.waitForSelector('#gpu-tree .rk');
+    const seps = () => t.page.evaluate(() => [...document.querySelectorAll('#gpu-tree .rk-sep')].map(d => d.textContent));
+    const rowOf = n => t.page.locator('#gpu-tree .rk', {has: t.page.locator('b', {hasText: new RegExp('^' + n + '$')})});
+    // Best for my model (the default): Qwen4-35B-A3B, 33 GB, Auto context 128K, one card
     let rk = await ranked();
+    ok(rk.slice(0, 5).join() === 'H100 SXM,RTX A6000,A100 PCIE,RTX 5090,RTX 4090' && (await seps()).join('|') === 'Would overflow at 128K context|Nobody offers these right now',
+       'best for my model: cards that fit the model and its context first, fastest first: ' + rk.slice(0, 5).join(', ') + ' / ' + (await seps()).join(' | '));
+    ok(/^≈\d+ tok\/s$/.test(await rowOf('H100 SXM').locator('.rk-nums .on').innerText()) && /fits up to 256K/.test(await rowOf('H100 SXM').locator('.rk-nums').innerText()), 'with an estimated speed and the longest context that fits');
+    ok(/fits only 64K/.test(await rowOf('A100 PCIE').locator('.rk-nums .small').innerText()) && /too small for the model/.test(await rowOf('RTX 4090').locator('.rk-nums').innerText()), 'and what overflows says how far it gets');
+    ok(/^Qwen4-35B-A3B \(Q4, 33 GB\), 128K context, 1 card: estimated speed/.test(await t.text('txt-grank')), 'the hint names the model and context: ' + (await t.text('txt-grank')).slice(0, 80));
+    await t.page.selectOption('#o-ctx', '32768');
+    ok((await ranked()).slice(0, 5).join() === 'H100 SXM,A100 PCIE,RTX A6000,RTX 5090,RTX 4090', 'a shorter Context lets the A100 in, ranked by its speed: ' + (await ranked()).slice(0, 5).join(', '));
+    await t.page.selectOption('#o-ctx', '0');
+    await t.page.evaluate(() => { pick.model = 'q38'; render(); });
+    ok(/^Q4/.test(await rowOf('RTX 4090').locator('.rk-nums').innerText()) && /^Q8/.test(await rowOf('H100 SXM').locator('.rk-nums').innerText()),
+       'a model with two builds is estimated with the one Auto takes on each card');
+    await t.page.evaluate(() => { pick.model = 'q4'; render(); });
+    await t.page.click('#seg-grank button:has-text("Chat speed")');
+    rk = await ranked();
     ok(rk.slice(0, 5).join() === 'H100 SXM,A100 PCIE,RTX 5090,RTX 4090,RTX A6000', 'ranked by chat speed (memory speed): ' + rk.slice(0, 5).join(', '));
     ok(rk.slice(5).join() === 'RTX 4080S,RTX 4060 laptop,A100 SXM4,H100 NVL,H100 PCIE,GB10,CMP 170HX' && (await t.page.locator('#gpu-tree .rk-sep').textContent()) === 'Nobody offers these right now',
        'types nobody offers now come last: ' + rk.slice(5).join(', '));
-    const rowOf = n => t.page.locator('#gpu-tree .rk', {has: t.page.locator('b', {hasText: new RegExp('^' + n + '$')})});
     ok((await rowOf('H100 SXM').locator('.rk-grp').innerText()) === 'Datacenter' && (await rowOf('RTX 4090').locator('.rk-grp').innerText()) === 'RTX 4000 Series', 'each type shows its group');
     ok((await rowOf('H100 SXM').locator('.rk-nums .on').innerText()) === '2880 GB/s' && /DLPerf 300/.test(await rowOf('H100 SXM').locator('.rk-nums').innerText()), 'its numbers, the ranked one in bold');
     ok(await rowOf('RTX 4090').locator('.rk-nums .small').count() === 1 && await rowOf('A100 PCIE').locator('.rk-nums .small').count() === 0, 'a card too small for the model (24 of 33 GB) is marked');
