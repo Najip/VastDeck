@@ -1125,7 +1125,7 @@ function renderWeb(){
   $("txt-cf").textContent = cf.web ? "Your web address: https://" + cf.web.hostname
     : cf.hasToken ? "Cloudflare token saved (…" + cf.tokenHint + ")" + (n ? ": " + n + " domain" + (n === 1 ? "" : "s") : "")
     : "Cloudflare: no API token saved";
-  $("cf-token").hidden = cf.hasToken; $("btn-cf-make").hidden = cf.hasToken; $("btn-cf-forget").hidden = !cf.hasToken;
+  $("cf-token").hidden = cf.hasToken; $("cf-make-row").hidden = cf.hasToken; $("btn-cf-forget").hidden = !cf.hasToken;
   $("cf-pick").hidden = !cf.hasToken || !!cf.web; $("cf-addr").hidden = !cf.web;
   if(cf.web) $("txt-cf-addr").textContent = "https://" + cf.web.hostname + " leads to the chat on this " + dev() + ".";
   const sel = $("sel-cf-zone");

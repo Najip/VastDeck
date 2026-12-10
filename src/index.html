@@ -113,7 +113,8 @@
           <p class="hint top">Open the chat from anywhere through Cloudflare while the tunnel is open: on an address of your own domain, or on a quick link that needs no account. Only the chat goes on the web, behind its own login; the model API stays on this PC.</p>
           <div class="seg" id="seg-web"></div>
           <div id="web-own">
-            <div class="line"><span class="dot" id="dot-cf"></span><span class="grow" id="txt-cf">Cloudflare: no API token saved</span></div>
+            <div class="line"><span class="dot" id="dot-cf"></span><span class="grow" id="txt-cf">Cloudflare: no API token saved</span>
+              <button class="btn sm" id="btn-cf-forget" hidden>Remove saved token</button></div>
             <div id="cf-token">
               <div class="inrow">
                 <input type="password" id="in-cf" placeholder="Paste a Cloudflare API token" autocomplete="off" spellcheck="false" />
@@ -121,9 +122,8 @@
               </div>
               <p class="hint">Create token opens Cloudflare with Zone · DNS · Edit and Zone · Zone · Read filled in. Add one more permission there: Account · Cloudflare Tunnel · Edit. The token stays on this PC and is never written to the log.</p>
             </div>
-            <div class="btns">
+            <div class="btns" id="cf-make-row">
               <button class="btn sm" id="btn-cf-make">Create token</button>
-              <button class="btn sm" id="btn-cf-forget" hidden>Remove saved token</button>
             </div>
             <div id="cf-pick" hidden>
               <label class="lbl" for="in-cf-name">Web address</label>
