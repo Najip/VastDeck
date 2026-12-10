@@ -18,11 +18,13 @@ those can be read, and the Android commit with the commit the release tag names.
 Set GITHUB_TOKEN to avoid the API's rate limit.
 """
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import urllib.request
 
 PIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src-tauri", "cloudflared.json")
@@ -89,25 +91,24 @@ def notes_checksum(body, name):
     return None
 
 
-def sha256_of(stream):
-    h, size = hashlib.sha256(), 0
-    while True:
-        chunk = stream.read(1 << 20)
-        if not chunk:
-            return h.hexdigest(), size
-        h.update(chunk)
-        size += len(chunk)
-
-
-def measure(version, name, local=None):
+def measure(version, name, local=None, archive=None):
+    """SHA-256 and size of a release file and, for an archive, the SHA-256 of the
+    cloudflared program inside it."""
     if local:
         with open(os.path.join(local, name), "rb") as f:
-            return sha256_of(f)
-    with request(URL.format(version=version, name=name)) as r:
-        return sha256_of(r)
+            data = f.read()
+    else:
+        with request(URL.format(version=version, name=name)) as r:
+            data = r.read()
+    inner = None
+    if archive == "tgz":
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+            member = next(m for m in t.getmembers() if m.isfile() and os.path.basename(m.name) == "cloudflared")
+            inner = hashlib.sha256(t.extractfile(member).read()).hexdigest()
+    return hashlib.sha256(data).hexdigest(), len(data), inner
 
 
-def second_opinions(rel, name, sha):
+def second_opinions(rel, name, sha, inner=None):
     """Compares `sha` with GitHub's digest and the release notes. Returns problems."""
     if not rel:
         return []
@@ -117,8 +118,10 @@ def second_opinions(rel, name, sha):
     if digest.startswith("sha256:") and digest[7:].lower() != sha:
         problems.append(f"{name}: GitHub records SHA-256 {digest[7:]}, the file has {sha}")
     listed = notes_checksum(rel.get("body"), name)
-    if listed and listed != sha:
-        problems.append(f"{name}: the release notes list {listed}, the file has {sha}")
+    # For the macOS archives the notes list the checksum of the program inside.
+    if listed and listed not in (sha, inner):
+        problems.append(f"{name}: the release notes list {listed}, the file has {sha}"
+                        + (f" and the program in it {inner}" if inner else ""))
     if not digest and not listed:
         print(f"note: no published checksum found for {name}")
     return problems
@@ -133,9 +136,9 @@ def check(local=None):
         name = f["name"]
         if name not in seen:
             # Each file once, even when two systems share it.
-            seen[name] = measure(version, name, local)
-            problems += second_opinions(rel, name, seen[name][0])
-        sha, size = seen[name]
+            seen[name] = measure(version, name, local, f.get("archive"))
+            problems += second_opinions(rel, name, seen[name][0], seen[name][2])
+        sha, size, _ = seen[name]
         if sha != f["sha256"] or size != f["size"]:
             problems.append(f"{key}: pinned {f['sha256']} ({f['size']} bytes), the file is {sha} ({size} bytes)")
         print(f"{key:16} {name:32} {size:>10}  {sha}")
@@ -180,9 +183,9 @@ def bump(version=None):
     files, seen, problems = {}, {}, []
     for key, (name, archive) in FILES.items():
         if name not in seen:
-            seen[name] = measure(version, name)
-            problems += second_opinions(rel, name, seen[name][0])
-        sha, size = seen[name]
+            seen[name] = measure(version, name, archive=archive)
+            problems += second_opinions(rel, name, seen[name][0], seen[name][2])
+        sha, size, _ = seen[name]
         entry = {"name": name, "size": size, "sha256": sha}
         if archive:
             entry["archive"] = archive
