@@ -16,7 +16,9 @@ drives are credited in [CREDITS.md](CREDITS.md).
    built in; **Find another model** searches Hugging Face (with an Abliterated /
    Regular switch, ordered by downloads, likes, trending or community score) and
    **Other GPU** shows every GPU type Vast offers as a tree, the way Vast's own search
-   does: tick one or more types, or whole groups such as RTX 4000 Series.
+   does: tick one or more types, or whole groups such as RTX 4000 Series. **Fastest for
+   AI** shows the same types as one list ranked by chat speed, DLPerf or speed per
+   dollar, measured by Vast on the offers up right now.
 3. VastDeck checks for OpenSSH (on Windows it can install it for you) and creates its
    own SSH key. Paste your Vast.ai API key and save it. It stays on your computer.
 4. Click **Provision & launch** and choose one of the offers. VastDeck rents it,

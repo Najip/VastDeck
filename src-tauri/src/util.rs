@@ -240,6 +240,8 @@ pub fn offer_summary(v: &Value) -> Value {
         "ram_gb": v["cpu_ram"].as_f64().map(|mb| (mb / 1024.0).round()),
         "dlperf": v["dlperf"].as_f64().map(round1),
         "dlperf_per_dph": v["dlperf_per_dphtotal"].as_f64().map(round1),
+        // Memory speed of a card as Vast measured it (GB/s).
+        "mem_bw": v["gpu_mem_bw"].as_f64().map(round1),
         "cuda": v["cuda_max_good"].as_f64(),
         "verification": text(&v["verification"]),
     })
@@ -259,6 +261,43 @@ pub fn gpu_types(offers: &[Value]) -> std::collections::BTreeMap<String, (f64, f
         e.1 = f64::min(e.1, p);
     }
     m
+}
+
+/// How each GPU type does for AI on the offers seen (offer_summary form): for each
+/// type, the number of offers, the median memory speed (GB/s: a chat model reads
+/// all its weights for every word it writes, so this sets how fast answers come),
+/// the median DLPerf (Vast's AI score), the cheapest price and the memory of a card.
+/// Medians, because one machine can measure far off the rest.
+pub fn gpu_speeds(offers: &[Value]) -> Value {
+    let mut by: std::collections::BTreeMap<&str, Vec<&Value>> = std::collections::BTreeMap::new();
+    for o in offers {
+        if let Some(n) = o["gpu_name"].as_str().filter(|n| !n.is_empty()) {
+            by.entry(n).or_default().push(o);
+        }
+    }
+    let median = |mut v: Vec<f64>| -> Option<f64> {
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_by(f64::total_cmp);
+        let m = v.len() / 2;
+        Some(if v.len() % 2 == 1 { v[m] } else { (v[m - 1] + v[m]) / 2.0 })
+    };
+    let mut out = serde_json::Map::new();
+    for (n, os) in by {
+        let col = |k: &str| os.iter().filter_map(|o| o[k].as_f64()).filter(|x| *x > 0.0).collect::<Vec<f64>>();
+        out.insert(
+            n.to_string(),
+            json!({
+                "offers": os.len(),
+                "mem_bw": median(col("mem_bw")).map(f64::round),
+                "dlperf": median(col("dlperf")).map(round1),
+                "dph": col("dph_total").into_iter().reduce(f64::min),
+                "vram_gb": col("vram_gb").into_iter().reduce(f64::min),
+            }),
+        );
+    }
+    Value::Object(out)
 }
 
 // ---------- model catalogs (Hugging Face GGUF repositories, Ollama library) ----------
@@ -1575,6 +1614,19 @@ mod tests {
         for bad in ["", "0", "570..1", "570.86.05.1", "1000.1", "v570", "570.x"] {
             assert_eq!(driver_number(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn gpu_speeds_take_medians_per_type() {
+        let o = |n: &str, bw: f64, dl: f64, p: f64| json!({ "gpu_name": n, "mem_bw": bw, "dlperf": dl, "dph_total": p, "vram_gb": 24.0 });
+        let s = gpu_speeds(&[o("RTX 4090", 880.0, 97.0, 0.35), o("RTX 4090", 860.0, 95.0, 0.29), o("RTX 4090", 120.0, 20.0, 0.50), o("H100 SXM", 2876.0, 334.5, 1.6)]);
+        assert_eq!(s["RTX 4090"]["offers"], 3);
+        assert_eq!(s["RTX 4090"]["mem_bw"], 860.0, "a slow machine does not drag the type down");
+        assert_eq!(s["RTX 4090"]["dlperf"], 95.0);
+        assert_eq!(s["RTX 4090"]["dph"], 0.29);
+        assert_eq!(s["H100 SXM"]["mem_bw"], 2876.0);
+        let two = gpu_speeds(&[o("L4", 100.0, 10.0, 0.2), o("L4", 300.0, 30.0, 0.3)]);
+        assert_eq!(two["L4"]["mem_bw"], 200.0);
     }
 
     #[test]

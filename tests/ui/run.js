@@ -386,7 +386,10 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   {
     const t = await open(browser, { offersStrict: [Object.assign({}, offer, {num_gpus: 2, vram_gb: 32, gpu_name: "RTX 5090", datacenter: true, down_cost: 0.02})], offersLoose: [offer],
       gpuNames: ["A100 PCIE", "A100 SXM4", "CMP 170HX", "GB10", "H100 NVL", "H100 PCIE", "H100 SXM", "RTX 4060 laptop", "RTX 4080S", "RTX 4090", "RTX 5090", "RTX A6000"],
-      gpuInfo: {"RTX 4090": {name: "RTX 4090", vram_gb: 24, min_dph: 0.281}, "RTX 4080S": {name: "RTX 4080S", vram_gb: 16, min_dph: 0.184}} });
+      gpuInfo: {"RTX 4090": {name: "RTX 4090", vram_gb: 24, min_dph: 0.281}, "RTX 4080S": {name: "RTX 4080S", vram_gb: 16, min_dph: 0.184}},
+      gpuSpeeds: {"H100 SXM": {offers: 4, mem_bw: 2880, dlperf: 300, dph: 1.9, vram_gb: 80}, "A100 PCIE": {offers: 16, mem_bw: 1571, dlperf: 98, dph: 0.34, vram_gb: 40},
+                  "RTX 5090": {offers: 5, mem_bw: 1455, dlperf: 199, dph: 0.47, vram_gb: 32}, "RTX 4090": {offers: 82, mem_bw: 879, dlperf: 97, dph: 0.31, vram_gb: 24},
+                  "RTX A6000": {offers: 5, mem_bw: 651, dlperf: 55, dph: 0.40, vram_gb: 48}} });
     // build: Qwen3.8 on a 5090 stays on Q4, on an H100 it moves to Q8
     await t.page.locator('#seg-model button', {hasText: 'Qwen3.8-27B'}).click();
     await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).click();
@@ -534,6 +537,34 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-gpu-use');
     await t.page.waitForFunction(() => /Nobody offers A100 PCIE/.test(document.getElementById('txt-gpu').textContent));
     ok(true, 'a GPU nobody offers right now is not added');
+    // Fastest for AI: one ranked list, by chat speed, DLPerf or speed per $
+    const ranked = () => t.page.evaluate(() => [...document.querySelectorAll('#gpu-tree .rk b')].map(b => b.textContent));
+    await t.page.locator('#seg-gpu .more').click(); await t.page.locator('#seg-gpu .more').click();   // closed and opened again: the current choice
+    await t.page.click('#seg-gview button:has-text("Fastest for AI")');
+    await t.page.waitForSelector('#gpu-tree .rk');
+    let rk = await ranked();
+    ok(rk.slice(0, 5).join() === 'H100 SXM,A100 PCIE,RTX 5090,RTX 4090,RTX A6000', 'ranked by chat speed (memory speed): ' + rk.slice(0, 5).join(', '));
+    ok(rk.slice(5).join() === 'RTX 4080S,RTX 4060 laptop,A100 SXM4,H100 NVL,H100 PCIE,GB10,CMP 170HX' && (await t.page.locator('#gpu-tree .rk-sep').textContent()) === 'Nobody offers these right now',
+       'types nobody offers now come last: ' + rk.slice(5).join(', '));
+    const rowOf = n => t.page.locator('#gpu-tree .rk', {has: t.page.locator('b', {hasText: new RegExp('^' + n + '$')})});
+    ok((await rowOf('H100 SXM').locator('.rk-grp').innerText()) === 'Datacenter' && (await rowOf('RTX 4090').locator('.rk-grp').innerText()) === 'RTX 4000 Series', 'each type shows its group');
+    ok((await rowOf('H100 SXM').locator('.rk-nums .on').innerText()) === '2880 GB/s' && /DLPerf 300/.test(await rowOf('H100 SXM').locator('.rk-nums').innerText()), 'its numbers, the ranked one in bold');
+    ok(await rowOf('RTX 4090').locator('.rk-nums .small').count() === 1 && await rowOf('A100 PCIE').locator('.rk-nums .small').count() === 0, 'a card too small for the model (24 of 33 GB) is marked');
+    ok(await rowOf('RTX 4090').locator('input').isChecked(), 'the current choice is ticked here too');
+    await t.page.click('#seg-grank button:has-text("DLPerf")');
+    ok((await ranked()).slice(0, 5).join() === 'H100 SXM,RTX 5090,A100 PCIE,RTX 4090,RTX A6000', 'by DLPerf: ' + (await ranked()).slice(0, 5).join(', '));
+    await t.page.click('#seg-grank button:has-text("Speed per $")');
+    ok((await ranked()).slice(0, 5).join() === 'A100 PCIE,RTX 5090,RTX 4090,RTX A6000,H100 SXM', 'by speed per $: ' + (await ranked()).slice(0, 5).join(', '));
+    ok(/for each dollar per hour/.test(await t.text('txt-grank')), 'the hint says what is ranked');
+    await t.page.fill('#in-gpu-filter', 'rtx');
+    ok((await ranked()).join() === 'RTX 5090,RTX 4090,RTX A6000,RTX 4080S,RTX 4060 laptop', 'the search narrows the ranked list');
+    await t.page.fill('#in-gpu-filter', '');
+    await rowOf('H100 SXM').locator('input').check();
+    await t.page.click('#seg-gview button:has-text("Groups")');
+    ok((await t.text('txt-gpu-sel')) === '2 GPU types chosen' && (await grpRow('Datacenter').locator('.gt-n').innerText()) === '1/5', 'ticks carry over to the groups');
+    await t.page.click('#seg-gview button:has-text("Fastest for AI")');
+    ok(JSON.stringify((await t.fake()).speedAsked) === '[12]', 'measured once for all 12 types, not on every switch');
+    await t.page.locator('#seg-gpu .more').click();
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

@@ -558,8 +558,8 @@ function addModel(m){
 // The five built-in GPUs carry tuned settings. Any other GPU types Vast offers can
 // be chosen in a tree like Vast's own (one type, a few, or whole groups); the
 // settings then follow from the memory of the smallest card among them.
-let gpuNames = null, gpuTree = null;
-const gpuChosen = new Set(), gpuOpen = new Set();
+let gpuNames = null, gpuTree = null, gpuView = "groups", gpuRankBy = "chat", gpuSpeeds = null, gpuSpeedsAt = 0, gpuSpeedsBusy = false;
+const gpuChosen = new Set(), gpuOpen = new Set(), gpuGroupOf = {};
 // Vast's GPU types grouped the way Vast's search groups them. A type goes to the
 // first rule that takes it, depth first (a group's own rule after its subgroups'),
 // so a type Vast adds later still finds its place, or lands in Other.
@@ -598,13 +598,22 @@ function gpuTreeBuild(names){
   const place = (defs, nodes, n) => defs.some((d, i) => (d.kids && place(d.kids, nodes[i].kids, n)) || (d.re && d.re.test(n) && nodes[i].leaves.push(n)));
   names.forEach(n => place(GPU_TREE, root, n));
   const prune = nodes => nodes.filter(x => { x.kids = prune(x.kids); x.leaves.sort(gpuOrder); return x.kids.length || x.leaves.length; });
-  return prune(root);
+  const tree = prune(root);
+  // Each type's group, for the ranked list: the nearest one whose name it does not
+  // start with (H100 SXM: Datacenter, not H100).
+  const tag = (x, path) => { x.leaves.forEach(n => { let i = path.length - 1; while(i > 0 && n.startsWith(path[i])) i--; gpuGroupOf[n] = path[i]; });
+    x.kids.forEach(k => tag(k, path.concat(k.label))); };
+  tree.forEach(x => tag(x, [x.label]));
+  return tree;
 }
 const gpuLeaves = x => x.leaves.concat(...x.kids.map(gpuLeaves));
 const gpuAll = () => [].concat(...(gpuTree || []).map(gpuLeaves));
 // Draws the tree: groups fold (all unfolded while searching), checkboxes check
 // whole groups, a group's box shows some/all of it chosen.
 function renderGpuTree(){
+  seg("seg-gview", [{key:"groups", name:"Groups"}, {key:"rank", name:"Fastest for AI"}], gpuView, k => { gpuView = k; renderGpuTree(); });
+  $("seg-grank").hidden = $("txt-grank").hidden = gpuView !== "rank";
+  if(gpuView === "rank"){ renderGpuRank(); return; }
   const box = $("gpu-tree"); box.innerHTML = "";
   const f = $("in-gpu-filter").value.trim().toLowerCase(), shown = n => !f || n.toLowerCase().includes(f);
   const draw = (x, lvl, path) => {
@@ -630,6 +639,70 @@ function renderGpuTree(){
   (gpuTree || []).forEach(x => draw(x, 0, ""));
   if(!box.childNodes.length) box.appendChild(el("p", "dimtxt", gpuNames ? "No GPU type with that name." : ""));
   syncGpuTree();
+}
+// Fastest for AI: the same types as one list, ranked by what Vast measured on the
+// offers up right now (vast_gpu_speeds), taken again after ten minutes. Types
+// nobody offers now cannot be rented and go last.
+const RANK_BY = [
+  {key:"chat", name:"Chat speed", val: s => s.mem_bw,
+   hint:"Chat speed: how fast the card's memory is. A chat model reads all of it for every word it writes, so this sets how fast answers come."},
+  {key:"dlperf", name:"DLPerf", val: s => s.dlperf,
+   hint:"DLPerf: Vast's own AI score from testing each machine, compute and memory together."},
+  {key:"value", name:"Speed per $", val: s => s.mem_bw && s.dph ? s.mem_bw / s.dph : 0,
+   hint:"Speed per $: chat speed for each dollar per hour, at the cheapest price seen right now."}
+];
+async function loadGpuSpeeds(){
+  if(gpuSpeedsBusy) return;
+  gpuSpeedsBusy = true;
+  try{ gpuSpeeds = (await inv("vast_gpu_speeds", {names: gpuAll()})) || {}; gpuSpeedsAt = Date.now(); }
+  catch(e){ note("txt-gpu", "Could not measure the GPU types: " + msg(e), "warn"); gpuView = "groups"; }
+  finally{ gpuSpeedsBusy = false; }
+  if(!$("gpu-results").hidden) renderGpuTree();
+}
+function renderGpuRank(){
+  const box = $("gpu-tree"); box.innerHTML = "";
+  const by = RANK_BY.find(r => r.key === gpuRankBy) || RANK_BY[0];
+  seg("seg-grank", RANK_BY, by.key, k => { gpuRankBy = k; renderGpuTree(); });
+  $("txt-grank").textContent = by.hint + " Vast's measurements on the offers up now.";
+  if(!gpuSpeeds || Date.now() - gpuSpeedsAt > 600000){
+    box.appendChild(el("p", "dimtxt", "Measuring the GPU types Vast offers right now…"));
+    loadGpuSpeeds(); syncGpuTree(); return;
+  }
+  const f = $("in-gpu-filter").value.trim().toLowerCase(), names = gpuAll().filter(n => !f || n.toLowerCase().includes(f));
+  const v = n => gpuSpeeds[n] ? by.val(gpuSpeeds[n]) || 0 : 0;
+  const up = names.filter(n => v(n) > 0).sort((a, b) => v(b) - v(a) || gpuOrder(a, b));
+  const other = names.filter(n => gpuSpeeds[n] && !(v(n) > 0)), none = names.filter(n => !gpuSpeeds[n]);
+  up.forEach((n, i) => box.appendChild(rankRow(n, i + 1, by)));
+  other.forEach(n => box.appendChild(rankRow(n, 0, by)));
+  if(none.length){ box.appendChild(el("div", "rk-sep", "Nobody offers these right now")); none.forEach(n => box.appendChild(rankRow(n, 0, by))); }
+  if(!names.length) box.appendChild(el("p", "dimtxt", "No GPU type with that name."));
+  syncGpuTree();
+}
+// One type in the ranked list: its numbers, the one ranked by in bold, and its
+// memory in orange when the chosen model does not fit on the chosen number of cards.
+function rankRow(n, rank, by){
+  const s = gpuSpeeds[n], l = el("label", "gt-row rk"), c = document.createElement("input");
+  c.type = "checkbox"; c.dataset.n = n;
+  c.onchange = () => { if(c.checked) gpuChosen.add(n); else gpuChosen.delete(n); syncGpuTree(); };
+  const main = el("div", "rk-main"), top = el("div", "rk-top");
+  if(rank) top.appendChild(el("span", "rk-no", rank + "."));
+  top.appendChild(el("b", null, n)); top.appendChild(el("span", "rk-grp", gpuGroupOf[n] || ""));
+  main.appendChild(top);
+  if(s){
+    const nums = el("div", "rk-nums"), part = (k, t) => nums.appendChild(el("span", k === by.key ? "on" : "", t));
+    if(s.mem_bw) part("chat", Math.round(s.mem_bw) + " GB/s");
+    if(s.dlperf) part("dlperf", "DLPerf " + Math.round(s.dlperf));
+    if(s.mem_bw && s.dph) part("value", Math.round(s.mem_bw / s.dph) + " per $");
+    if(s.dph) part("", "from $" + Number(s.dph).toFixed(2) + "/hr");
+    if(s.vram_gb){
+      const small = !!plan && s.vram_gb * plan.n < plan.need, m = el("span", small ? "small" : "", s.vram_gb + " GB");
+      if(small) m.title = "Too small for " + plan.m.name + " (" + plan.need + " GB) on " + plan.n + " card" + (plan.n > 1 ? "s" : "");
+      nums.appendChild(m);
+    }
+    main.appendChild(nums);
+  }
+  l.append(c, main);
+  return l;
 }
 // Checkboxes and counts after a change, without drawing the tree again.
 function syncGpuTree(){

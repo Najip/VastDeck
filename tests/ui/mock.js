@@ -103,6 +103,7 @@
     vast_search: a => { st.filters.push(a.filter); if(st.searchError){ throw st.searchError; }
       return ((a.filter.minDown > 0 || a.filter.minReliability > 0) ? st.offersStrict : st.offersLoose).map(summary); },
     vast_gpu_names: () => st.gpuNames.slice(),
+    vast_gpu_speeds: a => { st.speedAsked = (st.speedAsked || []).concat([a.names.length]); return summary(st.gpuSpeeds || {}); },
     vast_gpu_infos: a => { st.infoAsked = (st.infoAsked || []).concat([a.names]); return a.names.map(n => st.gpuInfo[n]).filter(Boolean); },
     // like the real search: scores travel with the hits, and "score" puts the rated ones first
     model_search: a => { st.searches.push(a); if(a.sort === "score" && st.scoreError) throw st.scoreError;

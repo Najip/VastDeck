@@ -87,6 +87,12 @@ through two searches, both against public catalogs and without any login:
   from current offers (`vast_gpu_infos`, one search for all of them), and the plan is
   made for the smallest card, or for the Memory per GPU filter when it asks for more.
   A choice that is exactly a built-in GPU's types uses the built-in, tuned settings.
+  **Fastest for AI** ranks the same types by what Vast measured on the offers up right
+  now (`vast_gpu_speeds`: a few searches over batches of types, medians per type):
+  memory speed (a chat model reads all its weights for every word it writes, so this
+  sets the speed of answers), DLPerf, or memory speed per dollar. Vast's TFLOPS figure
+  is left out: it counts plain math, not the AI math, and puts an RTX 4090 above an
+  H100.
 
 The offer search takes the options from the chooser (number of GPUs, disk, price
 limit, download speed, reliability, region, datacenter hosts, sort order) and from

@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{gpu_types, instance_summary, offer_query, offer_summary, rank_offers};
+use crate::util::{gpu_speeds, gpu_types, instance_summary, offer_query, offer_summary, rank_offers};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -328,6 +328,56 @@ pub async fn vast_gpu_infos(app: AppHandle, names: Vec<String>) -> Result<Value,
             .iter()
             .filter_map(|n| found.get(n).map(|(v, p)| json!({ "name": n, "vram_gb": v, "min_dph": p })))
             .collect::<Vec<_>>()))
+    })
+    .await
+}
+
+/// How each GPU type does for AI right now, from Vast's own measurements on the
+/// offers up (see util::gpu_speeds): { name: { offers, mem_bw, dlperf, dph, vram_gb } },
+/// types nobody offers left out. The names go in batches of a few (the page sends
+/// them in the tree's order, so a batch is mostly one family), searched a few at a
+/// time; a type its batch did not show gets a short search of its own.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_gpu_speeds(app: AppHandle, names: Vec<String>) -> Result<Value, String> {
+    blocking(move || {
+        if names.is_empty() || names.len() > 300 {
+            return Err("No GPU types to compare.".into());
+        }
+        let run = |batches: Vec<Vec<String>>, limit: u32| -> Vec<Value> {
+            let mut offers = Vec::new();
+            for round in batches.chunks(6) {
+                let answers: Vec<Vec<Value>> = std::thread::scope(|scope| {
+                    let handles: Vec<_> = round
+                        .iter()
+                        .map(|list| {
+                            let app = &app;
+                            let body = offer_query(&json!({ "gpuNames": list, "disk": 10, "direct": false })).map(|mut b| {
+                                b["limit"] = json!(limit);
+                                b
+                            });
+                            scope.spawn(move || {
+                                body.and_then(|b| call_public(app, "POST", "/bundles/", &[], Some(b)))
+                                    .map(|v| v["offers"].as_array().into_iter().flatten().map(offer_summary).collect())
+                                    .unwrap_or_default()
+                            })
+                        })
+                        .collect();
+                    handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+                });
+                offers.extend(answers.into_iter().flatten());
+            }
+            offers
+        };
+        // Vast answers with a sample of the matching offers: each batch is asked
+        // twice, and an offer seen twice counts once.
+        let batches: Vec<Vec<String>> = names.chunks(6).flat_map(|c| [c.to_vec(), c.to_vec()]).collect();
+        let mut offers = run(batches, 64);
+        let seen: std::collections::HashSet<String> = offers.iter().filter_map(|o| o["gpu_name"].as_str().map(str::to_string)).collect();
+        let missing: Vec<Vec<String>> = names.iter().filter(|n| !seen.contains(*n)).take(40).map(|n| vec![n.clone()]).collect();
+        offers.extend(run(missing, 5));
+        let mut ids = std::collections::HashSet::new();
+        offers.retain(|o| o["id"].as_u64().is_none_or(|id| ids.insert(id)));
+        Ok(gpu_speeds(&offers))
     })
     .await
 }
