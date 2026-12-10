@@ -54,7 +54,7 @@ fn log_clear(app: AppHandle) {
 async fn log_save(app: AppHandle) -> Result<String, String> {
     blocking(move || {
         let lines = log_lines(&app);
-        let dir = app.path().download_dir().map_err(|e| e.to_string()).or_else(|_| data_dir(&app))?;
+        let dir = downloads_dir(&app)?;
         let (y, m, d, h, mi, s) = utc_parts(epoch_secs());
         let path = dir.join(format!("vastdeck-log-{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}.txt"));
         let mut out = format!(
@@ -82,6 +82,11 @@ pub fn is_portable() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let name = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     name.contains("portable") || exe.parent().map(|p| p.join("portable.txt").exists()).unwrap_or(false)
+}
+
+/// The user's Downloads folder (VastDeck's own folder when there is none).
+pub fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().download_dir().map_err(|e| e.to_string()).or_else(|_| data_dir(app))
 }
 
 pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -338,6 +343,10 @@ pub fn run() {
             crate::cloudflare::cf_check_chat,
             crate::cloudflare::cf_start,
             crate::cloudflare::cf_stop,
+            crate::backup::backup_save,
+            crate::backup::backup_list,
+            crate::backup::backup_read,
+            crate::backup::backup_restore,
             vast::vast_user,
             vast::vast_instances,
             vast::vast_instance,

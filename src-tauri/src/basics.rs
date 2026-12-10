@@ -51,28 +51,28 @@ pub async fn settings_status(app: AppHandle) -> Result<SettingsStatus, String> {
 
 /// Saves (or, with an empty string, removes) the Vast API key. The key is kept in
 /// settings.json on this device and is never written to the log.
+pub(crate) fn set_api_key(app: &AppHandle, key: &str) -> Result<(), String> {
+    let key = key.trim().to_string();
+    if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("That does not look like an API key (it contains spaces).".into());
+    }
+    let mut s = settings_read(app);
+    s["vast_api_key"] = json!(key);
+    let path = data_dir(app)?.join("settings.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&s).unwrap_or_default()).map_err(|e| format!("Could not save settings: {e}"))?;
+    // Only the owner may read the file that holds the key.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    log(app, false, if key.is_empty() { "Vast API key removed" } else { "Vast API key saved" });
+    Ok(())
+}
+
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn settings_set_key(app: AppHandle, key: String) -> Result<(), String> {
-    blocking(move || {
-        let key = key.trim().to_string();
-        if key.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err("That does not look like an API key (it contains spaces).".into());
-        }
-        let mut s = settings_read(&app);
-        s["vast_api_key"] = json!(key);
-        let path = data_dir(&app)?.join("settings.json");
-        std::fs::write(&path, serde_json::to_string_pretty(&s).unwrap_or_default())
-            .map_err(|e| format!("Could not save settings: {e}"))?;
-        // Only the owner may read the file that holds the key.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
-        log(&app, false, if key.is_empty() { "Vast API key removed" } else { "Vast API key saved" });
-        Ok(())
-    })
-    .await
+    blocking(move || set_api_key(&app, &key)).await
 }
 
 /// True when something answers HTTP on this device's port (any status counts).

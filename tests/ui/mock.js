@@ -28,6 +28,9 @@
     return {active: true, mode: r.mode, port: r.port, running: true, online, connections: online ? 4 : 0,
             url: r.mode === "quick" ? "https://quiet-river-blue-moon.trycloudflare.com" : "https://" + (cf().web || {}).hostname, error: online ? null : st.cfError || null};
   };
+  const bkParse = text => { let d; try{ d = JSON.parse(text); }catch(e){ throw "That file is not a VastDeck backup."; }
+    if(!d || d.format !== "vastdeck-backup" || typeof d.settings !== "object") throw "That file is not a VastDeck backup."; return d; };
+  const bkInfo = d => ({made: d.made, app: d.app, from: d.from, secrets: !!d.secrets, settings: Object.keys(d.settings).length});
   const cfStatus = () => ({hasToken: !!cf().token, tokenHint: cf().token ? cf().token.slice(-4) : "", web: cf().web || null, run: runStatus()});
   const H = {
     cloudflared_status: () => ({installed: !!st.cfdInstalled, usable: !!st.cfdInstalled, source: st.cfdInstalled ? "vastdeck" : "none", version: st.cfdInstalled ? "2026.12.0" : null, pinned: "2026.12.0", supported: true}),
@@ -52,6 +55,34 @@
       return {started: !same, run: runStatus()};
     },
     cf_stop: () => { if(cf().run) st.cfStops = (st.cfStops || 0) + 1; cf().run = null; return {active: false}; },
+    // Backups: st.backups is the Downloads folder. The fake keeps a backup's passphrase
+    // in the clear; the real program locks the keys with it (backup.rs).
+    backup_save: a => {
+      if(a.passphrase && a.passphrase.length < 8) throw "Use a passphrase of at least 8 characters, or none to leave the keys and tokens out.";
+      const bs = st.backups = st.backups || [], made = new Date(Date.UTC(2026, 11, 10, 14, 39, bs.length)).toISOString().replace(/\.\d+Z$/, "Z");
+      const doc = {format: "vastdeck-backup", version: 1, made, app: "0.1.0", from: {os: st.os || "windows", arch: "x86_64", edition: st.edition || "Full"}, settings: a.settings};
+      if(a.passphrase) doc.secrets = {pass: a.passphrase};
+      const name = "VastDeck-backup-20261210-1439" + String(bs.length).padStart(2, "0") + ".json";
+      bs.push({name, path: "C:/Users/me/Downloads/" + name, text: JSON.stringify(doc, null, 2)});
+      return {path: "C:/Users/me/Downloads/" + name, name, secrets: !!a.passphrase};
+    },
+    backup_list: () => (st.backups || []).map(b => ({name: b.name, path: b.path, info: bkInfo(JSON.parse(b.text))})).reverse(),
+    backup_read: a => {
+      const text = a.path ? ((st.backups || []).find(b => b.path === a.path) || {}).text : a.text;
+      if(!text) throw "Choose a backup first.";
+      return {info: bkInfo(bkParse(text)), text};
+    },
+    backup_restore: a => {
+      const doc = bkParse(a.text), restored = ["settings"];
+      if(doc.secrets && a.passphrase){
+        if(a.passphrase !== doc.secrets.pass) throw "The passphrase does not open this backup's keys and tokens.";
+        restored.push("Vast API key", "SSH key");
+      }
+      st.restores = (st.restores || 0) + 1;
+      const settings = {};
+      Object.keys(doc.settings).filter(k => k !== "vd.lan").forEach(k => settings[k] = doc.settings[k]);
+      return {settings, restored, keysLeft: !!doc.secrets && !a.passphrase};
+    },
     app_info: () => ({name: "VastDeck", version: "0.1.0-canary-test", edition: st.edition || "Full", os: st.os || "windows"}),
     detect_specs: () => ({cores: 4, ram_gb: 8, recommend_lite: true, reason: ""}),
     log_get: () => [], log_config: () => null, log_clear: () => null, log_save: () => "C:/x.txt",

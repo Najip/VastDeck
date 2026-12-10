@@ -81,6 +81,28 @@
             <button class="btn sm" id="btn-key-make" hidden>Create key</button>
             <button class="btn sm" id="btn-key-copy" hidden>Copy public key</button></div>
           <div class="btns"><button class="btn sm" id="btn-pc-check">Check again</button></div>
+          <details class="more" id="bk">
+            <summary>Backup and restore</summary>
+            <div class="mgrp">Back up this PC</div>
+            <input type="password" id="bk-pass" placeholder="Passphrase, to take the keys along (optional)" autocomplete="new-password" spellcheck="false" />
+            <div class="inrow" style="margin-top:8px">
+              <input type="password" id="bk-pass2" placeholder="The passphrase again" autocomplete="new-password" spellcheck="false" hidden />
+              <button class="btn sm" id="btn-bk-save">Back up</button>
+            </div>
+            <p class="hint">One file in your Downloads folder, for VastDeck on any system: Windows, macOS, Linux or Android, x64 or arm64. It holds your choices, options, guide and the instance you follow. With a passphrase of 8 characters or more, it also holds the Vast API key, VastDeck's SSH key and the Cloudflare settings, locked with that passphrase; without one, they stay out of the file. Nobody can unlock them without the passphrase, so keep it somewhere safe.</p>
+            <div class="mgrp">Restore</div>
+            <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-bk-file">Choose a backup file</button>
+              <input type="file" id="bk-file" accept=".json,application/json" hidden /></div>
+            <div id="bk-list"></div>
+            <div id="bk-chosen" hidden>
+              <p class="bkinfo" id="bk-info"></p>
+              <div class="inrow">
+                <input type="password" id="bk-open" placeholder="The backup's passphrase" autocomplete="off" spellcheck="false" />
+                <button class="btn sm" id="btn-bk-restore">Restore</button>
+              </div>
+            </div>
+            <p class="hint" id="bk-msg"></p>
+          </details>
         </section>
 
         <section class="card">

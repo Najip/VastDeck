@@ -461,8 +461,63 @@ try:
     r = call("cf_forget_token")["ok"]
     ok(r["hasToken"] is False and "good-cf-token" not in open(cfj).read(), "the token can be removed again")
 
+    print("6. backup and restore, to another device")
+    DL = os.path.join(ROOT, "Download")
+    os.makedirs(os.path.join(DL, "1DM", "Others"))
+    ENV["VASTDECK_DOWNLOADS"] = DL
+    ok(len(call("cf_set_token", {"token": "good-cf-token"})["ok"]["zones"]) == 2, "a Cloudflare token to carry along")
+    page = {"vd.pick": {"model": "q4", "gpu": "pro6000"}, "vd.lan": True, "vd.opt": {"minDown": 300, "more": {"minGpuRam": 24}},
+            "vd.conn": {"id": 9001, "host": "ssh4.vast.ai", "port": 12345, "wantTunnel": True, "liveChat": 8081, "shared": True}}
+    ok("at least 8 characters" in call("backup_save", {"settings": page, "passphrase": "short"}).get("err", ""), "a short passphrase is refused")
+    r = call("backup_save", {"settings": page, "passphrase": "correct horse battery"})["ok"]
+    path, text = r["path"], open(r["path"]).read()
+    ok(r["secrets"] is True and os.path.dirname(path) == DL and r["name"].startswith("VastDeck-backup-"), "saved in Download, with the keys: " + r["name"])
+    key = open(os.path.join(HOME, ".ssh", "vastdeck_ed25519")).read()
+    ok("abc123secret" not in text and "good-cf-token" not in text and "PRIVATE KEY" not in text, "no key or token can be read in the file")
+    doc = json.loads(text)
+    ok("vd.lan" not in doc["settings"] and doc["settings"]["vd.conn"]["wantTunnel"] is False and "liveChat" not in doc["settings"]["vd.conn"],
+       "this device's tunnel and network sharing stay behind")
+    r2 = call("backup_save", {"settings": page, "passphrase": ""})["ok"]
+    ok(r2["secrets"] is False and "secrets" not in json.load(open(r2["path"])) and r2["name"] != r["name"],
+       "without a passphrase only the settings are saved, never over the first file")
+    shutil.move(r2["path"], os.path.join(DL, "1DM", "Others", r2["name"]))
+    found = call("backup_list")["ok"]
+    ok(len(found) == 2 and {f["info"]["secrets"] for f in found} == {True, False}, "both are found, also the one a downloader moved into a folder")
+    # The other device: a home that never ran VastDeck.
+    HOME2 = os.path.join(ROOT, "home2")
+    os.makedirs(HOME2)
+
+    def call2(cmd, args=None):
+        argv = [CLI, "call", cmd] + ([b64(args)] if args is not None else [])
+        out = subprocess.run(argv, env=dict(ENV, VASTDECK_HOME=HOME2), capture_output=True, text=True, timeout=120).stdout.strip().splitlines()
+        return json.loads(out[-1]) if out else {"err": "no output"}
+
+    r = call2("backup_read", {"path": path})["ok"]
+    ok(r["info"]["secrets"] is True and r["text"] == text, "read back by its path: " + json.dumps(r["info"]))
+    ok("Only VastDeck backups in the Downloads folder" in call2("backup_read", {"path": "/etc/passwd"}).get("err", ""), "nothing outside Download is read")
+    ok("passphrase does not open" in call2("backup_restore", {"text": text, "passphrase": "wrong horse battery"}).get("err", ""), "a wrong passphrase restores nothing")
+    ok(call2("settings_status")["ok"]["has_key"] is False, "and changes nothing")
+    r = call2("backup_restore", {"text": text, "passphrase": "correct horse battery"})["ok"]
+    ok(r["restored"] == ["settings", "Vast API key", "SSH key", "Cloudflare settings"] and r["settings"]["vd.pick"]["gpu"] == "pro6000",
+       "restored: " + ", ".join(r["restored"]))
+    st = call2("settings_status")["ok"]
+    ok(st["has_key"] is True and st["key_hint"] == "cret", "the API key works there")
+    k2 = os.path.join(HOME2, ".ssh", "vastdeck_ed25519")
+    ok(open(k2).read() == key and os.stat(k2).st_mode & 0o777 == 0o600, "the same SSH key, readable by its owner only")
+    ok(call2("cf_status")["ok"]["hasToken"] is True, "the Cloudflare token too")
+    other = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3RoZXI=\n-----END OPENSSH PRIVATE KEY-----\n"
+    open(k2, "w").write(other)
+    call2("backup_restore", {"text": text, "passphrase": "correct horse battery"})
+    aside = [n for n in os.listdir(os.path.dirname(k2)) if n.startswith("vastdeck_ed25519.before-restore-") and not n.endswith(".pub")]
+    ok(open(k2).read() == key and len(aside) == 1 and open(os.path.join(os.path.dirname(k2), aside[0])).read() == other,
+       "a different key that was there is kept beside it")
+    made_elsewhere = dict(doc, **{"from": {"os": "windows", "arch": "x86_64", "edition": "Full"}})
+    r = call2("backup_restore", {"text": json.dumps(made_elsewhere), "passphrase": ""})["ok"]
+    ok(r["keysLeft"] is True and r["restored"] == ["settings"], "a backup from Windows x64 restores here; without the passphrase only its settings")
+    del ENV["VASTDECK_DOWNLOADS"]
+
     if os.environ.get("VD_CLI_GATE"):
-        print("6. release build on an unsupported kernel")
+        print("7. release build on an unsupported kernel")
         r = call("app_info", cli=os.environ["VD_CLI_GATE"])
         ok(r["ok"]["supported"] is False and r["ok"]["unsupported"] == "VastDeck does not support this device.", "app_info says so: " + json.dumps(r["ok"]))
         ok(call("vast_user", cli=os.environ["VD_CLI_GATE"]).get("err") == "VastDeck does not support this device.", "and every step is refused")

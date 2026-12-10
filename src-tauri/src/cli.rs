@@ -30,7 +30,7 @@
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
 use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_candidates, url_ok_to_open};
 use crate::basics::{local_http_ready, settings_set_key, settings_status};
-use crate::{api_key, build_label, cloudflare, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
+use crate::{api_key, backup, build_label, cloudflare, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -269,6 +269,10 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
             a["emails"].as_str().unwrap_or("").to_string(),
         ))),
         "cf_stop" => to_json(block_on(cloudflare::cf_stop(h()))),
+        "backup_save" => to_json(block_on(backup::backup_save(h(), a["settings"].clone(), a["passphrase"].as_str().unwrap_or("").to_string()))),
+        "backup_list" => to_json(block_on(backup::backup_list(h()))),
+        "backup_read" => to_json(block_on(backup::backup_read(h(), a["path"].as_str().map(str::to_string), a["text"].as_str().map(str::to_string)))),
+        "backup_restore" => to_json(block_on(backup::backup_restore(h(), arg_str(a, "text")?, a["passphrase"].as_str().unwrap_or("").to_string()))),
         "vast_user" => to_json(block_on(vast::vast_user(h()))),
         "vast_instances" => to_json(block_on(vast::vast_instances(h()))),
         "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),
@@ -452,7 +456,7 @@ fn log_config(app: &AppHandle, enabled: bool, diagnostic: bool) -> Result<Value,
 fn log_save(app: &AppHandle) -> Result<String, String> {
     let (lines, _) = log_since(app, 0);
     let (y, m, d, h, mi, s) = utc_parts(epoch_secs());
-    let dir = Path::new("/sdcard/Download");
+    let dir = downloads_dir(app)?;
     let path = dir.join(format!("vastdeck-log-{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}.txt"));
     let head = format!(
         "VastDeck {} (Android module) on {}\nSaved {y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC, {} lines\n\n",

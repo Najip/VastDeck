@@ -46,11 +46,35 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const inv = (cmd, args) => inApp ? T.core.invoke(cmd, args) : Promise.reject("This works inside the VastDeck app.");
 const msg = e => (e && e.message) ? e.message : String(e);
+// `restoring`: a restore has written the backup's settings and the page is
+// reloading; nothing may write over them before it does.
+let restoring = false;
 const store = {
   get(k, d){ try{ const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }catch(e){ return d; } },
-  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  set(k, v){ if(restoring) return; try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e; };
+
+// The page's settings that a backup carries (as PAGE_KEYS in backup.rs): sharing on
+// this device's network (vd.lan) stays with the device.
+const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.guide.view","vd.guide.done","vd.guide.pub","vd.guide.web","vd.web","vd.conn"];
+// A restore starts the page again with the backup's settings in its address
+// (#vd-restore=…): settings written to localStorage just before a reload are not
+// always there yet when the new page reads them. They are written here, before
+// anything below reads them, and the address is cleaned at once.
+let restoredReport = null;
+(() => {
+  const tag = "#vd-restore=", h = location.hash;
+  if(!h.startsWith(tag)) return;
+  try{ history.replaceState(null, "", location.href.split("#")[0]); }catch(e){}
+  let p = null;
+  try{ p = JSON.parse(decodeURIComponent(h.slice(tag.length))); }catch(e){ return; }
+  if(!p || !p.settings || typeof p.settings !== "object") return;
+  for(const k of BK_KEYS){
+    try{ if(k in p.settings) localStorage.setItem(k, JSON.stringify(p.settings[k])); else localStorage.removeItem(k); }catch(e){}
+  }
+  restoredReport = p.report || null;
+})();
 
 // A pasted password, token or private key has no business in any field but the
 // API key one. Fields guarded with this are cleared when they see one.
@@ -695,6 +719,116 @@ async function ensurePc(){
   pubkey = await inv("ensure_key");
   await refreshPc();
   return pubkey;
+}
+
+// ---------------------------------------------------------------- Deck: backup and restore
+// A backup is one file in Downloads that any VastDeck reads, on any system and
+// processor (src-tauri/src/backup.rs). The page hands over its own settings, the
+// program adds the keys and tokens (locked with the passphrase) and writes the file.
+const BK_MAX = 64 * 1024;   // as MAX_SIZE in backup.rs
+let bkChosen = null, bkSaving = false;
+function pageSettings(){
+  const o = {};
+  for(const k of BK_KEYS){ const v = store.get(k, null); if(v != null) o[k] = v; }
+  return o;
+}
+// "made 10 Dec 2026, 21:39 by VastDeck 0.1.0 Full on Windows x64"
+function bkMade(i){
+  const f = i.from || {}, d = new Date(i.made);
+  const sys = ({windows:"Windows", macos:"macOS", linux:"Linux", android:"Android"})[f.os] || f.os || "?";
+  const cpu = ({x86_64:"x64", aarch64:"arm64"})[f.arch] || f.arch || "";
+  const ed = f.edition && f.edition !== "Android module" ? " " + f.edition : "";
+  const when = isNaN(d) ? "at an unknown time" : d.toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
+  return "made " + when + " by VastDeck " + (i.app || "?") + ed + " on " + sys + (cpu ? " " + cpu : "");
+}
+function bkPassRow(){
+  const has = !!$("bk-pass").value;
+  $("bk-pass2").hidden = !has; if(!has) $("bk-pass2").value = "";
+}
+async function bkList(){
+  const box = $("bk-list"); box.textContent = "";
+  if(!inApp) return;
+  let list = [];
+  try{ list = await inv("backup_list"); }catch(e){ note("bk-msg", "Could not look in the Downloads folder: " + msg(e), "warn"); return; }
+  if(!list.length) return;
+  box.appendChild(el("div", "hint", "Backups in your Downloads folder:"));
+  for(const b of list){
+    const row = el("div", "offer"), g = el("div", "grow");
+    g.appendChild(el("b", "", b.name));
+    g.appendChild(el("small", "", bkMade(b.info) + (b.info.secrets ? " · with the keys, locked" : " · settings only")));
+    const use = el("button", "btn sm", "Use");
+    use.onclick = () => bkRead({path: b.path});
+    row.append(g, use); box.appendChild(row);
+  }
+}
+async function bkSave(){
+  if(!inApp){ toast("Backups are made inside the VastDeck app."); return; }
+  if(bkSaving) return;
+  const pass = $("bk-pass").value;
+  if(pass && [...pass].length < 8){ note("bk-msg", "Use a passphrase of at least 8 characters, or none to leave the keys and tokens out.", "warn"); return; }
+  if(pass && $("bk-pass2").value !== pass){ note("bk-msg", "The two passphrases are not the same. Type it again in both fields.", "warn"); return; }
+  bkSaving = true; $("btn-bk-save").disabled = true; note("bk-msg", pass ? "Locking the keys and saving…" : "Saving…");
+  try{
+    savePick(); store.set("vd.conn", conn);
+    const r = await inv("backup_save", {settings: pageSettings(), passphrase: pass});
+    $("bk-pass").value = ""; bkPassRow();
+    note("bk-msg", "Saved in your Downloads folder as " + r.name + (r.secrets ? ", with the keys and tokens locked with your passphrase." : ", settings only (no passphrase, so no keys or tokens)."), "");
+    act("Backup saved: " + r.path + (r.secrets ? " (with the keys and tokens, locked)" : " (settings only)"), "good");
+    await bkList();
+  }catch(e){ note("bk-msg", msg(e), "warn"); }
+  finally{ bkSaving = false; $("btn-bk-save").disabled = false; }
+}
+// A backup chosen by the file picker ({text}) or from the list ({path}).
+async function bkRead(src){
+  if(!inApp){ toast("Backups are restored inside the VastDeck app."); return; }
+  bkChosen = null; $("bk-chosen").hidden = true;
+  try{
+    const r = await inv("backup_read", src);
+    bkChosen = r;
+    const i = r.info;
+    $("bk-info").textContent = "Chosen: the backup " + bkMade(i) + ". " +
+      (i.secrets ? "It holds the settings and the keys and tokens, locked. Give its passphrase to restore them too, or leave the field empty for the settings only."
+                 : "It holds the settings only.") +
+      (billing() ? " The instance followed now (#" + conn.id + ") keeps running and billing after a restore; it stays on your Vast account." : "");
+    $("bk-open").hidden = !i.secrets; $("bk-open").value = "";
+    $("bk-chosen").hidden = false; note("bk-msg", "");
+  }catch(e){ note("bk-msg", msg(e), "warn"); }
+}
+async function bkFile(){
+  const f = $("bk-file").files[0]; $("bk-file").value = "";
+  if(!f) return;
+  if(f.size > BK_MAX){ note("bk-msg", "That file is not a VastDeck backup.", "warn"); return; }
+  let text = "";
+  try{ text = await f.text(); }catch(e){ note("bk-msg", "Could not read that file: " + msg(e), "warn"); return; }
+  await bkRead({text});
+}
+// Replaces this device's settings with the backup's, then starts the page again.
+async function bkRestore(){
+  if(!bkChosen) return;
+  if(tunnelUp || conn.wantTunnel){ note("bk-msg", "Close the tunnel first (card 5): a restore changes the instance VastDeck follows.", "warn"); return; }
+  const chosen = bkChosen, pass = chosen.info.secrets ? $("bk-open").value : "";
+  await guarded("Restore", async () => {
+    let r;
+    try{ r = await inv("backup_restore", {text: chosen.text, passphrase: pass}); }
+    catch(e){ note("bk-msg", msg(e), "warn"); throw e; }
+    $("bk-open").value = "";
+    restoring = true;
+    const settings = r.settings && typeof r.settings === "object" ? r.settings : {};
+    for(const k of BK_KEYS){
+      try{ if(k in settings) localStorage.setItem(k, JSON.stringify(settings[k])); else localStorage.removeItem(k); }catch(e){}
+    }
+    // The page started again takes them from its address (see the top of this file).
+    const pay = {settings, report: {line: bkMade(chosen.info), restored: r.restored, keysLeft: !!r.keysLeft}};
+    try{ history.replaceState(null, "", location.href.split("#")[0] + "#vd-restore=" + encodeURIComponent(JSON.stringify(pay))); }catch(e){}
+    location.reload();
+  });
+}
+// After the reload: what the restore brought, in Activity.
+function bkReport(){
+  const r = restoredReport; restoredReport = null;
+  if(!r || !Array.isArray(r.restored)) return;
+  act("Restored the backup " + r.line + ": " + r.restored.join(", ") + ".", "good");
+  if(r.keysLeft) act("Its keys and tokens stayed out (no passphrase given). Restore it again with the passphrase to bring them too.", "dim");
 }
 
 // Other instances on the account (not the one being followed), each with a Use button.
@@ -1643,6 +1777,12 @@ function wire(){
   $("in-gpu-filter").addEventListener("input", renderGpuList);
 
   $("btn-pc-check").onclick = refreshPc;
+  $("bk").addEventListener("toggle", () => { if($("bk").open){ note("bk-msg", inApp ? "" : "Backup and restore work inside the VastDeck app."); bkList(); } });
+  $("bk-pass").addEventListener("input", bkPassRow);
+  $("btn-bk-save").onclick = bkSave;
+  $("btn-bk-file").onclick = () => $("bk-file").click();
+  $("bk-file").onchange = bkFile;
+  confirmClick($("btn-bk-restore"), () => "Click again: replaces this " + dev() + "'s settings", bkRestore);
   $("btn-ssh-install").onclick = () => guarded("Install", async () => { act("Installing OpenSSH (Windows will ask for permission)…", "step"); const m = await inv("install_ssh"); act(m, "good"); await refreshPc(); });
   $("btn-key-make").onclick = () => guarded("Create key", async () => { await inv("ensure_key"); act("SSH key created.", "good"); await refreshPc(); });
   $("btn-key-copy").onclick = () => { copy(pubkey); toast("Public key copied. It is safe to share; paste it under Keys in the Vast console if you rent by hand."); };
@@ -1762,6 +1902,7 @@ async function init(){
   });
   T.event.listen("vd-done", e => { const w = waiters[e.payload.id]; if(w){ delete waiters[e.payload.id]; w(e.payload.code); } });
   T.event.listen("vd-close-asked", showQuit);
+  bkReport();
   // Earlier log lines first; a failure here (a refused device) must not stop the rest.
   try{ (await inv("log_get")).forEach(l => appendLine($("log-out"), l)); }catch(e){}
   try{

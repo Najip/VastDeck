@@ -813,6 +813,83 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('S. backup and restore: passphrase checks, the Downloads list, another device\'s file');
+  {
+    const seed = {'vd.opt': {count: 2, ctx: 65536, build: 'auto', region: 'any', sort: 'price', disk: 0, maxDph: 0, minDown: 0, minRel: 0, more: {minCuda: 12.8}},
+                  'vd.pick': {model: 'q4', gpu: '5090', stack: 'ollama', kind: 'abl', sort: 'downloads'}, 'vd.lan': true,
+                  'vd.conn': {id: 4242, host: 'ssh4.vast.ai', port: 12345, status: 'exited', intended: 'stopped', addrs: [], ollamaPort: 11434, chatPort: 8080, localChat: 8080, wantTunnel: false}};
+    const t = await open(browser, {instances: [{id: 4242, label: 'vastdeck', status: 'exited', intended: 'stopped', msg: '', gpu: 'RTX 5090', dph: 0.61, start: 0, addrs: []}]}, seed);
+    const msgTxt = () => t.text('bk-msg');
+    await t.page.click('#bk summary');
+    await t.page.waitForTimeout(80);
+    ok(calls(await t.fake(), 'backup_list').length === 1 && (await t.page.locator('#bk-list .offer').count()) === 0, 'opening the panel looks in Downloads; nothing there yet');
+    ok(await t.page.locator('#bk-pass2').isHidden(), 'the second passphrase field waits for a passphrase');
+    await t.page.fill('#bk-pass', 'short'); await t.page.dispatchEvent('#bk-pass', 'input');
+    ok(!(await t.page.locator('#bk-pass2').isHidden()), 'and shows with one');
+    await t.page.click('#btn-bk-save');
+    ok(/at least 8 characters/.test(await msgTxt()) && !calls(await t.fake(), 'backup_save').length, 'a short passphrase is refused before anything is saved');
+    await t.page.fill('#bk-pass', 'correct horse'); await t.page.dispatchEvent('#bk-pass', 'input'); await t.page.fill('#bk-pass2', 'correct hose');
+    await t.page.click('#btn-bk-save');
+    ok(/not the same/.test(await msgTxt()) && !calls(await t.fake(), 'backup_save').length, 'two different passphrases are refused');
+    await t.page.fill('#bk-pass2', 'correct horse');
+    await t.page.click('#btn-bk-save');
+    await t.page.waitForFunction(() => /Saved in your Downloads/.test(document.getElementById('bk-msg').textContent), null, {timeout: 3000});
+    let f = await t.fake(); const sv = calls(f, 'backup_save')[0][1];
+    ok(sv.passphrase === 'correct horse' && sv.settings['vd.opt'].more.minCuda === 12.8 && sv.settings['vd.conn'].id === 4242 && sv.settings['vd.pick'].gpu === '5090', 'the page hands over its settings and the passphrase');
+    ok(!('vd.lan' in sv.settings), 'sharing on this network stays with the device');
+    ok(/with the keys and tokens locked/.test(await msgTxt()), 'the message says the keys went along, locked: ' + await msgTxt());
+    ok((await t.page.inputValue('#bk-pass')) === '' && await t.page.locator('#bk-pass2').isHidden(), 'the passphrase fields are emptied');
+    ok((await t.page.locator('#bk-list .offer').count()) === 1 && /with the keys, locked/.test(await t.page.locator('#bk-list .offer').first().innerText()), 'the new backup is listed');
+    await t.page.click('#btn-bk-save');
+    await t.page.waitForFunction(() => document.querySelectorAll('#bk-list .offer').length === 2, null, {timeout: 3000});
+    ok(/settings only/.test(await msgTxt()) && calls(await t.fake(), 'backup_save')[1][1].passphrase === '', 'without a passphrase: settings only');
+    ok(/settings only/.test(await t.page.locator('#bk-list .offer').first().innerText()), 'newest first in the list');
+    // restore the one with the keys: the tunnel must be closed first, the passphrase must fit
+    await t.page.locator('#bk-list .offer').nth(1).locator('button').click();
+    await t.page.waitForFunction(() => !document.getElementById('bk-chosen').hidden, null, {timeout: 3000});
+    ok(/made .* by VastDeck 0\.1\.0 Full on Windows x64/.test(await t.text('bk-info')) && !(await t.page.locator('#bk-open').isHidden()), 'the chosen backup is described, with a passphrase field: ' + await t.text('bk-info'));
+    await t.page.evaluate(() => { conn.wantTunnel = true; });
+    ok(/Click again/.test(await dbl(t.page, '#btn-bk-restore')), 'Restore needs a second click');
+    ok(/Close the tunnel first/.test(await msgTxt()) && !calls(await t.fake(), 'backup_restore').length, 'not while the tunnel is wanted');
+    await t.page.evaluate(() => { conn.wantTunnel = false; });
+    await t.page.fill('#bk-open', 'wrong horse');
+    await dbl(t.page, '#btn-bk-restore');
+    await t.page.waitForFunction(() => /passphrase does not open/.test(document.getElementById('bk-msg').textContent), null, {timeout: 3000});
+    ok(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.conn')).id === 4242), 'a wrong passphrase changes nothing');
+    // change something here, then restore: the backup's settings come back
+    await t.page.evaluate(() => { localStorage.setItem('vd.autochat', 'false'); });
+    await t.page.fill('#bk-open', 'correct horse');
+    await Promise.all([t.page.waitForEvent('load'), dbl(t.page, '#btn-bk-restore')]);
+    await t.page.waitForTimeout(250);
+    const st = await t.page.evaluate(() => Object.fromEntries(['vd.opt', 'vd.conn', 'vd.autochat', 'vd.lan'].map(k => [k, JSON.parse(localStorage.getItem(k))])));
+    ok(st['vd.opt'].more.minCuda === 12.8 && st['vd.conn'].id === 4242 && st['vd.autochat'] === null, 'after the reload: the backup\'s settings, and what it did not hold is gone');
+    ok(st['vd.lan'] === true, 'this device\'s network sharing is untouched');
+    const a1 = await t.activity();
+    ok(has(a1, /Restored the backup made .*: settings, Vast API key, SSH key\./), 'Activity says what came back: ' + a1.slice(0, 3).join(' | '));
+    // a backup from another device, chosen as a file, restored without its passphrase
+    const other = {format: 'vastdeck-backup', version: 1, made: '2026-12-09T08:05:00Z', app: '0.1.0', from: {os: 'android', arch: 'aarch64', edition: 'Android module'},
+                   settings: {'vd.pick': {model: 'q8', gpu: 'h200', stack: 'ollama', kind: 'reg', sort: 'downloads'}, 'vd.lan': true}, secrets: {pass: 'phone passphrase'}};
+    await t.page.click('#bk summary');
+    await t.page.setInputFiles('#bk-file', {name: 'VastDeck-backup-20261209-080500.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(other))});
+    await t.page.waitForFunction(() => !document.getElementById('bk-chosen').hidden, null, {timeout: 3000});
+    ok(/by VastDeck 0\.1\.0 on Android arm64/.test(await t.text('bk-info')), 'a phone\'s backup, chosen as a file: ' + await t.text('bk-info'));
+    await Promise.all([t.page.waitForEvent('load'), dbl(t.page, '#btn-bk-restore')]);
+    await t.page.waitForTimeout(250);
+    const a2 = await t.activity();
+    ok(has(a2, /Restored the backup made .* on Android arm64: settings\./) && has(a2, /keys and tokens stayed out/), 'restored without the passphrase: settings only, and it says so: ' + a2.slice(0, 3).join(' | '));
+    ok(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.pick')).gpu === 'h200' && localStorage.getItem('vd.opt') === null), 'the phone\'s choice is here now');
+    await t.page.click('#bk summary');
+    await t.page.setInputFiles('#bk-file', {name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{"hello": 1}')});
+    await t.page.waitForFunction(() => /not a VastDeck backup/.test(document.getElementById('bk-msg').textContent), null, {timeout: 3000});
+    ok(await t.page.locator('#bk-chosen').isHidden(), 'any other file is refused');
+    await t.page.setInputFiles('#bk-file', {name: 'big.json', mimeType: 'application/json', buffer: Buffer.alloc(70000, 32)});
+    await t.page.waitForTimeout(100);
+    ok(/not a VastDeck backup/.test(await msgTxt()) && calls(await t.fake(), 'backup_read').length === 1, 'a file over 64 KB is not even read');
+    ok(!/correct horse|phone passphrase/.test((await t.activity()).join('\n')), 'no passphrase in Activity');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

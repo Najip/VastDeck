@@ -18,12 +18,12 @@ const URL = 'file://' + path.resolve(__dirname, '../../src/index.html');
 
 function setup(cli) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vd-bridge-'));
-  const bin = path.join(root, 'bin'), home = path.join(root, 'home');
-  fs.mkdirSync(bin); fs.mkdirSync(home);
+  const bin = path.join(root, 'bin'), home = path.join(root, 'home'), downloads = path.join(root, 'Download');
+  fs.mkdirSync(bin); fs.mkdirSync(home); fs.mkdirSync(downloads);
   fs.copyFileSync(cli, path.join(bin, 'vastdeck-cli')); fs.chmodSync(path.join(bin, 'vastdeck-cli'), 0o755);
   fs.copyFileSync(process.env.VD_KEYGEN, path.join(bin, 'ssh-keygen')); fs.chmodSync(path.join(bin, 'ssh-keygen'), 0o755);
   fs.writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\n# stand-in: run the remote command on this machine\nfor last; do :; done\nexec sh -c "$last"\n', {mode: 0o755});
-  return {root, bin, home};
+  return {root, bin, home, downloads};
 }
 
 async function open(browser, env) {
@@ -34,7 +34,7 @@ async function open(browser, env) {
   await page.exposeFunction('__vdRun', cmd => new Promise(resolve => {
     commands.push(cmd);
     const local = cmd.split(MODULE + '/bin/').join(env.bin + '/');
-    execFile('/bin/sh', ['-c', local], {env: Object.assign({}, process.env, {VASTDECK_HOME: env.home}), timeout: 60000},
+    execFile('/bin/sh', ['-c', local], {env: Object.assign({}, process.env, {VASTDECK_HOME: env.home, VASTDECK_DOWNLOADS: env.downloads}), timeout: 60000, maxBuffer: 4 << 20},
       (err, stdout) => resolve({code: err ? (err.code || 1) : 0, lines: String(stdout).split('\n').filter(Boolean)}));
   }));
   await page.addInitScript(() => {
@@ -98,8 +98,40 @@ async function open(browser, env) {
   ok(where === 'This phone · Termux', 'the Manual tab writes for Termux: ' + where);
   ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
 
+  console.log('4. backup and restore through the bridge');
+  await t.page.click('[data-tab="deck"]');
+  await t.page.click('#bk summary');
+  await t.page.fill('#bk-pass', 'phone passphrase'); await t.page.dispatchEvent('#bk-pass', 'input'); await t.page.fill('#bk-pass2', 'phone passphrase');
+  await t.page.click('#btn-bk-save');
+  await t.page.waitForFunction(() => /Saved in your Downloads folder as VastDeck-backup-/.test(document.getElementById('bk-msg').textContent), null, {timeout: 30000});
+  const files = fs.readdirSync(env.downloads);
+  const saved = files.length === 1 ? fs.readFileSync(path.join(env.downloads, files[0]), 'utf8') : '';
+  ok(/"secrets"/.test(saved) && !/PRIVATE KEY/.test(saved), 'saved in Download, the SSH key locked: ' + files.join(', '));
+  await t.page.waitForSelector('#bk-list .offer', {timeout: 15000});
+  await t.page.locator('#bk-list .offer button').first().click();
+  await t.page.waitForFunction(() => !document.getElementById('bk-chosen').hidden, null, {timeout: 15000});
+  ok(/by VastDeck .* on Linux x64/.test(await t.text('bk-info')), 'found in Download and read by its path: ' + await t.text('bk-info'));
+  await t.page.fill('#bk-open', 'phone passphrase');
+  await t.page.evaluate(() => { const b = document.getElementById('btn-bk-restore'); b.click(); b.click(); });
+  await t.page.waitForFunction(() => /Restored the backup made .*: settings, SSH key\./.test(document.getElementById('activity').textContent), null, {timeout: 30000});
+  ok(true, 'restored with its passphrase; the page started again and says what came back');
+  // a backup near the size limit, chosen as a file, travels as one argument
+  const models = [], doc = () => JSON.stringify({format: 'vastdeck-backup', version: 1, made: '2026-12-09T08:05:00Z', app: '0.1.0',
+    from: {os: 'windows', arch: 'x86_64', edition: 'Full'}, settings: {'vd.models': models}}, null, 2);
+  for (let i = 0; doc().length < 62000; i++) models.push({key: 'm' + i, name: 'Model number ' + i, ollama: 'hf.co/someone/model-' + i + ':Q4_K_M', sizeGB: 20});
+  const big = doc();
+  await t.page.click('#bk summary').catch(() => {});
+  if (!(await t.page.evaluate(() => document.getElementById('bk').open))) await t.page.click('#bk summary');
+  await t.page.setInputFiles('#bk-file', {name: 'VastDeck-backup-big.json', mimeType: 'application/json', buffer: Buffer.from(big)});
+  await t.page.waitForFunction(() => !document.getElementById('bk-chosen').hidden || /not|Could/.test(document.getElementById('bk-msg').textContent), null, {timeout: 30000});
+  ok(/on Windows x64/.test(await t.text('bk-info')), 'a ' + Math.round(big.length / 1024) + ' KB backup from Windows is read: ' + (await t.text('bk-info') || await t.text('bk-msg')));
+  await t.page.evaluate(() => { const b = document.getElementById('btn-bk-restore'); b.click(); b.click(); });
+  await t.page.waitForFunction(() => /Restored the backup made .* on Windows x64: settings\./.test(document.getElementById('activity').textContent), null, {timeout: 30000});
+  ok(await t.page.evaluate(n => (JSON.parse(localStorage.getItem('vd.models')) || []).length === n, models.length), 'and restored: ' + models.length + ' models of its own');
+  ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+
   if (process.env.VD_CLI_GATE) {
-    console.log('4. a release build on an unsupported device');
+    console.log('5. a release build on an unsupported device');
     const g = await open(browser, setup(process.env.VD_CLI_GATE));
     await g.page.waitForFunction(() => document.querySelector('.banner.warnbar'), null, {timeout: 15000});
     ok((await g.page.innerText('.banner.warnbar')) === 'VastDeck does not support this device.', 'a banner says so, and nothing more');

@@ -10,6 +10,7 @@
 #[cfg(not(any(feature = "desktop", feature = "cli")))]
 compile_error!("Build VastDeck with the \"desktop\" or the \"cli\" feature.");
 
+mod backup;
 #[cfg(feature = "cli")]
 pub mod cli;
 mod cloudflare;
@@ -181,6 +182,19 @@ pub const THIS_DEVICE: &str = if cfg!(feature = "cli") {
 } else {
     "this PC"
 };
+
+/// Where saved files go (logs, backups): the Downloads folder, on Android the
+/// phone's Download folder. VASTDECK_DOWNLOADS points the Android program
+/// elsewhere (tests run it on Linux).
+#[cfg(feature = "desktop")]
+pub fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    desktop::downloads_dir(app)
+}
+
+#[cfg(not(feature = "desktop"))]
+pub fn downloads_dir(_app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(std::env::var_os("VASTDECK_DOWNLOADS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/sdcard/Download")))
+}
 
 /// The folder VastDeck keeps its settings, key and log in.
 #[cfg(feature = "desktop")]

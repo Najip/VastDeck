@@ -389,6 +389,13 @@ pub async fn cf_check_chat(port: u16) -> Result<Value, String> {
     .await
 }
 
+/// Replaces the Cloudflare settings with those of a backup (backup.rs). A running
+/// cloudflared is stopped first: it ran with the old ones.
+pub(crate) fn restore(app: &AppHandle, v: &Value) -> Result<(), String> {
+    run_stop(app);
+    save(app, v)
+}
+
 // ---------- commands: running cloudflared ----------
 
 /// What should run: { mode: "own" | "quick", port, emails }. Checked here, so the
