@@ -18,7 +18,7 @@
   }, S);
   const summary = i => JSON.parse(JSON.stringify(i));
   const H = {
-    app_info: () => ({name: "VastDeck", version: "0.1.0-canary-test", edition: "Full", os: "windows"}),
+    app_info: () => ({name: "VastDeck", version: "0.1.0-canary-test", edition: st.edition || "Full", os: st.os || "windows"}),
     detect_specs: () => ({cores: 4, ram_gb: 8, recommend_lite: true, reason: ""}),
     log_get: () => [], log_config: () => null, log_clear: () => null, log_save: () => "C:/x.txt",
     settings_status: () => ({has_key: st.hasKey, key_hint: "abcd", portable: true, data_dir: "x"}),

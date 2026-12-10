@@ -506,7 +506,12 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok((await tunnel.locator('.status').innerText()) === 'Fill in the SSH line first' && await t.page.evaluate(() => document.activeElement.id === 'in-line-m'), 'copy is refused and the field gets focus');
     await t.page.fill('#in-line-m', 'ssh -p 22022 root@ssh9.vast.ai -L 8080:localhost:8080');
     await t.page.fill('#m-ollama', '21434'); await t.page.dispatchEvent('#m-ollama', 'change');
-    ok((await tunnel.locator('pre').innerText()) === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'tunnel command filled in: ' + await tunnel.locator('pre').innerText());
+    ok((await tunnel.locator('pre').innerText()) === 'ssh -i "$env:USERPROFILE\\.ssh\\vastdeck_ed25519" -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'tunnel command filled in, for PowerShell with VastDeck\'s key: ' + await tunnel.locator('pre').innerText());
+    ok((await tunnel.locator('.where').innerText()) === 'This PC · PowerShell', 'Windows commands are marked as PowerShell');
+    ok((await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('pre').innerText()) === 'curl.exe -s http://localhost:11434/api/tags', 'PowerShell gets curl.exe');
+    const partC = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).innerText();
+    ok(/winget install --id=astral-sh\.uv -e/.test(partC) && /open-webui serve --host 127\.0\.0\.1 --port 3000/.test(partC) && !/docker|WSL/i.test(partC), 'Open WebUI on Windows runs from PowerShell, without WSL or Docker');
+    ok((await t.page.locator('#steps .gstep', {hasText: 'Start Open WebUI on your PC'}).locator('pre').innerText()).startsWith('$dir = "$HOME\\open-webui"'), 'the PowerShell block keeps its backslash');
     await tunnel.locator('.copy').click();
     ok((await tunnel.locator('.copy').innerText()) === 'Copied', 'complete command can be copied');
     await t.page.click('[data-tab="deck"]');
@@ -521,6 +526,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok((await sshd.innerText()).includes("echo 'ssh-ed25519 AAAAKEY vastdeck' >> /root/.ssh/authorized_keys"), "this PC's public key is filled in");
     await t.page.fill('#m-pubkey', 'ssh-ed25519 AAAAMINE me@wsl');
     ok((await sshd.innerText()).includes("echo 'ssh-ed25519 AAAAMINE me@wsl'"), 'a typed public key replaces it');
+    ok((await tunnel.locator('pre').innerText()) === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'with a key of your own the tunnel command names no key file');
     await t.page.fill('#m-pubkey', '-----BEGIN OPENSSH PRIVATE KEY----- abc');
     ok((await t.page.inputValue('#m-pubkey')) === '' && /looks like a key or token/.test(await t.text('txt-guard')), 'a private key is cleared at once');
     // ticks, views, resets
@@ -528,13 +534,13 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#steps .gstep', {hasText: 'Rent the instance'}).locator('.tick input').check();
     ok((await t.text('prog')) === '2 of 15 steps done', 'ticks are counted');
     await t.page.locator('#seg-view button', {hasText: 'Daily session'}).click();
-    ok((await nSteps()) === 5 && (await t.text('prog')) === '1 of 5 steps done', 'Daily session shows the 5 session steps');
+    ok((await nSteps()) === 6 && (await t.text('prog')) === '1 of 6 steps done', 'Daily session shows the 6 session steps (with starting Open WebUI)');
     await t.page.locator('#seg-view button', {hasText: 'New instance'}).click();
-    ok((await nSteps()) === 11, 'New instance hides the one-time steps: ' + await nSteps());
+    ok((await nSteps()) === 12, 'New instance hides the one-time steps: ' + await nSteps());
     await t.page.click('#reset-session');
-    ok((await t.text('prog')) === '1 of 11 steps done', 'Untick session steps keeps the instance ticks');
+    ok((await t.text('prog')) === '1 of 12 steps done', 'Untick session steps keeps the instance ticks');
     await t.page.click('#reset-instance');
-    ok((await t.text('prog')) === '0 of 11 steps done' && (await t.page.inputValue('#m-addr')) === '', 'Reset for a new instance unticks and clears the pasted address');
+    ok((await t.text('prog')) === '0 of 12 steps done' && (await t.page.inputValue('#m-addr')) === '', 'Reset for a new instance unticks and clears the pasted address');
     await t.page.locator('#seg-view button', {hasText: 'Full setup'}).click();
     // vLLM stack
     await t.page.locator('#seg-stack button', {hasText: 'vLLM'}).click();
@@ -544,12 +550,42 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-copy-cmd'); ok((await t.page.locator('#toast').innerText()) === 'Commands copied.', 'Copy commands works');
     await t.page.locator('#seg-stack button', {hasText: 'Ollama'}).click();
     // fixes and rules
-    ok((await t.page.locator('#fixes .fix').count()) === 16 && (await t.page.locator('#rules li').count()) === 5, 'fixes and safety rules are listed');
+    let fixes = await t.page.locator('#fixes .fix').allInnerTexts();
+    ok(fixes.length === 16 && (await t.page.locator('#rules li').count()) === 5, 'fixes and safety rules are listed: ' + fixes.length);
+    ok(fixes.some(x => /The term 'ssh' is not recognized/.test(x)) && !fixes.some(x => /docker/i.test(x)), 'Windows gets PowerShell fixes and no Docker ones');
     await t.page.fill('#in-fix', 'tools');
     const fx = await t.page.locator('#fixes .fix').allInnerTexts();
     ok(fx.length >= 1 && fx.every(x => /tool/i.test(x)), 'fix search narrows the list (' + fx.length + ')');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
+  }
+
+  console.log('O2. Manual tab on Linux, macOS and Android: each system its own terminal');
+  {
+    for(const [osName, label] of [["linux", "This PC · Terminal"], ["macos", "This Mac · Terminal"], ["android", "This phone · Termux"]]){
+      const t = await open(browser, {os: osName});
+      await t.page.waitForTimeout(100);
+      await t.page.click('[data-tab="manual"]');
+      await t.page.fill('#in-line-m', 'ssh -p 22022 root@ssh9.vast.ai');
+      const tunnel = t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'});
+      const cmd = await tunnel.locator('pre').innerText(), where = await tunnel.locator('.where').innerText();
+      const steps = await t.page.locator('#steps .gstep').count(), partC = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).count();
+      const test = await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('pre').innerText();
+      const fixes = (await t.page.locator('#fixes .fix').allInnerTexts()).join(' | ');
+      if(osName === "android"){
+        ok(cmd === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:11434 -L 8080:localhost:8080' && where === label, osName + ': Termux tunnel also reaches the instance chat: ' + cmd);
+        ok(partC === 0 && steps === 12, osName + ': no "chat app on your own PC" part: ' + steps + ' steps');
+        ok(/pkg install openssh/.test(fixes) && !/docker|PowerShell|uv tool/i.test(fixes), osName + ': Termux fixes only');
+      }else{
+        ok(cmd === 'ssh -i ~/.ssh/vastdeck_ed25519 -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:11434' && where === label, osName + ': ' + where + ': ' + cmd);
+        ok(test === 'curl -s http://localhost:11434/api/tags' && partC === 1 && steps === 15, osName + ': plain curl and its own part C');
+        const c = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).innerText();
+        if(osName === "linux") ok(/docker run/.test(c) && /-e HOST=127\.0\.0\.1 -e PORT=3000/.test(c) && /docker API/.test(fixes) && !/PowerShell/.test(fixes), 'linux: Open WebUI in Docker on port 3000, Docker fixes');
+        else ok(/uv tool install --python 3\.11 open-webui/.test(c) && /--port 3000/.test(c) && !/docker/i.test(c + fixes), 'macos: Open WebUI through uv, no Docker');
+      }
+      ok(t.errors.length === 0, osName + ': no page errors ' + t.errors.join(' | '));
+      await t.ctx.close();
+    }
   }
 
   console.log('P. things learned from the runbook: tool support, Update Ollama, error tips');

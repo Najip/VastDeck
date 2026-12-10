@@ -1115,15 +1115,38 @@ function wireSshLine(inputId, noteId){
 // command cannot be copied until it is there.
 let guideDirty = true;
 const guide = {view: store.get("vd.guide.view", "all"), done: store.get("vd.guide.done", {})};
+// The system the guide is written for: the app's own (from app_info), otherwise
+// the one this browser runs on. Each system gets its own terminal's commands.
+function guideOs(){
+  if(os) return os;
+  const ua = navigator.userAgent || "";
+  return /Android/i.test(ua) ? "android" : /Windows/i.test(ua) ? "windows" : /Mac OS X|Macintosh/i.test(ua) ? "macos" : "linux";
+}
+// Text that differs per system (see manual.js): the system's own entry, then
+// "unix" for everything but Windows, then "other".
+function osText(x){
+  if(x == null || typeof x !== "object") return x;
+  const o = guideOs();
+  if(x[o] != null) return x[o];
+  if(o !== "windows" && x.unix != null) return x.unix;
+  return x.other != null ? x.other : "";
+}
+const forOs = x => !x.os || x.os.includes(guideOs());
+// Values a command may leave empty (they are not "missing").
+const OPTIONAL = new Set(["keyOpt"]);
 const WHEN = {once:"one time", instance:"each new instance", session:"each session"};
 const NEEDS = {sshPort:["the SSH line", "in-line-m"], sshHost:["the SSH line", "in-line-m"], pubKey:["the public SSH key", "m-pubkey"],
                ollamaPort:["the Ollama port", "m-ollama"], model:["a model", null]};
 const manualPub = () => (store.get("vd.guide.pub", "") || pubkey || "").trim();
 function guideValues(){
   const p = mplan || computePlan(pick.stack);
+  // When the key under Your values is VastDeck's own, the tunnel command names its
+  // file; with a key of the user's own, ssh finds that one by itself.
+  const own = !!pubkey && manualPub() === pubkey.trim(), o = guideOs();
+  const keyOpt = !own || o === "android" ? "" : o === "windows" ? ' -i "$env:USERPROFILE\\.ssh\\vastdeck_ed25519"' : " -i ~/.ssh/vastdeck_ed25519";
   return {model: p.id || "", ctx: String(p.ctx), disk: String(p.disk), need: String(Math.round(p.need)), kv: p.g.opt.kv, gpuName: p.g.name, count: String(p.n),
           sshPort: conn.port ? String(conn.port) : "", sshHost: conn.host || "", ollamaPort: conn.ollamaPort ? String(conn.ollamaPort) : "",
-          pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : ""};
+          pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : "", keyOpt};
 }
 // Writes text into `node`: {name} becomes the value (marked when missing) and
 // `text` becomes code. Returns the names of the values that are still missing.
@@ -1136,6 +1159,7 @@ function fill(node, text, vals, plain){
       const k = /^\{([A-Za-z]+)\}$/.exec(bit);
       if(k && Object.prototype.hasOwnProperty.call(vals, k[1])){
         const v = vals[k[1]];
+        if(!v && OPTIONAL.has(k[1])) return;
         target.appendChild(el("span", "val" + (v ? "" : " missing"), v || "‹" + k[1] + "›"));
         if(!v && !missing.includes(k[1])) missing.push(k[1]);
       }else if(bit) target.appendChild(document.createTextNode(bit));
@@ -1143,14 +1167,14 @@ function fill(node, text, vals, plain){
   });
   return missing;
 }
-const stepShown = s => (!s.stack || s.stack === mplan.s) &&
+const stepShown = s => (!s.stack || s.stack === mplan.s) && forOs(s) &&
   (guide.view === "all" || (guide.view === "instance" && s.when !== "once") || (guide.view === "session" && s.when === "session"));
 let guideSig = "";
 function renderGuide(){
   guideDirty = false;
   const vals = guideValues(), root = $("steps");
   // Nothing that the guide shows has changed: leave it (and any focus in it) alone.
-  const sig = JSON.stringify([vals, guide.view, guide.done, mplan.s]);
+  const sig = JSON.stringify([vals, guide.view, guide.done, mplan.s, guideOs()]);
   if(sig === guideSig && root.childNodes.length) return;
   guideSig = sig; root.innerHTML = "";
   let total = 0, got = 0;
@@ -1173,20 +1197,20 @@ function renderGuide(){
       sh.appendChild(el("h3", null, s.title)); sh.appendChild(el("span", "when wh-" + s.when, WHEN[s.when]));
       body.appendChild(sh);
       s.body.forEach(it => {
-        if(it.stack && it.stack !== mplan.s) return;
-        if(it.p){ fill(body.appendChild(el("p")), it.p, vals); }
-        else if(it.note){ fill(body.appendChild(el("p", "gnote")), it.note, vals); }
-        else if(it.expect){ const p = body.appendChild(el("p", "expect")); p.appendChild(el("b", null, "You should see ")); fill(p, it.expect, vals); }
+        if((it.stack && it.stack !== mplan.s) || !forOs(it)) return;
+        if(it.p){ fill(body.appendChild(el("p")), osText(it.p), vals); }
+        else if(it.note){ fill(body.appendChild(el("p", "gnote")), osText(it.note), vals); }
+        else if(it.expect){ const p = body.appendChild(el("p", "expect")); p.appendChild(el("b", null, "You should see ")); fill(p, osText(it.expect), vals); }
         else if(it.rows){
           const wrap = body.appendChild(el("div", "kvwrap"));
-          if(it.where) wrap.appendChild(el("span", "where w-" + it.where, GUIDE_WHERE[it.where]));
+          if(it.where) wrap.appendChild(el("span", "where w-" + it.where, osText(GUIDE_WHERE[it.where])));
           const tb = wrap.appendChild(el("table", "gkv"));
-          it.rows.forEach(r => { const tr = tb.appendChild(el("tr")); tr.appendChild(el("th", null, r[0])); fill(tr.appendChild(el("td")), r[1], vals); });
+          it.rows.forEach(r => { const tr = tb.appendChild(el("tr")); tr.appendChild(el("th", null, r[0])); fill(tr.appendChild(el("td")), osText(r[1]), vals); });
         }else if(it.cmd){
           const box = body.appendChild(el("div", "gcmd")), bar = box.appendChild(el("div", "cmdbar"));
-          bar.appendChild(el("span", "where w-" + it.where, GUIDE_WHERE[it.where]));
+          bar.appendChild(el("span", "where w-" + it.where, osText(GUIDE_WHERE[it.where])));
           const status = bar.appendChild(el("span", "status")), btn = bar.appendChild(el("button", "copy", "Copy")); btn.type = "button";
-          const pre = box.appendChild(el("pre")), missing = fill(pre, it.cmd, vals, true);
+          const pre = box.appendChild(el("pre")), missing = fill(pre, osText(it.cmd), vals, true);
           btn.onclick = () => {
             if(missing.length){
               const need = NEEDS[missing[0]] || [missing[0], null];
@@ -1209,9 +1233,9 @@ function renderGuide(){
 }
 function renderFixes(){
   const f = $("in-fix").value.trim().toLowerCase(), box = $("fixes"), vals = guideValues(); box.innerHTML = "";
-  GUIDE_FIXES.filter(x => !f || (x.err + " " + x.when + " " + x.fix).toLowerCase().includes(f)).forEach(x => {
+  GUIDE_FIXES.filter(x => forOs(x) && (!f || (x.err + " " + x.when + " " + osText(x.fix)).toLowerCase().includes(f))).forEach(x => {
     const row = box.appendChild(el("div", "fix")), th = row.appendChild(el("div", "ferr", x.err));
-    th.appendChild(el("span", null, x.when)); fill(row.appendChild(el("div", "ffix")), x.fix, vals);
+    th.appendChild(el("span", null, x.when)); fill(row.appendChild(el("div", "ffix")), osText(x.fix), vals);
   });
   if(!box.childNodes.length) box.appendChild(el("p", "hint", "No fix listed for that. Turn on Diagnostic detail on the Log tab, repeat the step, and save the log."));
 }
@@ -1423,6 +1447,7 @@ async function init(){
     (await inv("log_get")).forEach(l => appendLine($("log-out"), l));
     const info = await inv("app_info"); os = info.os || "";
     $("edtag").textContent = info.edition + " edition · v" + info.version;
+    guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); renderLan();
     if (info.edition === "Full") {
       const specs = await inv("detect_specs");
       if (specs && specs.recommend_lite) showAdvisory(specs);

@@ -5,18 +5,24 @@
 // `backticks` is shown as code. A command with a value still missing cannot be
 // copied: running half a command in the wrong place was the most common mistake,
 // which is also why every command says where it is run.
+//
+// Each system uses its own terminal: commands for this device are written for
+// PowerShell on Windows, the Terminal on Linux and macOS, and Termux on Android.
+// Text that differs per system is an object keyed by system ("windows", "linux",
+// "macos", "android"), with "unix" for the last three and "other" for the rest.
+// A step or item with `os` shows only on those systems.
 
 const GUIDE_WHERE = {
   vast: "Browser · vast.ai",
   inst: "Instance · terminal",
-  pc:   "This PC · terminal",
+  pc:   {windows:"This PC · PowerShell", linux:"This PC · Terminal", macos:"This Mac · Terminal", android:"This phone · Termux"},
   chat: "Chat app · browser"
 };
 
 const GUIDE_PARTS = [
   {key:"a", title:"Rent and prepare the GPU", text:"Repeat for every new instance. A destroyed instance loses its model and its SSH setup."},
   {key:"b", title:"Run a session", text:"The short loop for every day you use it."},
-  {key:"c", title:"Chat app on your own PC", text:"Optional. Keeps chats, settings and any tokens on your PC; the rented machine then runs only the model."}
+  {key:"c", title:"Chat app on your own PC", text:"Optional. Keeps chats, settings and any tokens on your PC; the rented machine then runs only the model. Open WebUI runs on port 3000 here, so it never clashes with VastDeck's own tunnel on 8080."}
 ];
 
 // `when`: "once" (one time), "instance" (each new instance) or "session" (each session).
@@ -113,30 +119,56 @@ ss -tlnp | grep :22`},
     {p:"On vast.ai press Start on the instance. If it restarted, check SSH (step A6) and read the port and host again (step A7), because both can change."}]},
 
   {id:"b2", part:"b", when:"session", title:"Open the tunnel", body:[
-    {where:"pc", cmd:"ssh -p {sshPort} root@{sshHost} -N -L 11434:localhost:{ollamaPort}"},
+    {where:"pc", cmd:{
+      android:"ssh -p {sshPort} root@{sshHost} -N -L 11434:localhost:{ollamaPort} -L 8080:localhost:8080",
+      other:"ssh{keyOpt} -p {sshPort} root@{sshHost} -N -L 11434:localhost:{ollamaPort}"}},
     {expect:"the Vast welcome text, then nothing. A silent window means the tunnel is up. Leave it open."},
-    {note:"Run it where your chat app runs. A chat app inside WSL (for example Open WebUI in Docker) only sees a tunnel opened in the WSL terminal; a Windows app sees one opened in PowerShell."},
-    {note:"The terminal must use the key you registered in step A1. To use VastDeck's own key from PowerShell, write `ssh -i $env:USERPROFILE\\.ssh\\vastdeck_ed25519` in place of `ssh`."}]},
+    {os:["windows","linux","macos"], note:"Run it on the PC where your chat app runs. The `-i` part points ssh at VastDeck's own key, the one under Your values; with a key of your own there, it goes away."},
+    {os:["android"], note:"Termux needs ssh once: `pkg install openssh`. Make a key with `ssh-keygen -t ed25519`, put the line from `cat ~/.ssh/id_ed25519.pub` under Your values and add it to Vast (step A1). The second -L leads to the instance's own chat."}]},
 
   {id:"b3", part:"b", when:"session", title:"Test the tunnel", body:[
-    {where:"pc", cmd:"curl -s http://localhost:11434/api/tags"},
-    {expect:"JSON text with your model name. In PowerShell type `curl.exe` in place of `curl`."}]},
+    {where:"pc", cmd:{windows:"curl.exe -s http://localhost:11434/api/tags", other:"curl -s http://localhost:11434/api/tags"}},
+    {expect:"JSON text with your model name."}]},
 
   {id:"b4", part:"b", when:"session", title:"Work", body:[
-    {p:"Open your chat app (Open WebUI is at `http://localhost:8080`), start a new chat and pick the model."}]},
+    {p:{android:"Open `http://localhost:8080` in your browser (the instance's own chat), start a new chat and pick the model.",
+        other:"Open your chat app (Open WebUI from part C is at `http://localhost:3000`), start a new chat and pick the model."}}]},
 
   {id:"b5", part:"b", when:"session", title:"Shut down", body:[
     {p:"Press Ctrl+C in the tunnel window. Then on vast.ai press Stop (keeps the model, bills a little for disk) or Destroy (bills nothing, the model is downloaded again next time)."}]},
 
-  {id:"c1", part:"c", when:"once", title:"Install Docker in WSL", body:[
+  // Part C, Windows: Open WebUI straight from PowerShell (no WSL, no Docker).
+  {id:"c1", part:"c", when:"once", os:["windows"], title:"Install Open WebUI", body:[
+    {p:"Install uv, the tool that fetches the right Python and Open WebUI for you:"},
+    {where:"pc", cmd:"winget install --id=astral-sh.uv -e"},
+    {note:"Without winget: `powershell -ExecutionPolicy ByPass -c \"irm https://astral.sh/uv/install.ps1 | iex\"`."},
+    {p:"Close PowerShell, open a new window, then install Open WebUI. The first time it downloads a lot; give it a few minutes."},
+    {where:"pc", cmd:"uv tool install --python 3.11 open-webui\nuv tool update-shell"},
+    {expect:"`Installed 1 executable: open-webui`. Open a new PowerShell window once more, so it finds the command."},
+    {note:"To update it later: `uv tool upgrade open-webui`."}]},
+
+  {id:"c2", part:"c", when:"session", os:["windows"], title:"Start Open WebUI on your PC", body:[
+    {p:"Run this in its own PowerShell window and leave it open while you chat. Your chats and settings stay in the folder it names."},
+    {where:"pc", cmd:
+`$dir = "$HOME\\open-webui"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Set-Location $dir
+$env:DATA_DIR = $dir
+$env:OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+open-webui serve --host 127.0.0.1 --port 3000`},
+    {expect:"`Uvicorn running on http://127.0.0.1:3000`. Open `http://localhost:3000`. On a new install, create the admin account; the first account becomes admin."},
+    {note:"Always start it from that folder: the key that protects saved connections is kept there (.webui_secret_key), so they still work after a restart."}]},
+
+  // Part C, Linux: Docker, as in the original runbook.
+  {id:"c1", part:"c", when:"once", os:["linux"], title:"Install Docker", body:[
     {p:"Check the prompt first: it must be your own PC, not `root@C.…:/workspace`."},
     {where:"pc", cmd:"curl -fsSL https://get.docker.com | sudo sh\nsudo usermod -aG docker $USER"},
-    {p:"Load the new group in this tab, then start Docker:"},
+    {p:"Load the new group in this terminal, then start Docker:"},
     {where:"pc", cmd:"newgrp docker"},
-    {where:"pc", cmd:"sudo service docker start\ngroups\ndocker ps"},
+    {where:"pc", cmd:"sudo systemctl start docker\ngroups\ndocker ps"},
     {expect:"`docker` in the groups list and an empty table with a `CONTAINER ID` header."}]},
 
-  {id:"c2", part:"c", when:"once", title:"Start Open WebUI on your PC", body:[
+  {id:"c2", part:"c", when:"once", os:["linux"], title:"Start Open WebUI on your PC", body:[
     {p:"This block is safe to run every time. It creates the container only when none exists. The env file holds a fixed secret key, so saved connections still decrypt after a restart."},
     {where:"pc", cmd:
 `[ -f ~/openwebui.env ] || echo "WEBUI_SECRET_KEY=$(openssl rand -hex 32)" > ~/openwebui.env
@@ -145,14 +177,30 @@ if docker ps -a --format '{{.Names}}' | grep -qx open-webui; then
 else
   docker run -d --name open-webui --restart always --network host \\
     --env-file ~/openwebui.env \\
+    -e HOST=127.0.0.1 -e PORT=3000 \\
     -e OLLAMA_BASE_URL=http://127.0.0.1:11434 \\
     -v open-webui:/app/backend/data \\
     ghcr.io/open-webui/open-webui:main
 fi`},
-    {expect:"Open `http://localhost:8080`. On a new install, create the admin account; the first account becomes admin."},
+    {expect:"Open `http://localhost:3000`. On a new install, create the admin account; the first account becomes admin."},
     {note:"To update Open WebUI: `docker pull ghcr.io/open-webui/open-webui:main`, then `docker rm -f open-webui`, then run the block again. The volume keeps your chats and settings."}]},
 
-  {id:"c3", part:"c", when:"once", title:"Connect the chat app to the model", body:[
+  // Part C, macOS: the same tool as on Windows, in the Terminal.
+  {id:"c1", part:"c", when:"once", os:["macos"], title:"Install Open WebUI", body:[
+    {p:"Install uv, the tool that fetches the right Python and Open WebUI for you, then Open WebUI itself. The first time it downloads a lot; give it a few minutes."},
+    {where:"pc", cmd:"curl -LsSf https://astral.sh/uv/install.sh | sh"},
+    {p:"Open a new Terminal window, then:"},
+    {where:"pc", cmd:"uv tool install --python 3.11 open-webui\nuv tool update-shell"},
+    {expect:"`Installed 1 executable: open-webui`. Open a new Terminal window once more, so it finds the command."},
+    {note:"To update it later: `uv tool upgrade open-webui`."}]},
+
+  {id:"c2", part:"c", when:"session", os:["macos"], title:"Start Open WebUI on your Mac", body:[
+    {p:"Run this in its own Terminal window and leave it open while you chat. Your chats and settings stay in ~/open-webui."},
+    {where:"pc", cmd:"mkdir -p ~/open-webui && cd ~/open-webui\nDATA_DIR=~/open-webui OLLAMA_BASE_URL=http://127.0.0.1:11434 open-webui serve --host 127.0.0.1 --port 3000"},
+    {expect:"`Uvicorn running on http://127.0.0.1:3000`. Open `http://localhost:3000`. On a new install, create the admin account; the first account becomes admin."},
+    {note:"Always start it from that folder: the key that protects saved connections is kept there (.webui_secret_key)."}]},
+
+  {id:"c3", part:"c", when:"once", os:["windows","linux","macos"], title:"Connect the chat app to the model", body:[
     {where:"chat", rows:[
       ["Where", "Admin Panel → Settings → Connections"],
       ["Ollama API", "`http://127.0.0.1:11434`, then the verify icon"]]},
@@ -165,7 +213,8 @@ fi`},
 ];
 
 // `match` marks fixes VastDeck can recognise in what the instance or ssh prints;
-// their `hint` is then shown in Activity right away.
+// their `hint` is then shown in Activity right away. `os` limits a fix to those
+// systems (the error only happens there).
 const GUIDE_FIXES = [
   {err:"no space left on device", when:"during the model download",
    fix:"The disk is full. Remove models you don't need with `ollama rm NAME`, delete half-finished downloads with `rm -f ~/.ollama/models/blobs/*-partial*` (on Vast's template the folder is `/workspace/ollama/models/blobs`), then check `df -h /`. Under 20 GB free after that means the disk is too small: destroy the instance and rent again with a bigger disk.",
@@ -179,8 +228,12 @@ const GUIDE_FIXES = [
    fix:"Vast tries to start tmux. The tunnel command uses `-N`, which skips it. `touch ~/.no_auto_tmux` on the instance stops it for good.",
    match:/tmux: command not found/i,
    hint:"Vast tried to start tmux on login. Type `touch ~/.no_auto_tmux` in the command box to stop that for good."},
+  {os:["windows"], err:"ssh : The term 'ssh' is not recognized", when:"PowerShell, opening the tunnel",
+   fix:"The OpenSSH client is not installed. On the Deck tab press Install OpenSSH (step 2), or run `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0` in a PowerShell window opened as administrator."},
+  {os:["android"], err:"ssh: command not found", when:"Termux, opening the tunnel",
+   fix:"Install it once with `pkg install openssh`."},
   {err:"curl to localhost:11434 returns nothing", when:"testing the tunnel",
-   fix:"The tunnel points at the login proxy. Read the real port with step A5 and put it into Ollama port. On the Deck tab, Prepare finds the port by itself."},
+   fix:"The tunnel is closed, or it points at the login proxy. Check that the tunnel window is still open, then read the real port with step A5 and put it into Ollama port. On the Deck tab, Prepare finds the port by itself."},
   {err:"… does not support tools", when:"chat, with Function Calling on Native",
    fix:"Ollama on the instance is too old to read the model's tool settings. Check with the second block in step A4, then update Ollama with the block in step A3 (on the Deck tab: Update Ollama). Setting Function Calling to Default gets you working in the meantime."},
   {err:"no user query found in messages", when:"chat, after several tool calls",
@@ -191,17 +244,22 @@ const GUIDE_FIXES = [
    fix:"The tunnel is down. Run steps B2 and B3, then check the connection (step C3)."},
   {err:"Missing bearer authentication in header (/openai)", when:"chat app logs",
    fix:"A red herring, not your model. An unused OpenAI connection is switched on with no key. In Open WebUI: Admin → Settings → Connections → switch OpenAI API off, and set the Ollama connection's Auth to None."},
-  {err:"Decrypt error on a saved connection after a restart", when:"Open WebUI on your PC",
-   fix:"The secret key changed. The env file from step C2 prevents this. Delete the connection and add it again."},
+  {os:["windows","linux","macos"], err:"Decrypt error on a saved connection after a restart", when:"Open WebUI on your PC",
+   fix:{linux:"The secret key changed. The env file from step C2 prevents this. Delete the connection and add it again.",
+        other:"The secret key changed, which happens when Open WebUI is started from another folder. Always start it with the block in step C2, which moves into its own folder first. Delete the connection and add it again."}},
+  {os:["windows"], err:"uv (or open-webui) : The term is not recognized", when:"PowerShell, part C",
+   fix:"PowerShell has not read the new PATH yet. Close the window and open a new one. If open-webui is still not found, run `uv tool update-shell` and open a new window again."},
+  {os:["windows","macos"], err:"address already in use, or [Errno 10048], on port 3000", when:"starting Open WebUI",
+   fix:"Another program already uses port 3000 (often an Open WebUI that is still running in another window). Close that one, or start this one with `--port 3001` and open `http://localhost:3001`."},
   {err:"Model talks about a tool but never calls it", when:"chat",
    fix:"Set Function Calling to Native, enable the tool under the chat box, and name exactly what it should work on."},
   {err:"Answers start slowly", when:"chat",
    fix:"Turn Think off on the model, and keep the context at 65536 or lower."},
-  {err:"failed to connect to the docker API … no such file or directory", when:"prompt shows root@C.…:/workspace",
-   fix:"You are on the rented machine. Docker belongs on your PC. Type `exit` or open a new terminal tab on your PC."},
-  {err:"permission denied while trying to connect to the docker API", when:"on your PC",
+  {os:["linux"], err:"failed to connect to the docker API … no such file or directory", when:"prompt shows root@C.…:/workspace",
+   fix:"You are on the rented machine. Docker belongs on your PC. Type `exit` or open a new terminal on your PC."},
+  {os:["linux"], err:"permission denied while trying to connect to the docker API", when:"on your PC",
    fix:"Your user is not in the docker group yet: `sudo usermod -aG docker $USER`, then `newgrp docker`."},
-  {err:"Conflict. The container name \"/open-webui\" is already in use", when:"docker run",
+  {os:["linux"], err:"Conflict. The container name \"/open-webui\" is already in use", when:"docker run",
    fix:"The container already exists. The block in step C2 checks first and starts the existing one."}
 ];
 
