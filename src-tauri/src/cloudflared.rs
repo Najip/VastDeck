@@ -1,5 +1,5 @@
-//! cloudflared, Cloudflare's tunnel program, for the coming Cloudflare Tunnel
-//! feature. Desktop only (Windows, Linux, macOS).
+//! cloudflared, Cloudflare's tunnel program, which puts the chat on the web
+//! (cloudflare.rs). Desktop only (Windows, Linux, macOS).
 //!
 //! VastDeck does not ship cloudflared (the Windows file alone is 56 MB, ten times
 //! the app). The first time it is needed, the official release file for this

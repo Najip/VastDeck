@@ -636,7 +636,7 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-// ---------- cloudflared (desktop, for the coming Cloudflare Tunnel feature) ----------
+// ---------- cloudflared and Cloudflare (the chat on the web) ----------
 
 #[cfg(any(feature = "desktop", test))]
 /// One pinned cloudflared release file (see cloudflared.json).
