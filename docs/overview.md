@@ -38,7 +38,9 @@ Two editions per platform; exact min/recommended specs live in [catalog.json](..
 **Packaging:** Full ships as an **installer with an uninstaller** (NSIS/MSI on Windows,
 `.dmg` on macOS, `.deb`/AppImage on Linux). Lite ships **portable only** — a
 run-from-folder binary that writes nothing to the system; a portable build of Full is
-available too.
+available too. On macOS both editions are one universal app (Apple silicon and Intel):
+Full in a disk image, Lite as the app in a zip; both keep their settings in the
+user's Library, since an app opened from Downloads may run from a read-only copy.
 
 Platforms: **Windows, Linux, macOS, Android**.
 

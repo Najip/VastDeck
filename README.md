@@ -50,6 +50,17 @@ account: until you have made yours (the first account becomes the administrator)
 waits. cloudflared, Cloudflare's tunnel program, is fetched once on the desktop and
 comes with the Android module; it runs on your device, never on the rented machine.
 
+## macOS
+
+`VastDeck-Full-…-macos-universal.dmg` holds the app to drag to Applications;
+`VastDeck-Lite-…-macos-universal.zip` is the app on its own. Each runs on Apple
+silicon and Intel Macs with macOS 11 or newer. VastDeck is not notarized by Apple, so
+the first start takes one more step: open it once, then press **Open Anyway** in
+System Settings → Privacy & Security (on macOS 14 and older: Control-click the app,
+choose **Open**, then **Open**). macOS comes with OpenSSH, and cloudflared is fetched
+on first use, as on Windows. **Quit** (⌘Q) asks about a running instance, as closing
+the window does.
+
 ## Android
 
 On a rooted phone VastDeck is a **root module** for KernelSU, APatch or Magisk.

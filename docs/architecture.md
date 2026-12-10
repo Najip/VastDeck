@@ -11,6 +11,12 @@
   frontends, editions). Pulled remotely to stay current without shipping an app update.
 - **Versioning** (`.github/scripts/`, `VERSION`) — `base_version.sh` / `version_code.sh`,
   mirrored from the author's module repos; drives releases and the in-app update check.
+- **Builds** (`.github/workflows/build.yml`) — pull requests and everyday pushes build
+  the test set: Windows x64 Lite and Full, and the Android module. Windows arm64 and
+  macOS join for manually started runs, pre-releases and releases. macOS is one
+  universal app per edition, signed ad hoc (there is no Apple developer ID), with its
+  own menu bar whose Quit asks about a billing instance like the window's close button
+  (macOS's standard Quit would end the app at once).
 
 ## Config & profiles
 
