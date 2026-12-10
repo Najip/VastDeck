@@ -42,6 +42,7 @@ jobs:
       tag: ${{ steps.m.outputs.tag }}
       version_code: ${{ steps.m.outputs.version_code }}
       arches: ${{ steps.m.outputs.arches }}
+      macos: ${{ steps.m.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,21 +78,23 @@ jobs:
           else
             MODE=ci; TAG="${BASE_VER}-canary-${SHORT_SHA}"
           fi
-          # Everyday pushes and pull requests build Windows x64 only: it is the test
-          # target for now and halves the build minutes. arm64 joins for
-          # pre-releases, releases and manually started runs.
+          # Everyday pushes and pull requests build the test set: Windows x64 (Lite
+          # and Full) and the Android module. Windows arm64 and macOS join for
+          # pre-releases, releases and manually started runs (Run workflow, as is):
+          # macOS minutes cost the most.
           if [[ "$MODE" == "ci" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
-            ARCHES='["x64"]'
+            ARCHES='["x64"]'; MACOS=false
           else
-            ARCHES='["x64","arm64"]'
+            ARCHES='["x64","arm64"]'; MACOS=true
           fi
           echo "arches=$ARCHES" >> "$GITHUB_OUTPUT"
+          echo "macos=$MACOS"   >> "$GITHUB_OUTPUT"
           echo "mode=$MODE"   >> "$GITHUB_OUTPUT"
           echo "tag=$TAG"     >> "$GITHUB_OUTPUT"
           echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
           echo "Resolved: mode=$MODE tag=$TAG versionCode=$VER_CODE"
 
-  # Windows-first. Linux and macOS return once the Windows editions are solid.
+  # Windows first; Linux returns once the Windows editions are solid.
   # Lite and Full are separate builds: Full is compiled with --features full and
   # bundled as an NSIS installer (+ a portable exe); Lite is portable only.
   build-windows:
@@ -173,6 +176,89 @@ jobs:
               --notes "Automated ${{ needs.meta.outputs.mode }} build." $PRE || true
           fi
           gh release upload "$TAG" dist/* --clobber
+
+  # macOS: one universal app (Apple silicon and Intel) per edition, both from one
+  # job so the libraries compile once. Full comes as a disk image, Lite as the app
+  # in a zip. Signed ad hoc (no Apple developer ID), so macOS asks once before the
+  # first start (see the README). New and not tried on a Mac yet: best-effort, it
+  # must not fail the run.
+  build-macos:
+    needs: [meta]
+    if: needs.meta.outputs.macos == 'true'
+    runs-on: macos-latest
+    continue-on-error: true
+    env:
+      VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: universal-apple-darwin
+
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install Tauri CLI
+        run: cargo binstall -y tauri-cli
+
+      - name: Build Lite and Full
+        run: |
+          set -euo pipefail
+          VER="${{ needs.meta.outputs.tag }}"
+          B="src-tauri/target/universal-apple-darwin/release/bundle"
+          mkdir -p dist
+          cargo tauri build --target universal-apple-darwin --bundles app
+          # ditto keeps the app's signature and links intact inside the zip.
+          ditto -c -k --keepParent "$B/macos/VastDeck.app" "dist/VastDeck-Lite-${VER}-macos-universal.zip"
+          cargo tauri build --target universal-apple-darwin --features full --bundles app,dmg
+          cp "$B"/dmg/*.dmg "dist/VastDeck-Full-${VER}-macos-universal.dmg"
+          codesign --verify --deep --strict "$B/macos/VastDeck.app"
+          # Both kinds of Mac in the one program.
+          for x in "$B"/macos/VastDeck.app/Contents/MacOS/*; do
+            a="$(lipo -archs "$x")"; echo "$(basename "$x"): $a"
+            [[ "$a" == *x86_64* && "$a" == *arm64* ]]
+          done
+          echo "LITE=$PWD/dist/VastDeck-Lite-${VER}-macos-universal.zip" >> "$GITHUB_ENV"
+          echo "FULL=$PWD/dist/VastDeck-Full-${VER}-macos-universal.dmg" >> "$GITHUB_ENV"
+          {
+            echo "### macOS"
+            for f in dist/*; do echo "\`$(basename "$f")\`: SHA-256 \`$(shasum -a 256 "$f" | cut -d' ' -f1)\`"; echo; done
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -la dist
+
+      # Each file as it is, not wrapped in another zip.
+      - name: Upload Lite
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.LITE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload Full
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.FULL }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Attach to release (pre / release only)
+        if: needs.meta.outputs.mode == 'pre' || needs.meta.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.meta.outputs.tag }}"
+          PRE=""
+          [[ "${{ needs.meta.outputs.mode }}" == "release" ]] || PRE="--prerelease"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" \
+              --title "VastDeck $TAG" \
+              --notes "Automated ${{ needs.meta.outputs.mode }} build." $PRE || true
+          fi
+          gh release upload "$TAG" "$LITE" "$FULL" --clobber
 
   # The Android module (KernelSU / APatch, arm64): the program behind its WebUI, plus
   # OpenSSH, cloudflared and the small kernel part, all built for Android. The parts
