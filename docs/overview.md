@@ -5,18 +5,23 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
 
 ## What it does
 
-- **Chooser** — pick model + GPU + stack; VastDeck fills in the model name, `num_ctx`,
-  recommended disk, and the per-GPU tuning (KV-cache quant, precision/FP4,
-  memory-utilization, max context).
-- **Dependency doctor** — uses each OS's own package manager (winget / apt / brew) and
-  offers to install what's missing (SSH client, Vast CLI).
-- **Instance access** — drive the instance from your own shell by default (WSL on
-  Windows); the Jupyter web terminal is an optional fallback toggle, not the primary path.
-- **Local database + living catalog** — profiles, instances and values are saved locally;
-  the model/GPU/optimization catalog ([catalog.json](../catalog.json)) is pulled to stay
-  current without an app update.
-- **Chat** — launches a separate frontend (Open WebUI by default; LibreChat for a more
-  robust option), with context compaction wired up.
+- **Deck (automatic)** — pick a model and a GPU; VastDeck rents the machine through
+  the Vast API, downloads and loads the model, opens the SSH tunnel and opens the chat
+  in your browser. It continues with an instance it rented earlier, can be cancelled
+  at any step, and asks about a running instance when the window is closed.
+- **Model and GPU search** — two models and five GPUs are built in with tuned settings
+  (context, KV-cache quant, model build). Any other GGUF model can be found on Hugging
+  Face (Abliterated / Regular switch) or named from the Ollama library, and any other
+  GPU picked from Vast's list.
+- **Options** — number of GPUs, disk, context, price limit, download speed,
+  reliability, region, datacenter hosts and sort order for the offer search.
+- **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
+  missing) and a key pair of its own.
+- **Sharing** — an optional switch lets other devices on the local network open the
+  chat; the model API always stays on this PC.
+- **Manual** — the same choice as a step-by-step guide with every command filled in,
+  fixes for common errors and the safety rules.
+- **Chat** — Open WebUI, started on the rented machine and opened in your own browser.
 
 ## Editions
 

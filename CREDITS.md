@@ -7,6 +7,10 @@ VastDeck claims no affiliation with or endorsement by any of them.
 ## Infrastructure
 - **Vast.ai** — GPU marketplace and CLI. https://vast.ai
 
+## Model catalogs
+- **Hugging Face** — model search and file sizes come from its public catalog. https://huggingface.co
+- **Ollama library** — typed model names are checked against it. https://ollama.com/library
+
 ## Inference engines
 - **Ollama** — MIT. https://github.com/ollama/ollama
 - **vLLM** — Apache-2.0. https://github.com/vllm-project/vllm

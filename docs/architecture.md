@@ -2,8 +2,9 @@
 
 ## Pieces
 
-- **Frontend** (`src/`) — the GUI: chooser, instance manager, settings. Vanilla for now;
-  reads the catalog to drive the chooser.
+- **Frontend** (`src/`) — the GUI, plain HTML/CSS/JS. `app.js` holds the chooser, the
+  automatic workflow and the Manual tab's logic; `manual.js` holds the Manual tab's
+  guide (steps, fixes, safety rules) as data.
 - **Backend** (`src-tauri/`) — Rust / Tauri commands: SSH tunnel, Vast API calls, local
   config/DB, dependency checks, and launching the chat frontend.
 - **catalog.json** — the living data model (models, GPUs with per-GPU tuning, stacks,
@@ -29,8 +30,9 @@ in the user's own browser.
 
 An instance can have two SSH addresses: a direct one on the machine and one through
 Vast's relay. VastDeck tries the direct one first and falls back to the relay. When a
-local tunnel port is already in use, the next free one is taken and shown. A tunnel
-that drops is reopened by itself while its instance is still running.
+local tunnel port is already in use (on either form of localhost, so a program inside
+WSL counts too), the next free one is taken and shown. A tunnel that drops is reopened
+by itself while its instance is still running.
 
 ## Vast.ai API
 
@@ -54,6 +56,48 @@ the Vast console and pasting the SSH line remains available as a fallback.
 Closing the window while an instance is billing asks whether to destroy it, stop it
 or leave it running. The pure text and JSON handling behind this lives in
 `src-tauri/src/util.rs` and has unit tests (`cargo test`).
+
+## Choosing a model and a GPU
+
+Two models and five GPUs are built in, with tuned settings. Anything else is added
+through two searches, both against public catalogs and without any login:
+
+- **Models** (`src-tauri/src/models.rs`): Hugging Face is searched for GGUF uploads.
+  An Abliterated / Regular switch chooses between two built-in keyword filters (the
+  words are in `util.rs`). Before a file is added, VastDeck asks Hugging Face's own
+  Ollama endpoint what Ollama would receive for it, so a model that cannot be pulled
+  (for example one split over several files) is refused up front with the reason. A
+  model name can also be typed and checked against the Ollama library.
+- **GPUs**: Vast's public list of card names; the memory and current price of a
+  chosen card come from its cheapest offer.
+
+The offer search takes the options from the chooser (number of GPUs, disk, price
+limit, download speed, reliability, region, datacenter hosts, sort order);
+`util::offer_query` builds and checks the request. Vast answers a search with a
+changing sample of the matching offers, so the search is sent four times at once and
+the answers are merged and ordered (`util::rank_offers`); one search alone often
+misses the cheapest machines.
+
+## Sharing the chat on the local network
+
+Off by default. When switched on, the tunnel's chat port listens on every network
+address of the PC instead of on localhost only, so a phone or another PC on the same
+network can open the chat. Only the chat is shared (it has its own login); the model
+API has none and always stays local.
+
+On Windows, VastDeck adds one firewall rule for that one port, reachable from the
+local subnet only, and removes it when sharing is switched off. The rule is added
+(and checked) before ssh starts listening on the network: a program that listens
+without an allow rule makes Windows ask the user, and a cancelled prompt leaves block
+rules behind that win over any allow rule. When the rule cannot be confirmed, the
+tunnel opens for this PC only and says why.
+
+## Manual tab
+
+The step-by-step guide this app grew out of: every command filled in from the choice
+and the instance's values, each labelled with where it is run, with a copy button that
+refuses while a value is missing. It also lists fixes for known error messages; the
+ones VastDeck can recognise in what the instance prints are shown in Activity as tips.
 
 ## Logging
 
