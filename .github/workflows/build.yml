@@ -43,7 +43,7 @@ jobs:
       version_code: ${{ steps.m.outputs.version_code }}
       arches: ${{ steps.m.outputs.arches }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: m
@@ -109,7 +109,7 @@ jobs:
       # Shown in the app next to the edition, so one test build can be told from the next.
       VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -152,7 +152,7 @@ jobs:
           echo "Collected:"; ls -la "$OUT"
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vastdeck-windows-${{ matrix.arch }}-${{ matrix.edition }}-${{ needs.meta.outputs.tag }}
           path: dist/*
@@ -173,3 +173,141 @@ jobs:
               --notes "Automated ${{ needs.meta.outputs.mode }} build." $PRE || true
           fi
           gh release upload "$TAG" dist/* --clobber
+
+  # The Android module (KernelSU / APatch, arm64): the program behind its WebUI, plus
+  # OpenSSH, cloudflared and the small kernel part, all built for Android. The parts
+  # that seldom change are cached and rebuilt only when their script, pin or source
+  # changes, so an everyday build only compiles VastDeck itself.
+  build-android:
+    needs: [meta]
+    runs-on: ubuntu-latest
+    env:
+      VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}
+      NDK_VERSION: r27c
+      # Kernel build images for each GKI family (Ylarod's DDK, as KernelSU's CI uses).
+      DDK_RELEASE: "20260828"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up the Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: false
+
+      - name: Kernel part (cached)
+        id: kmi
+        uses: actions/cache@v6
+        with:
+          path: parts/kmi
+          key: kmi-${{ env.DDK_RELEASE }}-${{ hashFiles('android/kmi/**') }}
+
+      - name: Build the kernel part for each GKI family
+        if: steps.kmi.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          for kmi in $(grep -E '^android[0-9]+-[0-9]+\.[0-9]+$' android/kmi/families); do
+            img="ghcr.io/ylarod/ddk-min:${kmi}-${DDK_RELEASE}"
+            work="$RUNNER_TEMP/kmi-$kmi"
+            rm -rf "$work"; cp -r android/kmi "$work"
+            docker pull -q "$img" >/dev/null
+            docker run --rm -v "$work:/src" -w /src "$img" bash -c "make VD_KMI=$kmi >/dev/null && llvm-strip -d vastdeck.ko"
+            mkdir -p "parts/kmi/$kmi"
+            cp "$work/vastdeck.ko" "parts/kmi/$kmi/vastdeck.ko"
+            docker rmi -f "$img" >/dev/null   # each image is a few GB
+            echo "$kmi: $(stat -c %s "parts/kmi/$kmi/vastdeck.ko") bytes"
+          done
+
+      - name: OpenSSH (cached)
+        id: ssh
+        uses: actions/cache@v6
+        with:
+          path: parts/ssh
+          key: openssh-${{ env.NDK_VERSION }}-${{ hashFiles('android/build-openssh.sh') }}
+
+      - name: Build OpenSSH
+        if: steps.ssh.outputs.cache-hit != 'true'
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: OUT="$PWD/parts/ssh" bash android/build-openssh.sh
+
+      - name: cloudflared (cached)
+        id: cfd
+        uses: actions/cache@v6
+        with:
+          path: parts/cloudflared
+          key: cloudflared-${{ env.NDK_VERSION }}-${{ hashFiles('src-tauri/cloudflared.json', 'android/build-cloudflared.sh') }}
+
+      - uses: actions/setup-go@v7
+        if: steps.cfd.outputs.cache-hit != 'true'
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build cloudflared
+        if: steps.cfd.outputs.cache-hit != 'true'
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: OUT="$PWD/parts/cloudflared" bash android/build-cloudflared.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: aarch64-linux-android
+
+      - name: Build VastDeck for Android
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android31-clang"
+          export AR_aarch64_linux_android="$TC/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android31-clang"
+          (cd src-tauri && cargo build --release --locked --target aarch64-linux-android \
+             --no-default-features --features gate --bin vastdeck-cli)
+          mkdir -p parts/bin
+          cp src-tauri/target/aarch64-linux-android/release/vastdeck-cli parts/bin/
+          cp parts/ssh/ssh parts/ssh/ssh-keygen parts/cloudflared/cloudflared parts/bin/
+
+      - name: Pack the module
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          ZIP="$PWD/dist/VastDeck-Module-${TAG}-android-arm64.zip"
+          mkdir -p dist
+          BIN=parts/bin KMI_DIR=parts/kmi VERSION="$TAG" VERSION_CODE="${{ needs.meta.outputs.version_code }}" \
+            OUT="$ZIP" bash android/build-module.sh
+          echo "ZIP_PATH=$ZIP" >> "$GITHUB_ENV"
+          {
+            echo "### Android module: \`$(basename "$ZIP")\`"
+            echo "SHA-256: \`$(sha256sum "$ZIP" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The zip itself, not wrapped in another zip, so it can be flashed as downloaded.
+      - name: Upload the module zip
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ZIP_PATH }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Attach to release (pre / release only)
+        if: needs.meta.outputs.mode == 'pre' || needs.meta.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.meta.outputs.tag }}"
+          PRE=""
+          [[ "${{ needs.meta.outputs.mode }}" == "release" ]] || PRE="--prerelease"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" \
+              --title "VastDeck $TAG" \
+              --notes "Automated ${{ needs.meta.outputs.mode }} build." $PRE || true
+          fi
+          gh release upload "$TAG" "$ZIP_PATH" --clobber

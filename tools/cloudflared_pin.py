@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Pins, and checks the pin of, the cloudflared release VastDeck downloads on first use
+"""Pins, and checks the pin of, the cloudflared release VastDeck uses
 (src-tauri/cloudflared.json). cloudflared is Cloudflare's tunnel program, for the
-coming Cloudflare Tunnel feature on the desktop.
+coming Cloudflare Tunnel feature. The desktop app downloads Cloudflare's own file on
+first use; the Android module builds the same release from source, at the commit
+pinned under "android" (Cloudflare publishes no Android build).
 
   python3 tools/cloudflared_pin.py check [--local DIR]   download every pinned file
                                                          (or read it from DIR) and
@@ -12,12 +14,14 @@ coming Cloudflare Tunnel feature on the desktop.
 
 Each file is also compared with GitHub's own record of it (the SHA-256 "digest" of a
 release file) and with the checksums Cloudflare lists in the release notes, when
-those can be read. Set GITHUB_TOKEN to avoid the API's rate limit.
+those can be read, and the Android commit with the commit the release tag names.
+Set GITHUB_TOKEN to avoid the API's rate limit.
 """
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.request
 
@@ -55,6 +59,24 @@ def release(version=None):
     except Exception as e:  # noqa: BLE001 - any failure just means "no second opinion"
         print(f"note: GitHub's release record could not be read ({e}); checking the files alone.")
         return None
+
+
+def tag_commit(version):
+    """The commit Cloudflare's release tag names: "" when there is no such tag, None
+    when git cannot reach GitHub."""
+    tag = f"refs/tags/{version}"
+    try:
+        out = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}", tag, tag + "^{}"],
+                             capture_output=True, text=True, timeout=120, check=True).stdout
+    except Exception as e:  # noqa: BLE001 - reported, and then the check goes on without it
+        print(f"note: the release tag could not be read with git ({e}).")
+        return None
+    refs = {}
+    for line in out.splitlines():
+        sha, _, ref = line.partition("\t")
+        refs[ref.strip()] = sha.strip()
+    # An annotated tag is listed twice: the tag itself, and (^{}) the commit it names.
+    return refs.get(tag + "^{}") or refs.get(tag) or ""
 
 
 def notes_checksum(body, name):
@@ -117,6 +139,14 @@ def check(local=None):
         if sha != f["sha256"] or size != f["size"]:
             problems.append(f"{key}: pinned {f['sha256']} ({f['size']} bytes), the file is {sha} ({size} bytes)")
         print(f"{key:16} {name:32} {size:>10}  {sha}")
+    want = (pin.get("android") or {}).get("commit", "")
+    got = tag_commit(version)
+    if got == "":
+        problems.append(f"android: Cloudflare has no tag {version}")
+    elif got and got != want:
+        problems.append(f"android: pinned commit {want}, but tag {version} names {got}")
+    elif got:
+        print(f"{'android':16} {'source, built by the module':32} {'':>10}  commit {got}")
     for p in problems:
         print("PROBLEM: " + p)
     print("pin OK" if not problems else f"{len(problems)} problem(s)")
@@ -159,12 +189,17 @@ def bump(version=None):
         if key == "windows-aarch64":
             entry["note"] = "no arm64 build; Windows runs the x64 one"
         files[key] = entry
+    commit = tag_commit(version)
+    if not commit:
+        problems.append(f"android: the commit of tag {version} could not be read")
     if problems:
         for p in problems:
             print("PROBLEM: " + p)
         print("Not pinned.")
         return 1
-    pin.update({"version": version, "url": URL, "files": files})
+    android = dict(pin.get("android") or {})
+    android["commit"] = commit
+    pin.update({"version": version, "url": URL, "android": android, "files": files})
     with open(PIN, "w") as f:
         f.write(json.dumps(pin, indent=2) + "\n")
     print(f"Pinned cloudflared {version}.")
