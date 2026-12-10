@@ -54,7 +54,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) 
 
 // A pasted password, token or private key has no business in any field but the
 // API key one. Fields guarded with this are cleared when they see one.
-const SECRET = /(github_pat_|ghp_|gho_|PRIVATE KEY|eyJ[A-Za-z0-9_\-]{20,}|BSA[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{20,})/;
+const SECRET = /(github_pat_|ghp_|gho_|PRIVATE KEY|eyJ[A-Za-z0-9_\-]{20,}|BSA[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{20,}|cfut_[A-Za-z0-9_\-]{20,})/;
 function tookSecret(input, noteId){
   if(!SECRET.test(input.value)) return false;
   input.value = "";
@@ -1056,7 +1056,8 @@ async function pollTunnel(){
   if(!inApp) return;
   const show = up => { $("i-tunnel").textContent = tunnelText(up); $("btn-i-tunnel").textContent = up ? "Close tunnel" : "Open tunnel"; };
   let up = false; try{ up = await inv("tunnel_status"); }catch(e){}
-  show(up);
+  show(up); tunnelUp = up;
+  webSync();
   if(up){ keeperFails = 0; return; }
   if(!conn.wantTunnel || !conn.host || busy || keeperBusy) return;
   keeperBusy = true;
@@ -1080,7 +1081,8 @@ async function pollTunnel(){
   }finally{
     keeperBusy = false;
     let now = false; try{ now = await inv("tunnel_status"); }catch(e){}
-    show(now);
+    show(now); tunnelUp = now;
+    if(now) webSync();
   }
 }
 async function stopInstance(){
@@ -1097,6 +1099,168 @@ async function destroyInstance(){
   account = account.filter(i => i.id !== id);
   clearConn(); renderAccount(); pollTunnel();
 }
+// ---------------------------------------------------------------- Deck: the chat on the web (Cloudflare)
+// cloudflared on this device carries the chat to the web while the tunnel is open:
+// on an address of the user's own domain (set up once through the Cloudflare API),
+// or on a quick trycloudflare.com link, optionally for listed email addresses only.
+// Before it goes on, the chat is asked whether it has a login and its administrator
+// already; while it has not, VastDeck waits and tries again on each tunnel check.
+const WEB0 = {on:false, mode:"own", emails:"", zone:"", name:"chat"};
+const web = Object.assign({}, WEB0, store.get("vd.web", {}));
+let cf = {hasToken:false, web:null, run:{active:false}}, cfZones = [], cfBusy = false, webBusy = false;
+let tunnelUp = false, webStop = "", webNote = "", webErr = "", webWasOnline = false, cfdReady = false;
+// Cloudflare's token page with the two zone permissions filled in. Cloudflare
+// Tunnel has no key for these links yet, so it is added by hand (the page says so).
+const CF_TOKEN_URL = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=" +
+  encodeURIComponent(JSON.stringify([{key:"zone", type:"read"}, {key:"dns", type:"edit"}])) + "&accountId=*&zoneId=all&name=VastDeck";
+function saveWeb(){ store.set("vd.web", web); renderWeb(); }
+const zoneName = id => (cfZones.find(z => z.id === id) || {}).name || "";
+function renderWeb(){
+  seg("seg-web", [{key:"own", name:"Own address", title:"chat.your-domain.com, through your Cloudflare account"},
+                  {key:"quick", name:"Quick link", title:"A random trycloudflare.com address, no account needed"}],
+      web.mode, k => { web.mode = k; saveWeb(); webErr = ""; webSync(); });
+  $("web-own").hidden = web.mode !== "own"; $("web-quick").hidden = web.mode !== "quick";
+  const n = cfZones.length;
+  dot("dot-cf", cf.web ? "ok" : cf.hasToken ? "wait" : "");
+  $("txt-cf").textContent = cf.web ? "Your web address: https://" + cf.web.hostname
+    : cf.hasToken ? "Cloudflare token saved (…" + cf.tokenHint + ")" + (n ? ": " + n + " domain" + (n === 1 ? "" : "s") : "")
+    : "Cloudflare: no API token saved";
+  $("cf-token").hidden = cf.hasToken; $("btn-cf-make").hidden = cf.hasToken; $("btn-cf-forget").hidden = !cf.hasToken;
+  $("cf-pick").hidden = !cf.hasToken || !!cf.web; $("cf-addr").hidden = !cf.web;
+  if(cf.web) $("txt-cf-addr").textContent = "https://" + cf.web.hostname + " leads to the chat on this " + dev() + ".";
+  const sel = $("sel-cf-zone");
+  if(sel.dataset.sig !== JSON.stringify(cfZones)){
+    sel.dataset.sig = JSON.stringify(cfZones); sel.innerHTML = "";
+    cfZones.forEach(z => { const o = el("option", null, z.name + (z.status && z.status !== "active" ? " (not active yet)" : "")); o.value = z.id; sel.appendChild(o); });
+  }
+  if(web.zone && cfZones.some(z => z.id === web.zone)) sel.value = web.zone;
+  const host = ($("in-cf-name").value.trim() || "chat").toLowerCase() + "." + (zoneName(sel.value) || "your-domain.com");
+  $("txt-cf-pick").textContent = n ? "The chat will be at https://" + host + ". VastDeck makes a tunnel and this name in your Cloudflare account; a name already used there is never touched."
+    : "Loading your domains…";
+  if(document.activeElement !== $("in-cf-mail")) $("in-cf-mail").value = web.emails;
+  $("opt-web").checked = web.on;
+  const r = cf.run || {}, live = !!r.active;
+  $("web-live").hidden = !live;
+  if(live){
+    dot("dot-web", r.online ? "ok" : r.error ? "bad" : "wait");
+    $("txt-web").textContent = r.online ? "On the web: " + (r.url || "") : r.error ? "Not reachable yet: " + r.error : "Connecting to Cloudflare…";
+    $("btn-web-copy").disabled = $("btn-web-open").disabled = !(r.online && r.url);
+  }
+  $("txt-web-warn").hidden = !webStop; $("txt-web-warn").textContent = webStop;
+  $("txt-web-note").hidden = !webNote || !!webStop; $("txt-web-note").textContent = webNote;
+}
+async function cfRefresh(){
+  if(!inApp) return;
+  try{ cf = await inv("cf_status"); }catch(e){ return; }
+  const r = cf.run || {}, on = !!(r.active && r.online);
+  if(on && !webWasOnline){
+    const who = r.mode === "quick" ? cfEmailsNow() : [];
+    act("The chat is on the web: " + r.url + (who.length ? " (only " + who.join(", ") + " can open it, with a code sent by email)" : "") + ".", "good");
+  }
+  if(!on && webWasOnline && r.active) act("The web address lost its connection to Cloudflare. It reconnects by itself.", "dim");
+  webWasOnline = on;
+  renderWeb();
+}
+const cfEmailsNow = () => web.emails.split(/[\s,;]+/).filter(Boolean);
+async function cfZonesLoad(){
+  if(!inApp || !cf.hasToken || cf.web) return;
+  try{ cfZones = (await inv("cf_zones")).zones || []; if(!cfZones.some(z => z.id === web.zone) && cfZones.length){ web.zone = cfZones[0].id; store.set("vd.web", web); } }
+  catch(e){ act("Your domains could not be loaded from Cloudflare: " + msg(e), "err"); }
+  renderWeb();
+}
+// Cloudflare steps run on their own, next to whatever the instance is doing.
+async function cfJob(name, fn){
+  if(!inApp){ toast("This works inside the VastDeck app."); return; }
+  if(cfBusy){ toast("Still working on the web address."); return; }
+  cfBusy = true;
+  try{ await fn(); }
+  catch(e){ act(name + " failed: " + msg(e), "err"); toast(msg(e)); }
+  finally{ cfBusy = false; renderWeb(); }
+}
+// Brings what runs in line with what is wanted. Called on every tunnel check.
+async function webSync(){
+  if(!inApp || webBusy || cfBusy) return;
+  webBusy = true;
+  try{
+    const r = cf.run || {};
+    const ready = web.mode === "quick" || !!cf.web;
+    if(!(web.on && ready && conn.wantTunnel)){
+      if(r.active){ await inv("cf_stop"); act("The chat is off the web.", "dim"); }
+      webStop = ""; webErr = "";
+      return;
+    }
+    if(!tunnelUp) return;   // reconnecting: what runs comes back with the tunnel
+    const chk = await inv("cf_check_chat", {port: chatPortNow()});
+    if(chk.stop.length){
+      if(r.active) await inv("cf_stop");
+      const t = chk.stop.join(" ");
+      if(t !== webStop) act("The chat is not on the web yet. " + t, "err");
+      webStop = t; webNote = "";
+      return;
+    }
+    webStop = ""; webNote = chk.note.join(" ");
+    if(os !== "android" && !cfdReady){
+      const st = await inv("cloudflared_status");
+      if(!st.usable){ act("Getting cloudflared, Cloudflare's tunnel program (once, about 40 MB)…", "step"); await inv("cloudflared_install"); }
+      cfdReady = true;
+    }
+    const res = await inv("cf_start", {mode: web.mode, port: chatPortNow(), emails: web.mode === "quick" ? web.emails : ""});
+    if(res.started) act(web.mode === "quick" ? "Making a quick link for the chat…" : "Putting the chat on https://" + cf.web.hostname + "…", "step");
+    webErr = "";
+  }catch(e){
+    const m = msg(e);
+    if(m !== webErr) act("The chat could not go on the web: " + m, "err");
+    webErr = m;
+  }finally{ webBusy = false; await cfRefresh(); }
+}
+function wireWeb(){
+  $("btn-cf-make").onclick = () => inv("open_url", {url: CF_TOKEN_URL}).catch(() => window.open(CF_TOKEN_URL, "_blank"));
+  const saveToken = () => cfJob("Save Cloudflare token", async () => {
+    const token = $("in-cf").value.trim(); $("in-cf").value = "";
+    if(!token) throw "Paste the token first.";
+    act("Checking the Cloudflare token…", "step");
+    cfZones = (await inv("cf_set_token", {token})).zones || [];
+    if(!cfZones.some(z => z.id === web.zone)) web.zone = cfZones[0].id;
+    store.set("vd.web", web);
+    act("Cloudflare token saved. It can use " + cfZones.map(z => z.name).join(", ") + ".", "good");
+    await cfRefresh();
+  });
+  $("btn-cf-save").onclick = saveToken;
+  $("in-cf").addEventListener("keydown", e => { if(e.key === "Enter") saveToken(); });
+  confirmClick($("btn-cf-forget"), "Click again to remove", () => cfJob("Remove Cloudflare token", async () => {
+    cf = await inv("cf_forget_token"); cfZones = [];
+    act("The Cloudflare token is removed from this " + dev() + "." + (cf.web ? " Your web address keeps working; removing or changing it needs a token again." : ""), "dim");
+  }));
+  $("sel-cf-zone").onchange = () => { web.zone = $("sel-cf-zone").value; saveWeb(); };
+  $("in-cf-name").addEventListener("input", () => { if(!tookSecret($("in-cf-name"), "txt-cf-pick")) renderWeb(); });
+  $("btn-cf-setup").onclick = () => cfJob("Set up web address", async () => {
+    const zone = $("sel-cf-zone").value, name = $("in-cf-name").value.trim();
+    if(!zoneName(zone)) throw "Pick one of your domains.";
+    web.zone = zone; web.name = name; store.set("vd.web", web);
+    act("Setting up https://" + name.toLowerCase() + "." + zoneName(zone) + " in your Cloudflare account…", "step");
+    cf = await inv("cf_setup", {zoneId: zone, name, port: chatPortNow()});
+    act("https://" + cf.web.hostname + " is set up." + (web.on ? "" : " Switch on “Put the chat on the web” to use it while the tunnel is open."), "good");
+    webErr = "";
+  }).then(webSync);
+  confirmClick($("btn-cf-remove"), "Click again: deletes it in Cloudflare", () => cfJob("Remove web address", async () => {
+    const host = cf.web ? cf.web.hostname : "";
+    act("Removing " + host + " from your Cloudflare account…", "step");
+    cf = await inv("cf_remove");
+    act(host + " is removed: its DNS name and tunnel are deleted in Cloudflare.", "good");
+    if(!cf.web) await cfZonesLoad();
+  }));
+  $("in-cf-mail").addEventListener("input", () => { tookSecret($("in-cf-mail"), "txt-cf-mail"); });
+  $("in-cf-mail").addEventListener("change", () => { web.emails = $("in-cf-mail").value.trim(); saveWeb(); webErr = ""; webSync(); });
+  $("opt-web").onchange = () => {
+    web.on = $("opt-web").checked; saveWeb(); webErr = "";
+    if(web.on && web.mode === "own" && !cf.web) act("Set up your web address first (save a Cloudflare token, pick the name, press Set up).", "dim");
+    else if(web.on && !tunnelUp) act("The chat goes on the web when the tunnel opens.", "dim");
+    webSync();
+  };
+  $("btn-web-copy").onclick = () => { const u = (cf.run || {}).url; if(u){ copy(u); toast("Address copied."); } };
+  $("btn-web-open").onclick = () => { const u = (cf.run || {}).url; if(u) inv("open_url", {url: u}).catch(e => toast(msg(e))); };
+}
+
 // Reads the host and port out of a pasted SSH command (or a plain host:port).
 function parseSshLine(t){
   const p = /(?:^|\s)-p\s*(\d{1,5})(?=\s|$)/.exec(t), h = /(?:^|\s)[A-Za-z0-9_.\-]+@([A-Za-z0-9.\-]+)(?=\s|$)/.exec(t);
@@ -1323,6 +1487,7 @@ function wireOptions(){
 }
 function wire(){
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  renderWeb();
   document.querySelectorAll("[data-url]").forEach(b => b.onclick = () =>
     inv("open_url", {url: b.dataset.url}).catch(() => window.open(b.dataset.url, "_blank")));
   wireOptions();
@@ -1409,7 +1574,7 @@ function wire(){
   $("btn-cmd").onclick = runCmd;
   $("in-cmd").addEventListener("keydown", e => { if(e.key === "Enter") runCmd(); });
   $("in-cmd").addEventListener("input", () => { tookSecret($("in-cmd"), "txt-cmd"); });
-  wireManual(); wireQuit();
+  wireManual(); wireQuit(); wireWeb();
 
   // Log tab
   const logPrefs = Object.assign({on:true, diag:false}, store.get("vd.log", {}));
@@ -1427,7 +1592,7 @@ function wire(){
 function showUnsupported(text){
   const bar = el("div", "banner warnbar"); bar.appendChild(el("span", null, text));
   $("advisory-slot").appendChild(bar);
-  ["btn-launch","btn-offers","btn-api-save"].forEach(id => { $(id).disabled = true; });
+  ["btn-launch","btn-offers","btn-api-save","btn-cf-save","btn-cf-setup","opt-web"].forEach(id => { $(id).disabled = true; });
 }
 function showAdvisory(s){
   const bar = document.createElement("div"); bar.className = "banner";
@@ -1483,6 +1648,7 @@ async function init(){
   setInterval(pollTunnel, 10000);
   setInterval(tick, 60000);
   refreshPc();
+  cfRefresh().then(cfZonesLoad);
   autoSync(true).then(pollTunnel, pollTunnel);
 }
 init();

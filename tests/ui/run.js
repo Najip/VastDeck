@@ -669,6 +669,83 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('R. the chat on the web (Cloudflare): own address, safety checks, quick link');
+  {
+    const seeded = {"vd.conn": {host: "ssh4.vast.ai", port: 12345, wantTunnel: true, localChat: 8080, liveChat: 8080, chatPort: 8080, ollamaPort: 11434}};
+    const t = await open(browser, {tunnelUp: true, cfdInstalled: false}, seeded);
+    const act = () => t.activity();
+    const waitAct = async (re, ms = 4000) => { const end = Date.now() + ms; while(Date.now() < end){ if(has(await act(), re)) return true; await t.page.waitForTimeout(40); } return false; };
+    ok((await t.page.locator('#seg-web button').count()) === 2 && (await t.text('txt-cf')) === 'Cloudflare: no API token saved', 'the card starts with no token and two ways');
+    await t.page.click('#btn-cf-make'); await t.page.waitForTimeout(60);
+    const opened = (await t.fake()).opened.pop() || '';
+    ok(/^https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=/.test(opened) && decodeURIComponent(opened).includes('{"key":"dns","type":"edit"}'), 'Create token opens Cloudflare with the permissions filled in');
+    // a refused token is not kept, and the field is emptied either way
+    await t.page.fill('#in-cf', 'bad'); await t.page.click('#btn-cf-save');
+    ok(await waitAct(/did not accept the token/), 'a refused token is reported');
+    ok((await t.page.inputValue('#in-cf')) === '' && !(await t.fake()).cf.token, 'and not kept; the field is emptied');
+    await t.page.fill('#in-cf', 'cfut_goodtoken1234567890abcd'); await t.page.click('#btn-cf-save');
+    ok(await waitAct(/Cloudflare token saved\. It can use example\.com, zeta\.org\./), 'a good token is saved and its domains are listed');
+    ok((await t.page.locator('#sel-cf-zone option').count()) === 2 && /zeta\.org \(not active yet\)/.test(await t.page.locator('#sel-cf-zone').innerText()), 'the domain list marks a domain that is not active yet');
+    ok(/https:\/\/chat\.example\.com/.test(await t.text('txt-cf-pick')), 'the address is previewed');
+    // a name that is taken in Cloudflare is refused, not overwritten
+    await t.page.evaluate(() => { window.__FAKE.cfTaken = "chat.example.com"; });
+    await t.page.click('#btn-cf-setup');
+    ok(await waitAct(/already in use in Cloudflare/), 'a name already used in Cloudflare is refused');
+    await t.page.evaluate(() => { window.__FAKE.cfTaken = null; });
+    await t.page.click('#btn-cf-setup');
+    ok(await waitAct(/https:\/\/chat\.example\.com is set up\./), 'the address is set up');
+    const setup = calls(await t.fake(), 'cf_setup').pop()[1];
+    ok(setup.port === 8080 && setup.name === 'chat' && setup.zoneId === 'bbbb0000000000000000000000000001', 'for the chat port of the open tunnel');
+    ok(!(await t.page.locator('#cf-addr').isHidden()) && (await t.page.locator('#cf-pick').isHidden()), 'the card shows the address and how to remove it');
+    // the chat has no account yet: it is not put on the web
+    await t.page.evaluate(() => { window.__FAKE.chatCheck = {stop: ["No account exists in the chat yet, and the first account made in it becomes its administrator."], note: []}; });
+    await t.page.check('#opt-web');
+    ok(await waitAct(/not on the web yet\. No account exists/), 'a chat without its administrator account is held back');
+    await t.page.waitForTimeout(300);
+    ok(!(await t.fake()).cfStarts && /first account/.test(await t.text('txt-web-warn')), 'nothing is started, and the card says why');
+    ok((await act()).filter(l => /not on the web yet/.test(l)).length === 1, 'the reason is said once, not on every check');
+    // the account exists now: it goes on by itself at the next check
+    await t.page.evaluate(() => { window.__FAKE.chatCheck = {stop: [], note: ["New sign-ups are open in the chat."]}; });
+    ok(await waitAct(/The chat is on the web: https:\/\/chat\.example\.com\./, 6000), 'once the account exists, the chat goes on the web by itself');
+    const f = await t.fake();
+    ok(f.cfdInstalls === 1 && calls(f, 'cf_start').pop()[1].mode === 'own', 'cloudflared was fetched once, then started for the own address');
+    ok(/On the web: https:\/\/chat\.example\.com/.test(await t.text('txt-web')) && !(await t.page.locator('#btn-web-open').isDisabled()), 'the card shows it online, with Copy and Open');
+    ok(/sign-ups are open/.test(await t.text('txt-web-note')), 'what the chat said is shown as a note');
+    await t.page.click('#btn-web-open'); await t.page.waitForTimeout(60);
+    ok((await t.fake()).opened.pop() === 'https://chat.example.com', 'Open opens the address');
+    await t.page.waitForTimeout(300);
+    ok((await t.fake()).cfStarts === 1, 'later checks leave the running tunnel alone');
+    // switched off
+    await t.page.uncheck('#opt-web');
+    ok(await waitAct(/The chat is off the web\./), 'switching it off takes it off the web');
+    ok((await t.fake()).cfStops === 1, 'cloudflared is stopped');
+    // a quick link, for listed people only
+    await t.page.click('#seg-web button:has-text("Quick link")');
+    ok(!(await t.page.locator('#web-quick').isHidden()) && (await t.page.locator('#web-own').isHidden()), 'Quick link shows its own fields');
+    await t.page.fill('#in-cf-mail', 'cfut_abcdefghijklmnopqrstuvwxyz'); await t.page.dispatchEvent('#in-cf-mail', 'input');
+    ok((await t.page.inputValue('#in-cf-mail')) === '' && /looks like a key or token/.test(await t.text('txt-cf-mail')), 'a token pasted into the email field is cleared');
+    await t.page.fill('#in-cf-mail', 'nope'); await t.page.dispatchEvent('#in-cf-mail', 'change');
+    await t.page.check('#opt-web');
+    ok(await waitAct(/could not go on the web: nope is not an email address/), 'a wrong email address is reported');
+    await t.page.waitForTimeout(400);
+    ok((await act()).filter(l => /nope is not an email/.test(l)).length === 1, 'once');
+    await t.page.fill('#in-cf-mail', 'You@Example.com, friend@example.org'); await t.page.dispatchEvent('#in-cf-mail', 'change');
+    ok(await waitAct(/on the web: https:\/\/quiet-river-blue-moon\.trycloudflare\.com \(only You@Example\.com, friend@example\.org can open it/, 6000), 'the quick link comes up, for the listed people');
+    ok(calls(await t.fake(), 'cf_start').pop()[1].emails === 'You@Example.com, friend@example.org', 'with their addresses');
+    // closing the tunnel takes the chat off the web
+    await t.page.click('#btn-i-tunnel');
+    ok(await waitAct(/The chat is off the web\./), 'closing the tunnel takes the chat off the web');
+    // removing the address deletes it in Cloudflare (two clicks)
+    await t.page.click('#seg-web button:has-text("Own address")');
+    await dbl(t.page, '#btn-cf-remove');
+    ok(await waitAct(/chat\.example\.com is removed/), 'Remove address, pressed twice, removes it');
+    ok(!(await t.page.locator('#cf-pick').isHidden()), 'and the card offers to set one up again');
+    const log = (await act()).join('\n');
+    ok(!/cfut_goodtoken/.test(log) && !/cfut_goodtoken/.test(await t.page.content()), 'the token appears nowhere on the page');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

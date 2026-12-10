@@ -107,6 +107,47 @@
           <input type="text" id="in-line" placeholder="ssh -p 12345 root@ssh4.vast.ai -L 8080:localhost:8080" autocomplete="off" spellcheck="false" />
           <p class="hint" id="txt-line"></p>
         </section>
+
+        <section class="card" id="web-card">
+          <h2>6 · The chat on the web</h2>
+          <p class="hint top">Open the chat from anywhere through Cloudflare while the tunnel is open: on an address of your own domain, or on a quick link that needs no account. Only the chat goes on the web, behind its own login; the model API stays on this PC.</p>
+          <div class="seg" id="seg-web"></div>
+          <div id="web-own">
+            <div class="line"><span class="dot" id="dot-cf"></span><span class="grow" id="txt-cf">Cloudflare: no API token saved</span></div>
+            <div id="cf-token">
+              <div class="inrow">
+                <input type="password" id="in-cf" placeholder="Paste a Cloudflare API token" autocomplete="off" spellcheck="false" />
+                <button class="btn sm" id="btn-cf-save">Save</button>
+              </div>
+              <p class="hint">Create token opens Cloudflare with Zone · DNS · Edit and Zone · Zone · Read filled in. Add one more permission there: Account · Cloudflare Tunnel · Edit. The token stays on this PC and is never written to the log.</p>
+            </div>
+            <div class="btns">
+              <button class="btn sm" id="btn-cf-make">Create token</button>
+              <button class="btn sm" id="btn-cf-forget" hidden>Remove saved token</button>
+            </div>
+            <div id="cf-pick" hidden>
+              <label class="lbl" for="in-cf-name">Web address</label>
+              <div class="inrow wrapok">
+                <input type="text" id="in-cf-name" class="short" value="chat" autocomplete="off" spellcheck="false" />
+                <span class="dotsep">.</span>
+                <select id="sel-cf-zone"></select>
+                <button class="btn sm primary" id="btn-cf-setup">Set up</button>
+              </div>
+              <p class="hint" id="txt-cf-pick"></p>
+            </div>
+            <div class="line" id="cf-addr" hidden><span class="grow" id="txt-cf-addr"></span><button class="btn sm danger" id="btn-cf-remove">Remove address</button></div>
+          </div>
+          <div id="web-quick" hidden>
+            <label class="lbl" for="in-cf-mail">Only these people may open it (optional)</label>
+            <input type="text" id="in-cf-mail" placeholder="you@example.com, friend@example.com" autocomplete="off" spellcheck="false" />
+            <p class="hint" id="txt-cf-mail">They type their email address and a code Cloudflare sends them; nobody needs a Cloudflare account. The address is random, changes each time, and is meant for trying things out.</p>
+          </div>
+          <label class="chk"><input type="checkbox" id="opt-web" /> Put the chat on the web while the tunnel is open</label>
+          <div class="line webline" id="web-live" hidden><span class="dot" id="dot-web"></span><span class="grow" id="txt-web"></span>
+            <button class="btn sm" id="btn-web-copy">Copy</button><button class="btn sm" id="btn-web-open">Open</button></div>
+          <p class="hint warn" id="txt-web-warn" hidden></p>
+          <p class="hint" id="txt-web-note" hidden></p>
+        </section>
       </div>
 
       <div class="col">

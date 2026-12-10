@@ -17,7 +17,41 @@
     filters: [], searches: [], firewall: [], fwRule: 0, modelHits: [], modelFiles: {}, ollamaLib: {}, gpuNames: [], gpuInfo: {}
   }, S);
   const summary = i => JSON.parse(JSON.stringify(i));
+  // Cloudflare: st.cf holds what is saved (token, web) and what runs (run);
+  // st.chatCheck is what the chat says about its login (stop / note lists).
+  const CF_ZONES = [{id: "bbbb0000000000000000000000000001", name: "example.com", account: "aaaa0000000000000000000000000001", status: "active"},
+                    {id: "bbbb0000000000000000000000000002", name: "zeta.org", account: "aaaa0000000000000000000000000001", status: "pending"}];
+  const cf = () => (st.cf = st.cf || {});
+  const runStatus = () => {
+    const r = cf().run; if(!r) return {active: false};
+    const online = (r.polls++ >= 1) && !st.cfOffline;
+    return {active: true, mode: r.mode, port: r.port, running: true, online, connections: online ? 4 : 0,
+            url: r.mode === "quick" ? "https://quiet-river-blue-moon.trycloudflare.com" : "https://" + (cf().web || {}).hostname, error: online ? null : st.cfError || null};
+  };
+  const cfStatus = () => ({hasToken: !!cf().token, tokenHint: cf().token ? cf().token.slice(-4) : "", web: cf().web || null, run: runStatus()});
   const H = {
+    cloudflared_status: () => ({installed: !!st.cfdInstalled, usable: !!st.cfdInstalled, source: st.cfdInstalled ? "vastdeck" : "none", version: st.cfdInstalled ? "2026.12.0" : null, pinned: "2026.12.0", supported: true}),
+    cloudflared_install: () => { st.cfdInstalled = true; st.cfdInstalls = (st.cfdInstalls || 0) + 1; return {installed: true, usable: true}; },
+    cf_status: () => cfStatus(),
+    cf_set_token: a => { if(a.token === "bad") throw "Cloudflare did not accept the token: Invalid API Token (1000). The token was not kept.";
+      cf().token = a.token; return {zones: CF_ZONES}; },
+    cf_forget_token: () => { delete cf().token; return cfStatus(); },
+    cf_zones: () => { if(!cf().token) throw "Save a Cloudflare API token first."; return {zones: CF_ZONES}; },
+    cf_setup: a => { if(!cf().token) throw "Save a Cloudflare API token first.";
+      const z = CF_ZONES.find(x => x.id === a.zoneId); if(!z) throw "Pick one of your domains.";
+      const host = a.name.toLowerCase() + "." + z.name;
+      if(st.cfTaken === host) throw host + " is already in use in Cloudflare (a A record pointing at 192.0.2.1). Pick another name, or delete that record in Cloudflare first.";
+      cf().web = {hostname: host, zone: z.name, port: a.port}; return cfStatus(); },
+    cf_remove: () => { cf().run = null; cf().web = null; return cfStatus(); },
+    cf_check_chat: () => summary(st.chatCheck || {stop: [], note: []}),
+    cf_start: a => {
+      if(a.mode === "own" && !cf().web) throw "Set up your web address first.";
+      if(a.mode === "quick"){ const bad = (a.emails || "").split(/[\s,;]+/).filter(Boolean).find(e => !/^[^@\s]+@[^@\s]+\.[a-z]+$/i.test(e)); if(bad) throw bad + " is not an email address."; }
+      const r = cf().run, same = !!r && r.mode === a.mode && r.port === a.port && r.emails === a.emails;
+      if(!same){ cf().run = {mode: a.mode, port: a.port, emails: a.emails, polls: 0}; st.cfStarts = (st.cfStarts || 0) + 1; }
+      return {started: !same, run: runStatus()};
+    },
+    cf_stop: () => { if(cf().run) st.cfStops = (st.cfStops || 0) + 1; cf().run = null; return {active: false}; },
     app_info: () => ({name: "VastDeck", version: "0.1.0-canary-test", edition: st.edition || "Full", os: st.os || "windows"}),
     detect_specs: () => ({cores: 4, ram_gb: 8, recommend_lite: true, reason: ""}),
     log_get: () => [], log_config: () => null, log_clear: () => null, log_save: () => "C:/x.txt",

@@ -67,6 +67,11 @@ input:focus{outline:1px solid var(--accent)}
 .ports label{font-size:11px;color:var(--muted);display:block;margin-bottom:4px}
 .hint{color:var(--muted);font-size:12px;line-height:1.5;margin:8px 0 0}
 .hint.warn{color:var(--warn)}
+.hint.top{margin:-4px 0 12px}
+.inrow input.short{flex:0 1 130px;min-width:70px}
+.dotsep{color:var(--muted);font-weight:700}
+.webline{margin:12px 0 0}
+.webline .grow{word-break:break-all}
 .or{color:var(--muted);font-size:12px;margin:14px 0 8px;border-top:1px dashed var(--border);padding-top:12px}
 .offer{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed var(--border);font-size:12.5px}
 .offer:last-child{border-bottom:0}
