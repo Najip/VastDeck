@@ -1137,7 +1137,7 @@ function askModel(p, r){
       if(never){
         const gbNeed = Math.ceil((need + ROOM + 5e9) / 1e9 / 10) * 10;
         rm.textContent = "It cannot fit on this instance, even with every model deleted: it needs about " + gbOf(need + ROOM) + " and the disk is " + gbOf(d.size) +
-          ". Use one of the models above, or rent a new instance with a disk of at least " + gbNeed + " GB.";
+          ". " + (tags.length ? "Use one of the models above, or rent" : "Choose a smaller model, or rent") + " a new instance with a disk of at least " + gbNeed + " GB.";
         dl.hidden = true; $("mpick-disk").hidden = false; $("mpick-disk").textContent = "Set Disk to " + gbNeed + " GB for the next rental";
         $("mpick-disk").onclick = () => { opt.disk = gbNeed; savePick(); render(); $("mpick-disk").textContent = "Disk is " + gbNeed + " GB for the next rental"; $("mpick-disk").disabled = true; };
         return;
