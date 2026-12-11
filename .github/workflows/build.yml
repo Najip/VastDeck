@@ -115,13 +115,14 @@ jobs:
             MODE=ci; TAG="${BASE_VER}-canary-${SHORT_SHA}"
           fi
           # Everyday pushes and pull requests build the test set: Windows x64 Lite
-          # and Full, both portable only (no installer), the Android module (arm64)
-          # and macOS for Apple silicon only (arm64: half the work of the universal
-          # app, and macOS minutes cost the most). Windows arm64, the Full installer
-          # and the universal macOS app take their place for pre-releases, releases
-          # and manually started runs (Run workflow, as is).
+          # and Full, both portable only (no installer), and the Android module
+          # (arm64). No macOS: its runners queue the longest and cost the most, and
+          # nobody tests on a Mac for now (MACOS=arm64 here brings an Apple silicon
+          # test build back). Windows arm64, the Full installer and the universal
+          # macOS app are built for pre-releases, releases and manually started
+          # runs (Run workflow, as is).
           if [[ "$MODE" == "ci" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
-            ARCHES='["x64"]'; MACOS=arm64; INSTALLER=false
+            ARCHES='["x64"]'; MACOS=none; INSTALLER=false
           else
             ARCHES='["x64","arm64"]'; MACOS=universal; INSTALLER=true
           fi
