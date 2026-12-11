@@ -4,3 +4,5 @@
 pkill -f /data/adb/modules/vastdeck/bin/ 2>/dev/null
 rmmod vastdeck 2>/dev/null
 rm -rf /data/adb/vastdeck
+# What VastDeck kept in Termux for the terminal for the chat.
+rm -rf /data/data/com.termux/files/home/.vastdeck

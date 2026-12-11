@@ -33,7 +33,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   with VastDeck and your changes are kept apart from them. The chat presets are applied
   to Open WebUI on this PC, so your work stays on your device.
 - **Terminal for the chat** — Open WebUI's Open Terminal on this PC, in WSL2 or in
-  Windows itself (on Linux and macOS, in your own account). VastDeck installs it, runs
+  Windows itself (on Linux and macOS, in your own account; on a phone, in a Linux
+  distribution inside Termux). VastDeck installs it, runs
   it for this PC only with a key of its own, and gives it to the chat when presets are
   applied. The chat's model can then run commands and work with your files.
 - **Cloud sync** — the same settings on every device through Google Drive (VastDeck's

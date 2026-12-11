@@ -46,14 +46,23 @@
   const cfStatus = () => ({hasToken: !!cf().token, tokenHint: cf().token ? cf().token.slice(-4) : "", web: cf().web || null, run: runStatus()});
   const tm = () => (st.term = st.term || {});
   const termStatus = () => {
-    const t = tm(), win = (st.os || "windows") === "windows", place = !win ? "local" : t.place === "windows" ? "windows" : "wsl", run = t.running;
+    const t = tm(), win = (st.os || "windows") === "windows", run = t.running;
+    // The Android module (termux.rs): a distribution in Termux. t.termux = {installed, distros, allowed}.
+    if(st.os === "android"){
+      const x = t.termux || {installed: true, distros: ["ubuntu"], allowed: false}, d = x.distros.includes(t.distro) ? t.distro : x.distros[0] || "ubuntu";
+      return {place: "termux", places: [], distros: x.distros, distro: d, termux: !!x.installed, allowed: !!x.allowed, running: !!run, port: run ? run.port : null,
+              runningIn: run ? "termux" : null, version: ((t.versions || {}).termux || {})[d] || "", startDir: t.startDir || "",
+              autostart: !!t.autostart, chat: !!t.chat, added: !!t.added, addedPort: t.added ? t.addedPort : null, addedIn: t.added ? t.addedIn : null};
+    }
+    const place = !win ? "local" : t.place === "windows" ? "windows" : "wsl";
     return {place, places: win ? ["wsl", "windows"] : [], running: !!run, port: run ? run.port : null, runningIn: run ? run.place : null,
             version: (t.versions || {})[place] || "", distro: place === "wsl" ? t.distro || "" : "", startDir: t.startDir || "",
             autostart: !!t.autostart, chat: !!t.chat, added: !!t.added, addedPort: t.added ? t.addedPort : null, addedIn: t.added ? t.addedIn : null};
   };
   const termStart = () => {
     const t = tm(), s = termStatus();
-    if(!s.version) throw s.place === "windows" ? "Open Terminal is not installed in Windows: press Set up." : "Open Terminal is not installed in WSL2: press Set up.";
+    if(s.place === "termux" && st.termuxDeaf) throw "Termux did not run it. Termux reads its allow-external-apps setting when it starts: close Termux (Exit in its notification), open it again, and try once more. Closing Termux stops what runs in it, an Open WebUI there too.";
+    if(!s.version) throw s.place === "windows" ? "Open Terminal is not installed in Windows: press Set up." : s.place === "termux" ? "Open Terminal is not installed in " + s.distro + ": press Set up." : "Open Terminal is not installed in WSL2: press Set up.";
     t.key = t.key || "vdt_test_key"; t.starts = (t.starts || 0) + 1;
     t.running = {port: st.termPortBusy ? 47219 : 47218, place: s.place}; return termStatus();
   };
@@ -315,13 +324,18 @@
       if(!(d === "" || d === "~" || (/^~\/[A-Za-z0-9._\/-]{1,200}$/.test(d) && d.slice(2).split("/").every(x => x && x !== "." && x !== ".."))))
         throw "The folder to start in is ~ or a folder in it, like ~/projects.";
       if(a.place != null && (st.os || "windows") === "windows"){ if(!["wsl", "windows"].includes(a.place)) throw "The terminal runs in WSL2 or in Windows."; t.place = a.place; }
+      const dWas = termStatus().distro;
+      if(a.distro != null && st.os === "android") t.distro = a.distro;
       Object.assign(t, {startDir: d, autostart: !!a.autostart, chat: !!a.chat});
-      if(t.running && t.running.place !== termStatus().place) delete t.running;
+      if(t.running && (t.running.place !== termStatus().place || termStatus().distro !== dWas)) delete t.running;
       return termStatus();
     },
     terminal_install: () => new Promise((res, rej) => realST(() => {
       if(st.termFail) return rej(st.termFail);
-      const t = tm(), s = termStatus(); t.versions = Object.assign({}, t.versions, {[s.place]: "0.19.1"}); if(s.place === "wsl") t.distro = "Ubuntu";
+      const t = tm(), s = termStatus();
+      if(s.place === "termux"){ t.versions = Object.assign({}, t.versions); t.versions.termux = Object.assign({}, t.versions.termux, {[s.distro]: "0.19.1"});
+        t.termux = Object.assign({installed: true, distros: ["ubuntu"]}, t.termux, {allowed: true}); }
+      else{ t.versions = Object.assign({}, t.versions, {[s.place]: "0.19.1"}); if(s.place === "wsl") t.distro = "Ubuntu"; }
       t.installs = (t.installs || 0) + 1;
       res({version: "0.19.1", out: "== Installing Open Terminal ==\nResolved 41 packages in 1.2s\nInstalled 2 executables: open-terminal, owui", status: termStatus()});
     }, 30)),
@@ -329,7 +343,7 @@
     terminal_stop: () => { delete tm().running; return termStatus(); },
     webui_terminal: a => {
       const t = tm(), place = termStatus().place;
-      const names = {wsl: "This PC (WSL2)", windows: "This PC (Windows)", local: "This computer"};
+      const names = {wsl: "This PC (WSL2)", windows: "This PC (Windows)", local: "This computer", termux: "This phone (" + (termStatus().distro || "").replace(/^./, c => c.toUpperCase()) + " in Termux)"};
       let path = "/api/v1/configs/machines", name = "MACHINE_CONNECTIONS", g = owCall({port: a.port, method: "GET", path, token: a.token});
       if(g.status === 404){ path = "/api/v1/configs/terminal_servers"; name = "TERMINAL_SERVER_CONNECTIONS"; g = owCall({port: a.port, method: "GET", path, token: a.token}); }
       if(g.status === 401 || g.status === 403) throw "Adding the terminal needs an admin account in Open WebUI.";

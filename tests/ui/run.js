@@ -2033,6 +2033,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(!(await t.page.locator('#o-box').evaluate(d => d.open)) && await t.page.locator('.opts').isHidden(), 'folded');
     const sum = await t.text('o-sum');
     ok(/^1 GPU · context \d+K · \d+ GB disk · on demand · cheapest first · ≥ 200 Mbps · ≥ 98% reliable$/.test(sum), 'one line says what is set: ' + sum);
+    // The fold is kept when its toggle event comes, a moment after the click.
+    await t.page.waitForFunction(() => localStorage.getItem('vd.optOpen') === 'false', null, {timeout: 8000}).catch(() => {});
     await t.page.reload();
     // Wait for the page to be wired (the orders filled, the summary written) before looking.
     await t.page.waitForFunction(() => document.getElementById('o-sort').options.length > 0 && document.getElementById('o-sum').textContent, null, {timeout: 8000}).catch(() => {});
@@ -2373,7 +2375,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await posts() === before && f.ow.machines.length === 2 && f.ow.machines[0].id === 'lab', 'nothing changed: not written again, and the hand-made machine stays');
     // Windows itself: the running one stops (it ran in WSL2); Set up there, then Apply renames it.
     await t.page.selectOption('#sel-term-where', 'windows');
-    ok(await waitText('term-note', /^It stopped, as it ran in WSL2: press Start\.$/), 'moved to Windows: the WSL2 one stopped: ' + await t.text('term-note'));
+    ok(await waitText('term-note', /^It stopped, as it ran in WSL2 \(Ubuntu\): press Start\.$/), 'moved to Windows: the WSL2 one stopped: ' + await t.text('term-note'));
     ok(await t.text('txt-term') === 'Not set up in Windows yet.' && (await t.fake()).term.place === 'windows', 'Windows: not set up there yet');
     await t.page.click('#btn-term-setup');
     ok(await waitText('txt-term', /runs in Windows/), 'set up in Windows: ' + (await termOut()).join(' | '));
@@ -2448,10 +2450,48 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.waitForFunction(() => document.getElementById('txt-term').textContent !== '', null, {timeout: 3000});
     ok(await t.page.locator('#term-where-f').isHidden() && await t.page.locator('#term-how').isHidden() && await t.text('txt-term') === 'Not set up in your account yet.', 'Linux: in your own account, nothing to choose: ' + await t.text('txt-term'));
     await t.ctx.close();
-    const ph = await open(browser, {os: 'android', edition: 'Android module'});
-    await ph.page.click('.tabs button[data-tab="presets"]').catch(() => {});
-    await ph.page.waitForTimeout(300);
-    ok(await ph.page.locator('#ps-term').isHidden() && ph.errors.length === 0, 'the Android module shows no terminal card');
+  }
+  {
+    // The Android module: in a Linux distribution inside Termux, run by Termux itself.
+    const seed = Object.assign(owSeed(), {port: 8080});
+    let ph = await open(browser, {os: 'android', edition: 'Android module', ow: seed, term: {termux: {installed: true, distros: ['debian', 'ubuntu'], allowed: false}, distro: 'ubuntu'}}, null, {viewport: {width: 420, height: 900}});
+    const {waitText, out} = psTools(ph);
+    await ph.page.click('.tabs button[data-tab="presets"]');
+    await waitText('txt-term', /yet\.$/);
+    ok(await ph.page.locator('#ps-term').isVisible() && await ph.text('txt-term') === 'Not set up in Ubuntu in Termux yet.', 'the phone: ' + await ph.text('txt-term'));
+    ok(await ph.text('term-how') === 'Termux runs it in Ubuntu (proot-distro) as its own user, never as root, when VastDeck asks it to. For that, Set up turns on allow-external-apps in Termux\'s settings.',
+       'says who runs it, and what Set up changes in Termux: ' + await ph.text('term-how'));
+    const dopts = await ph.page.evaluate(() => [...document.querySelectorAll('#sel-term-where option')].map(o => o.value + '=' + o.textContent));
+    ok(JSON.stringify(dopts) === '["debian=Debian","ubuntu=Ubuntu"]' && await ph.page.inputValue('#sel-term-where') === 'ubuntu' && await ph.text('lbl-term-auto') === 'Start it when the phone starts',
+       'two distributions to choose from, and starting with the phone: ' + dopts.join(' | '));
+    await ph.page.click('#btn-term-setup');
+    ok(await waitText('txt-term', /runs in Ubuntu in Termux, on port 47218\.$/), 'set up and running: ' + await ph.text('txt-term'));
+    ok(await ph.text('term-how') === 'Termux runs it in Ubuntu (proot-distro) as its own user, never as root, when VastDeck asks it to.', 'allow-external-apps is on now: no more said');
+    const want = await ph.page.evaluate(() => plan.id);
+    await ph.page.evaluate(w => { window.__FAKE.ow.list = [w.includes(':') ? w : w + ':latest']; }, want);
+    await ph.page.fill('#ps-ow-port', '8080'); await ph.page.fill('#ps-ow-email', 'me@example.com'); await ph.page.fill('#ps-ow-pass', 'pw-123456'); await ph.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done/), 'applied on the phone');
+    const m = ((await ph.fake()).ow.machines || []).find(x => x.id === 'vastdeck-terminal');
+    ok(m && m.name === 'This phone (Ubuntu in Termux)' && m.url === 'http://127.0.0.1:47218' && (await out()).some(l => /^Terminal “This phone \(Ubuntu in Termux\)” added\./.test(l)), 'the phone\'s Open WebUI gets it: ' + JSON.stringify(m));
+    await ph.page.selectOption('#sel-term-where', 'debian');
+    ok(await waitText('term-note', /^It stopped, as it ran in Ubuntu in Termux: press Start\.$/) && (await ph.fake()).term.distro === 'debian' && await ph.text('txt-term') === 'Not set up in Debian in Termux yet.',
+       'another distribution: the running one stops: ' + await ph.text('term-note'));
+    ok(ph.errors.length === 0, 'no page errors ' + ph.errors.join(' | '));
+    await ph.ctx.close();
+    // Termux ignores the request (it has not read its settings yet): said, with what to do.
+    ph = await open(browser, {os: 'android', edition: 'Android module', termuxDeaf: true, term: {termux: {installed: true, distros: ['ubuntu'], allowed: true}, versions: {termux: {ubuntu: '0.19.1'}}}});
+    await ph.page.click('.tabs button[data-tab="presets"]');
+    await ph.page.waitForFunction(() => document.getElementById('txt-term').textContent !== '', null, {timeout: 3000});
+    ok(await ph.page.locator('#term-where-f').isHidden(), 'one distribution: nothing to choose');
+    await ph.page.click('#btn-term-start');
+    await ph.page.waitForFunction(() => document.querySelector('#term-out .err'), null, {timeout: 3000}).catch(() => {});
+    ok(/^Termux did not run it\. Termux reads its allow-external-apps setting when it starts: close Termux/.test(await ph.page.locator('#term-out .err').innerText()), 'Termux did not answer: what to do');
+    await ph.ctx.close();
+    // No Termux: said, and nothing to press.
+    ph = await open(browser, {os: 'android', edition: 'Android module', term: {termux: {installed: false, distros: [], allowed: false}}});
+    await ph.page.click('.tabs button[data-tab="presets"]');
+    await ph.page.waitForFunction(() => document.getElementById('term-how').textContent !== '', null, {timeout: 3000});
+    ok(await ph.text('term-how') === 'It needs Termux (the F-Droid or GitHub build): install it and open it once.' && await ph.page.isDisabled('#btn-term-setup') && ph.errors.length === 0, 'no Termux: said, Set up off');
     await ph.ctx.close();
   }
 

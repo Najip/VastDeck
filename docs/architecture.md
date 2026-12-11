@@ -429,7 +429,7 @@ are named; `github-authentication-token-expiration`), then GitHub's MCP server
 headers, and reports how many tools it offers. The token is in backups and keys sync
 (`githubToken`, locked) and nowhere else.
 
-**Terminal for the chat** (`terminal.rs`, desktop only): Open WebUI's Open Terminal
+**Terminal for the chat** (`terminal.rs` on the desktop): Open WebUI's Open Terminal
 (the `open-terminal` package, a FastAPI server), run by VastDeck where the person's
 tools are. On Windows `terminal.where` in settings.json picks the place:
 
@@ -482,6 +482,33 @@ taken out.
 
 Each start ends a server an earlier VastDeck left. **Start it with VastDeck** starts it
 in the background from `setup`.
+
+**On the phone** (`termux.rs`, the Android module; what both share is in
+`terminal_core.rs`): Open Terminal runs in a proot-distro distribution inside Termux,
+as Termux's user. The module runs as root and must not run it itself: files made by
+root in Termux's data would carry labels Termux cannot write. So it only writes small
+scripts and the key into `~/.vastdeck` in Termux's home (owner and SELinux label taken
+from the home folder; the key 0600), and asks Termux to run them:
+`am start-foreground-service -n com.termux/com.termux.app.RunCommandService -a
+com.termux.RUN_COMMAND` with the script's path and `RUN_COMMAND_BACKGROUND`. That
+needs `allow-external-apps = true` in `~/.termux/termux.properties`, which Set up adds
+(other lines stay). Termux reads it at its start, so a script that leaves no `ack`
+within 20 seconds gets an answer saying to restart Termux.
+
+- `setup.sh` installs proot-distro and the distribution when missing, then pipes
+  `install.sh` (curl when missing, then the same uv install) into the distribution.
+  Output goes to `setup.log`, the exit code to `setup.exit`, which the module waits for.
+- `start.sh` pipes the key into the distribution (`~/.config/vastdeck/open-terminal.key`,
+  umask 077), then `server.sh` (the same script as in WSL2). Termux's foreground
+  service keeps it running.
+- Each call of the module's program is one short run, so "running" is `/health`
+  answering on the port in settings.json. Stop sends TERM to the process id the server
+  script noted in the distribution, when `/proc` still shows it is Open Terminal
+  (proot makes no process ids of its own).
+- `vastdeck-cli boot` starts it when **Start it when the phone starts** is on.
+
+`tests/android/cli-e2e.py` runs all of it against a stand-in Termux (its bash, a
+proot-distro, an `am` and a uv).
 
 **Apply's terminal step** (`webui_terminal`, admins only) runs when the terminal is
 turned on, or was added before. It reads `GET /api/v1/configs/machines` (Open WebUI 0.13

@@ -9,12 +9,12 @@
 //! as a file in the home of the user it runs as, and Open WebUI on this PC when it is
 //! added there as a machine (`webui_terminal`). The page never sees the key.
 //!
-//! Desktop only. Open WebUI's server talks to it, so it must run on the same PC as
+//! This is the desktop's part (the phone's is termux.rs). Open WebUI's server talks to it, so it must run on the same PC as
 //! that Open WebUI: never for the Open WebUI on a rented machine.
 
-use crate::basics::{settings_read, settings_write, webui_req};
 use crate::host::AppHandle;
 use crate::ssh::quiet;
+use crate::terminal_core::*;
 use crate::{blocking, log};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -24,14 +24,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Open WebUI's id for VastDeck's machine, so applying again replaces it.
-const MACHINE_ID: &str = "vastdeck-terminal";
-/// Ports tried on 127.0.0.1, the first free one used.
-const PORTS: std::ops::RangeInclusive<u16> = 47218..=47228;
-/// In WSL2 and on Linux and macOS: the key file, in the home of the user Open Terminal
-/// runs as, and the file with the process id of the server VastDeck started.
-const KEY_FILE: &str = "$HOME/.config/vastdeck/open-terminal.key";
-const PID_FILE: &str = "$HOME/.config/vastdeck/open-terminal.pid";
 /// Ends the server VastDeck started before, even one a closed VastDeck left running
 /// (on Windows it keeps running in WSL2): the process in the pid file, if it is still
 /// Open Terminal.
@@ -188,62 +180,6 @@ fn run_ps(script: &str, limit: Duration) -> Result<(i32, String), String> {
     run_cmd(powershell(script), None, limit)
 }
 
-/// The value of a `NAME=value` line a script printed.
-fn field(out: &str, name: &str) -> String {
-    out.lines().find_map(|l| l.trim().strip_prefix(name)?.strip_prefix('=').map(|v| v.trim().to_string())).unwrap_or_default()
-}
-
-/// The version in `open-terminal --version` ("open-terminal, version 0.19.1").
-pub(crate) fn version_of(s: &str) -> String {
-    s.split_whitespace().next_back().filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit())).unwrap_or("").to_string()
-}
-
-/// A folder to start in: empty (home), "~", or "~/" and a path of plain names. Open
-/// Terminal ignores folders outside the home.
-pub(crate) fn start_dir_ok(d: &str) -> bool {
-    d.is_empty()
-        || d == "~"
-        || d.strip_prefix("~/").is_some_and(|p| {
-            !p.is_empty() && p.len() <= 200 && p.split('/').all(|x| !x.is_empty() && x != "." && x != "..") && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
-        })
-}
-
-/// The script that runs the server in WSL2 or here: the key from its file, no desktop or
-/// browser (they need more packages and are not what the chat is for), on 127.0.0.1
-/// only. Web pages are not let in: Open WebUI's server makes every request (it relays
-/// the chat's terminal too). It starts in the home, which Open Terminal takes as its
-/// home (wsl.exe would start in VastDeck's own folder, under /mnt/c), notes its process
-/// id, then becomes Open Terminal.
-pub(crate) fn server_script(port: u16, start_dir: &str) -> String {
-    let start = if start_dir.is_empty() { String::new() } else { format!("export OPEN_TERMINAL_START_DIR='{start_dir}'\n") };
-    format!(
-        "export PATH=\"$HOME/.local/bin:$PATH\"\n\
-         cd \"$HOME\" || exit 1\n\
-         unset OPEN_TERMINAL_API_KEY\n\
-         export OPEN_TERMINAL_API_KEY_FILE=\"{KEY_FILE}\"\n\
-         export OPEN_TERMINAL_ENABLE_DESKTOP=false OPEN_TERMINAL_ENABLE_BROWSER=false\n\
-         {start}\
-         echo $$ > \"{PID_FILE}\"\n\
-         exec open-terminal run --host 127.0.0.1 --port {port} --cors-allowed-origins http://127.0.0.1:{port}\n"
-    )
-}
-
-/// Installs (or updates) Open Terminal with uv, which also brings a Python new enough
-/// for it (3.11+). uv comes from Astral's installer when it is missing.
-const INSTALL: &str = r#"set -e
-export PATH="$HOME/.local/bin:$PATH"
-if ! command -v uv >/dev/null 2>&1; then
-  echo "== Installing uv (Astral's Python tool installer) =="
-  if command -v curl >/dev/null 2>&1; then curl -LsSf https://astral.sh/uv/install.sh | sh
-  elif command -v wget >/dev/null 2>&1; then wget -qO- https://astral.sh/uv/install.sh | sh
-  else echo "VD_NEED=curl or wget"; exit 3; fi
-fi
-echo "== Installing Open Terminal =="
-uv tool install --upgrade --python 3.12 open-terminal
-echo "VD_DISTRO=${WSL_DISTRO_NAME:-}"
-echo "VD_VERSION=$(open-terminal --version 2>/dev/null | head -1)"
-"#;
-
 /// The same in Windows, with PowerShell, and where open-terminal.exe is (also asked
 /// alone before each start). uv's own folders first: VastDeck may have started before
 /// uv was put on the PATH. Windows
@@ -276,20 +212,6 @@ cmd /c "uv tool install --upgrade --python 3.12 open-terminal 2>&1"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Show-OpenTerminal
 "#;
-
-/// What is set (settings.json, "terminal"): the key (never answered), the port last
-/// used, where it runs, the folder to start in, whether to start with VastDeck and give
-/// it to the chat when applying, the version Set up found in each place (and WSL2's
-/// distribution), and whether it is in Open WebUI's machines, with which port.
-fn saved(app: &AppHandle) -> Value {
-    Some(settings_read(app)["terminal"].clone()).filter(Value::is_object).unwrap_or_else(|| json!({}))
-}
-
-fn save(app: &AppHandle, t: Value) -> Result<(), String> {
-    let mut s = settings_read(app);
-    s["terminal"] = t;
-    settings_write(app, &s)
-}
 
 /// The port and place of the server VastDeck runs, while it runs.
 fn running() -> Option<(u16, Place)> {
@@ -483,28 +405,13 @@ fn spawn_shell(key: &str, start_dir: &str, before: Option<u16>) -> Result<(Child
     Ok((child, port))
 }
 
-/// A port free on this PC's 127.0.0.1 (on Windows, WSL2 answers there too): the one
-/// used before first, so the chat's machine keeps its address.
-fn free_port(before: Option<u16>) -> Result<u16, String> {
-    before.filter(|p| PORTS.contains(p)).into_iter().chain(PORTS)
-        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
-        .ok_or_else(|| "No free port for Open Terminal (47218 to 47228 are all taken).".to_string())
-}
-
 /// Starts Open Terminal (again, if it runs) where it is set to run, and waits until it
 /// answers.
 fn start(app: &AppHandle) -> Result<u16, String> {
     stop(app);
     let mut t = saved(app);
     let place = Place::here(&t);
-    let key = match t["key"].as_str().filter(|k| k.len() >= 32) {
-        Some(k) => k.to_string(),
-        None => {
-            let mut b = [0u8; 24];
-            getrandom::fill(&mut b).map_err(|e| format!("Could not make a random value: {e}"))?;
-            format!("vdt_{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
-        }
-    };
+    let key = key_of(&mut t)?;
     let start_dir = t["startDir"].as_str().unwrap_or("").to_string();
     if !start_dir_ok(&start_dir) {
         return Err("The folder to start in is ~ or a folder in it, like ~/projects.".into());
@@ -541,7 +448,6 @@ fn start(app: &AppHandle) -> Result<u16, String> {
             }
         });
     }
-    t["key"] = json!(key);
     t["port"] = json!(port);
     save(app, t)?;
     // It answers on /health (no key needed) once it is up; the first start can be slow.
@@ -632,34 +538,6 @@ pub fn autostart(app: AppHandle) {
     });
 }
 
-/// Open WebUI's machines with VastDeck's terminal put in (`conn`) or taken out (None).
-/// Answers the list and whether it changed.
-pub(crate) fn machines_with(list: &[Value], conn: Option<Value>) -> (Vec<Value>, bool) {
-    let mut out: Vec<Value> = list.iter().filter(|c| c["id"] != json!(MACHINE_ID)).cloned().collect();
-    let had = list.iter().find(|c| c["id"] == json!(MACHINE_ID)).cloned();
-    let changed = match (&had, &conn) {
-        (None, None) => false,
-        (Some(h), Some(c)) => h != c,
-        _ => true,
-    };
-    if let Some(c) = conn {
-        out.push(c);
-    }
-    (out, changed)
-}
-
-/// Notes whether the terminal is in Open WebUI's machines, with which port and from
-/// where, so Apply takes it out again when it is turned off, and the page can tell when
-/// it moved.
-fn noted(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
-    let mut t = saved(app);
-    let place = Place::here(&t);
-    t["added"] = json!(port.is_some());
-    t["addedPort"] = json!(port);
-    t["addedIn"] = json!(port.map(|_| place.key()));
-    save(app, t)
-}
-
 /// Puts the terminal into Open WebUI on this PC as a machine (`on`), or takes
 /// VastDeck's out. `on` starts it first when it is not running. Only Open WebUI's
 /// admins can use a machine without access grants, which this one has none of.
@@ -667,28 +545,11 @@ fn noted(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
 pub async fn webui_terminal(app: AppHandle, port: u16, token: String, on: bool) -> Result<Value, String> {
     blocking(move || {
         let place = Place::here(&saved(&app));
-        // Open WebUI 0.13 and later call them machines; 0.12 called them terminal servers.
-        let (mut path, mut name) = ("/api/v1/configs/machines", "MACHINE_CONNECTIONS");
-        let (mut code, mut cur) = webui_req(&app, port, "GET", path, Some(&token), None)?;
-        if code == 404 || code == 405 {
-            (path, name) = ("/api/v1/configs/terminal_servers", "TERMINAL_SERVER_CONNECTIONS");
-            (code, cur) = webui_req(&app, port, "GET", path, Some(&token), None)?;
-        }
-        if code == 401 || code == 403 {
-            return Err("Adding the terminal needs an admin account in Open WebUI.".into());
-        }
-        if code == 404 || code == 405 {
-            if on {
-                return Err("This Open WebUI has no Open Terminal support. Update Open WebUI.".into());
-            }
+        let Some(m) = machines_read(&app, port, &token, on)? else {
             // Nothing of VastDeck's can be there to take out.
-            noted(&app, None)?;
+            noted(&app, None, place.key())?;
             return Ok(json!({ "on": false, "changed": false }));
-        }
-        if code != 200 {
-            return Err(format!("Could not read Open WebUI's machines ({code})."));
-        }
-        let list: Vec<Value> = cur[name].as_array().cloned().unwrap_or_default();
+        };
         // Started only once Open WebUI can take it.
         let tport = if on {
             Some(match running().filter(|r| r.1 == place) {
@@ -698,18 +559,8 @@ pub async fn webui_terminal(app: AppHandle, port: u16, token: String, on: bool) 
         } else {
             None
         };
-        let key = saved(&app)["key"].as_str().unwrap_or("").to_string();
-        let conn = tport.map(|p| json!({ "id": MACHINE_ID, "name": place.machine(), "enabled": true, "url": format!("http://127.0.0.1:{p}"),
-                                         "path": "/openapi.json", "key": key, "auth_type": "bearer" }));
-        let (list, changed) = machines_with(&list, conn);
-        if changed {
-            let (code, _) = webui_req(&app, port, "POST", path, Some(&token), Some(json!({ name: list })))?;
-            if code != 200 {
-                return Err(format!("Open WebUI refused the machines ({code})."));
-            }
-            log(&app, false, if on { "terminal: given to the chat on this PC" } else { "terminal: taken out of the chat on this PC" });
-        }
-        noted(&app, tport)?;
+        let changed = machines_write(&app, port, &token, m, tport, place.machine())?;
+        noted(&app, tport, place.key())?;
         Ok(json!({ "on": on, "changed": changed, "name": place.machine(), "port": tport }))
     })
     .await
@@ -718,29 +569,6 @@ pub async fn webui_terminal(app: AppHandle, port: u16, token: String, on: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_start_folder_stays_in_the_home() {
-        for ok in ["", "~", "~/projects", "~/src/vast-deck_2"] {
-            assert!(start_dir_ok(ok), "{ok}");
-        }
-        for bad in ["/etc", "~/../root", "~/a//b", "~/", "projects", "~/a b", "~/$(rm -rf ~)", "~/'x'", "~\\x", "C:\\Users"] {
-            assert!(!start_dir_ok(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_server_runs_on_localhost_with_its_key_file() {
-        let s = server_script(47218, "~/projects");
-        assert!(s.contains("exec open-terminal run --host 127.0.0.1 --port 47218"));
-        assert!(s.contains("OPEN_TERMINAL_API_KEY_FILE=\"$HOME/.config/vastdeck/open-terminal.key\""));
-        assert!(s.contains("export OPEN_TERMINAL_START_DIR='~/projects'"));
-        assert!(s.contains("OPEN_TERMINAL_ENABLE_DESKTOP=false OPEN_TERMINAL_ENABLE_BROWSER=false"));
-        assert!(s.contains("--cors-allowed-origins http://127.0.0.1:47218") && s.contains("unset OPEN_TERMINAL_API_KEY\n"));
-        assert!(s.find("cd \"$HOME\" || exit 1\n").unwrap() < s.find("exec open-terminal").unwrap());
-        assert!(s.find("echo $$ > \"$HOME/.config/vastdeck/open-terminal.pid\"").unwrap() < s.find("exec open-terminal").unwrap());
-        assert!(!server_script(47218, "").contains("START_DIR"));
-    }
 
     #[test]
     fn it_runs_where_it_is_set_to() {
@@ -785,17 +613,4 @@ mod tests {
         assert_eq!(field("VD_EXE=C:\\Users\\N\\.local\\bin\\open-terminal.exe\r\n", "VD_EXE"), "C:\\Users\\N\\.local\\bin\\open-terminal.exe");
     }
 
-    #[test]
-    fn the_machine_is_put_in_once_and_taken_out() {
-        let other = json!({ "id": "lab", "url": "http://10.0.0.5:8000" });
-        let mine = json!({ "id": MACHINE_ID, "url": "http://127.0.0.1:47218", "key": "k" });
-        let (l, ch) = machines_with(&[other.clone()], Some(mine.clone()));
-        assert!(ch && l == vec![other.clone(), mine.clone()]);
-        let (l, ch) = machines_with(&[other.clone(), mine.clone()], Some(mine.clone()));
-        assert!(!ch && l.len() == 2);
-        let (l, ch) = machines_with(&[mine.clone(), other.clone()], None);
-        assert!(ch && l == vec![other.clone()]);
-        let (_, ch) = machines_with(&[other], None);
-        assert!(!ch);
-    }
 }

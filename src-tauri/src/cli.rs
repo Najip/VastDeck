@@ -335,6 +335,18 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
             str_list(a, "toolsets"),
             a["readonly"].as_bool().unwrap_or(true),
         ))),
+        "terminal_status" => to_json(block_on(crate::termux::terminal_status(h()))),
+        "terminal_settings" => to_json(block_on(crate::termux::terminal_settings(
+            h(),
+            a["distro"].as_str().map(str::to_string),
+            a["startDir"].as_str().unwrap_or("").to_string(),
+            a["autostart"].as_bool().unwrap_or(false),
+            a["chat"].as_bool().unwrap_or(false),
+        ))),
+        "terminal_install" => to_json(block_on(crate::termux::terminal_install(h()))),
+        "terminal_start" => to_json(block_on(crate::termux::terminal_start(h()))),
+        "terminal_stop" => to_json(block_on(crate::termux::terminal_stop(h()))),
+        "webui_terminal" => to_json(block_on(crate::termux::webui_terminal(h(), arg_u16(a, "port")?, arg_str(a, "token")?, a["on"].as_bool().unwrap_or(false)))),
         "vast_user" => to_json(block_on(vast::vast_user(h()))),
         "vast_instances" => to_json(block_on(vast::vast_instances(h()))),
         "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),
@@ -1163,5 +1175,6 @@ fn boot(app: &AppHandle) -> i32 {
     if app.home().join("tunnel.json").exists() {
         let _ = ensure_keeper(app);
     }
+    crate::termux::autostart(app);
     0
 }

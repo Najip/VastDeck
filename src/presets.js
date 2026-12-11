@@ -728,7 +728,7 @@ async function psApply(){
     // is not running and adds it to Open WebUI's machines with its key; turned off, it
     // takes VastDeck's out. Nothing is asked of Open WebUI while it was never added.
     let ts = null;
-    if(dev() !== "phone") try{ ts = await inv("terminal_status"); }catch(e){}
+    try{ ts = await inv("terminal_status"); }catch(e){}
     if(ts && (ts.chat || ts.added)){
       if(!admin){ if(ts.chat) say("Terminal skipped: it needs an admin account.", "dim"); }
       else await step("Terminal", async () => {
@@ -958,26 +958,39 @@ async function skCheck(){
 // ---------------------------------------------------------------- terminal for the chat
 // Open WebUI's Open Terminal on this PC (terminal.rs): the program installs it, runs it
 // on 127.0.0.1 and keeps its key; on Windows in WSL2 or in Windows itself. The page
-// asks nothing of WSL2 by itself: it shows what the program noted at Set up. Not on a
-// phone.
+// asks nothing of WSL2 by itself: it shows what the program noted at Set up. On a
+// phone (the Android module, termux.rs) it runs in a Linux distribution inside Termux,
+// which Termux itself runs when the module asks it to.
 let termSt = null, termBusy = false;
 const termDirOk = d => d === "" || d === "~" || (/^~\/[A-Za-z0-9._\/-]{1,200}$/.test(d) && d.slice(2).split("/").every(x => x && x !== "." && x !== ".."));
-const termWhere = s => s.place === "windows" ? "Windows" : s.place === "wsl" ? "WSL2" + (s.distro ? " (" + s.distro + ")" : "") : "your account";
+const capFirst1 = t => t ? t[0].toUpperCase() + t.slice(1) : t;
+const termWhere = s => s.place === "termux" ? capFirst1(s.distro || "Linux") + " in Termux" :
+  s.place === "windows" ? "Windows" : s.place === "wsl" ? "WSL2" + (s.distro ? " (" + s.distro + ")" : "") : "your account";
 function termNote(text, warn){ const n = $("term-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
 async function termLoad(){ if(inApp){ try{ termSt = await inv("terminal_status"); }catch(e){} } termRender(); }
 function termRender(){
   const card = $("ps-term"); if(!card) return;
-  card.hidden = dev() === "phone";
-  const s = termSt, off = !inApp || !s || termBusy;
-  $("term-where-f").hidden = !(s && s.places.length);
+  const s = termSt, phone = !!s && s.place === "termux", off = !inApp || !s || termBusy || (phone && !s.termux);
+  // Where it runs: WSL2 or Windows on a Windows PC; on a phone, which distribution (when there are several).
+  const sel = $("sel-term-where"), choices = !s ? [] : phone ? (s.distros.length > 1 ? s.distros.map(d => [d, capFirst1(d)]) : []) :
+    s.places.map(p => [p, p === "wsl" ? "WSL2" : "Windows"]);
+  if(sel.dataset.have !== JSON.stringify(choices)){
+    sel.dataset.have = JSON.stringify(choices); sel.innerHTML = "";
+    choices.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sel.appendChild(o); });
+  }
+  $("term-where-f").hidden = !choices.length;
+  $("lbl-term-auto").textContent = phone ? "Start it when the phone starts" : "Start it with VastDeck";
   const how = $("term-how"); how.textContent = "";
-  if(s && s.places.length){
+  if(phone) how.append(!s.termux ? "It needs Termux (the F-Droid or GitHub build): install it and open it once." :
+    "Termux runs it in " + capFirst1(s.distro) + " (proot-distro) as its own user, never as root, when VastDeck asks it to." +
+    (s.allowed ? "" : " For that, Set up turns on allow-external-apps in Termux's settings."));
+  else if(s && s.places.length){
     if(s.place === "windows") how.append("In Windows its commands run in cmd; the model is told to use ", el("span", "nw", "powershell -Command"), " for PowerShell.");
     else how.append("In WSL2 it has your Linux distribution's tools, as your Linux user.");
   }
   how.hidden = !how.textContent;
   if(s){
-    $("sel-term-where").value = s.place === "windows" ? "windows" : "wsl";
+    if(choices.length) sel.value = phone ? s.distro : s.place === "windows" ? "windows" : "wsl";
     if(document.activeElement !== $("in-term-dir")) $("in-term-dir").value = s.startDir;
     $("chk-term-chat").checked = s.chat; $("chk-term-auto").checked = s.autostart;
   }
@@ -990,7 +1003,7 @@ function termRender(){
   $("btn-term-stop").hidden = !s || !s.running;
 }
 // The choices, as the program keeps them; `more` replaces some.
-const termArgs = more => Object.assign({place: $("sel-term-where").value, startDir: $("in-term-dir").value.trim(),
+const termArgs = more => Object.assign({[termSt && termSt.place === "termux" ? "distro" : "place"]: $("sel-term-where").value || null, startDir: $("in-term-dir").value.trim(),
                                         autostart: $("chk-term-auto").checked, chat: $("chk-term-chat").checked}, more || {});
 async function termSave(){
   if(!inApp || !termSt) return;
@@ -999,7 +1012,7 @@ async function termSave(){
   const was = termSt;
   try{
     termSt = await inv("terminal_settings", a);
-    termNote(was.running && !termSt.running ? "It stopped, as it ran in " + termWhere({place: was.runningIn}) + ": press Start." :
+    termNote(was.running && !termSt.running ? "It stopped, as it ran in " + termWhere({place: was.runningIn, distro: was.distro}) + ": press Start." :
              a.startDir !== was.startDir && termSt.running ? "The new folder counts from its next start: press Stop, then Start." :
              a.chat && !was.chat ? "Press Apply presets to give it to the chat." : "");
   }catch(e){ termNote(msg(e), true); }
@@ -1012,7 +1025,7 @@ async function termRun(kind){
   termBusy = true; termRender();
   try{
     if(kind === "setup"){
-      say((termSt.version ? "Updating" : "Installing") + " Open Terminal in " + where + " with uv (a few minutes the first time)…", "step");
+      say((termSt.version ? "Updating" : "Installing") + " Open Terminal in " + where + " with uv (" + (termSt.place === "termux" ? "on a phone this can take a quarter of an hour" : "a few minutes the first time") + ")…", "step");
       const r = await inv("terminal_install");
       String(r.out || "").split("\n").filter(Boolean).slice(-4).forEach(l => say(l, "dim"));
       termSt = r.status || termSt;

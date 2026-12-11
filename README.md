@@ -308,6 +308,17 @@ the same app, and the module brings its own `ssh`, so nothing else needs install
 A tunnel you open keeps running in the background and comes back after a restart. A
 WebUI shortcut on the home screen gets VastDeck's icon.
 
+**Terminal for the chat** works on the phone too, for an Open WebUI that runs there:
+Open Terminal runs in a Linux distribution inside [Termux](https://termux.dev)
+(proot-distro; Ubuntu unless you choose another), as Termux's own user, never as root.
+The module does not run it itself: it asks Termux to, through Termux's RUN_COMMAND.
+For that, **Set up** turns on `allow-external-apps` in Termux's settings
+(`~/.termux/termux.properties`); Termux reads that setting when it starts, so close
+and open Termux once if it does not react. Set up also installs proot-distro and the
+distribution when they are missing. **Start it when the phone starts** brings it back
+after a restart. Removing the module removes its folder in Termux (`~/.vastdeck`); the
+Termux setting stays as it is.
+
 Release builds support phones with a **GKI kernel from 5.10 to 6.18** (arm64,
 Android 12 or newer). Other kernels are not supported.
 

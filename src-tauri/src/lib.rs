@@ -23,6 +23,9 @@ mod desktop;
 mod drawing;
 #[cfg(feature = "desktop")]
 mod terminal;
+mod terminal_core;
+#[cfg(feature = "cli")]
+mod termux;
 mod basics;
 mod ghapp;
 mod github;

@@ -628,6 +628,58 @@ try:
        "a bid out of range is refused")
     del ENV["VASTDECK_DOWNLOADS"]
 
+    print("7b. the terminal for the chat: Termux runs it in a distribution, the module only asks")
+    # A stand-in Termux: its bash, a proot-distro that runs the command with the
+    # distribution's root home, and an `am` that runs the script the way Termux's
+    # RUN_COMMAND would. `uv` "installs" a small open-terminal that answers /health.
+    TX = os.path.join(ROOT, "termux"); TB = os.path.join(TX, "usr/bin"); FAKE = os.path.join(ROOT, "fakebin")
+    ROOTFS = os.path.join(TX, "usr/var/lib/proot-distro/installed-rootfs/ubuntu")
+    for d in (TB, os.path.join(TX, "home"), os.path.join(ROOTFS, "root"), FAKE):
+        os.makedirs(d)
+    def script(p, text):
+        with open(p, "w") as f:
+            f.write(text)
+        os.chmod(p, 0o755)
+    os.symlink("/bin/bash", os.path.join(TB, "bash"))
+    script(os.path.join(TB, "proot-distro"), '#!/bin/bash\n[ "$1" = login ] || exit 2\nD=$2; shift 3\nexport HOME="%s/usr/var/lib/proot-distro/installed-rootfs/$D/root"\nexec "$@"\n' % TX)
+    script(os.path.join(FAKE, "am"), '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = com.termux.RUN_COMMAND_PATH ] && p=$2; shift; done\n'
+           'if [ ! -e "%s/deaf" ]; then PATH="%s:$PATH" setsid "$p" >/dev/null 2>&1 </dev/null & fi\necho "Starting service: Intent { act=com.termux.RUN_COMMAND }"\n' % (ROOT, FAKE))
+    script(os.path.join(FAKE, "uv"), '#!/bin/bash\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/open-terminal" <<\'PY\'\n#!/usr/bin/env python3\n'
+           'import sys, http.server\nif "--version" in sys.argv: print("open-terminal, version 9.9.9"); sys.exit(0)\n'
+           'class H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200 if self.path == "/health" else 404); self.end_headers(); self.wfile.write(b"{}")\n    def log_message(self, *a): pass\n'
+           'http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()\nPY\nchmod +x "$HOME/.local/bin/open-terminal"\necho "Installed 1 executable: open-terminal"\n')
+    ENV.update(VASTDECK_TERMUX=TX, PATH=FAKE + ":" + ENV["PATH"])
+    s = call("terminal_status")["ok"]
+    ok(s["place"] == "termux" and s["termux"] and s["distros"] == ["ubuntu"] and s["distro"] == "ubuntu" and not s["allowed"] and not s["running"] and s["version"] == "", "status: " + json.dumps(s))
+    r = call("terminal_install")
+    ok(r.get("ok", {}).get("version") == "9.9.9" and r["ok"]["status"]["allowed"], "Set up: Termux installed it in ubuntu: " + json.dumps(r)[:200])
+    props = open(os.path.join(TX, "home/.termux/termux.properties")).read()
+    ok(props == "allow-external-apps = true\n", "allow-external-apps turned on in Termux's settings")
+    s = call("terminal_start").get("ok", {})
+    ok(s.get("running") and s.get("port") in range(47218, 47229), "Start: it answers on 127.0.0.1: " + json.dumps(s)[:160])
+    W = os.path.join(TX, "home/.vastdeck"); kf = os.path.join(ROOTFS, "root/.config/vastdeck/open-terminal.key")
+    key = open(os.path.join(W, "key")).read()
+    ok(key.startswith("vdt_") and len(key) == 52 and open(kf).read() == key and oct(os.stat(kf).st_mode & 0o777) == "0o600" and oct(os.stat(os.path.join(W, "key")).st_mode & 0o777) == "0o600",
+       "the key reached the distribution as a file only its user reads")
+    ok(key not in json.dumps(call("terminal_status")) and key not in open(os.path.join(HOME, "vastdeck.log")).read() if os.path.exists(os.path.join(HOME, "vastdeck.log")) else key not in json.dumps(call("terminal_status")),
+       "the key is in no answer and no log")
+    ok(call("terminal_settings", {"startDir": "/etc", "autostart": False, "chat": True}).get("err") == "The folder to start in is ~ or a folder in it, like ~/projects.", "a start folder outside the home is refused")
+    ok(call("terminal_settings", {"startDir": "~/work", "autostart": True, "chat": True})["ok"]["autostart"] is True, "the choices are kept")
+    pid = int(open(os.path.join(ROOTFS, "root/.config/vastdeck/open-terminal.pid")).read())
+    s = call("terminal_stop")["ok"]
+    ok(not s["running"] and not os.path.exists("/proc/%d" % pid), "Stop: its process ended")
+    subprocess.run([CLI, "boot"], env=ENV, timeout=120)
+    s = call("terminal_status")["ok"]
+    ok(s["running"] and "OPEN_TERMINAL_START_DIR='~/work'" in open(os.path.join(W, "server.sh")).read(), "at boot it starts again when chosen, in the folder set")
+    call("terminal_stop")
+    open(os.path.join(ROOT, "deaf"), "w").close()
+    r = call("terminal_start")
+    ok(r.get("err", "").startswith("Termux did not run it. Termux reads its allow-external-apps setting when it starts") and not call("terminal_status")["ok"]["running"], "Termux ignores the request: said, with what to do")
+    os.remove(os.path.join(ROOT, "deaf"))
+    ENV["VASTDECK_TERMUX"] = os.path.join(ROOT, "no-termux")
+    ok(call("terminal_install").get("err", "").startswith("Termux is not installed."), "no Termux: said")
+    del ENV["VASTDECK_TERMUX"]
+
     if os.environ.get("VD_CLI_GATE"):
         print("8. release build on an unsupported kernel")
         r = call("app_info", cli=os.environ["VD_CLI_GATE"])
