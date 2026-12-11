@@ -199,6 +199,28 @@ On Android the phone's own browser opens for step 5. **Disconnect** signs VastDe
 and asks Google to cancel the sign-in; the file stays in Drive until you delete it
 (Google Drive → Settings → Manage apps → VastDeck → Delete hidden app data).
 
+## How the window is drawn
+
+Card 2 shows what draws VastDeck's window, such as *drawn by the GPU through DirectX
+(Intel(R) HD Graphics 530)*, and lets you choose the way from the next start:
+
+| Choice | Windows | Linux |
+|---|---|---|
+| **Automatic** (the default) | Full: Vulkan, else DirectX, else the CPU · Lite: DirectX, else the CPU | the GPU, else the CPU |
+| **Vulkan (GPU)** | when the GPU driver has Vulkan | — |
+| **DirectX (GPU)** | WebView2's own way, the most tested | — |
+| **CPU only, no GPU** | for a PC without a working GPU driver | the same |
+
+When a GPU way does not come up (the window gets another one, or a software stand-in),
+VastDeck notes it and takes the next way at the next start; choosing again tries it
+anew. Lite, and any window the CPU draws, also skips fades and big shadows. Close
+VastDeck and open it again for a new choice to apply. On macOS the window is always
+drawn by the GPU through Metal, so there is nothing to choose.
+
+If the window ever stays black or empty, so you cannot reach card 2, start VastDeck
+once with `--draw=cpu` (or `--draw=directx`): in a terminal, `VastDeck.exe --draw=cpu`,
+or add it to the end of a shortcut's **Target**. The choice is kept, as if made on card 2.
+
 ## macOS
 
 `VastDeck-Full-…-macos-universal.dmg` holds the app to drag to Applications;

@@ -23,7 +23,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   when other models are there or there is no room; a model that is there is not
   downloaded again.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
-  missing) and a key pair of its own.
+  missing) and a key pair of its own, and shows how the window is drawn: by the GPU
+  (Vulkan or DirectX on Windows) or by the CPU, with a choice and an automatic
+  fallback, so VastDeck works without a GPU driver too.
 - **Presets** — the chat model, system prompts, chat settings, GitHub tools, memories,
   GPU tuning and rental templates as presets you can edit, copy and reset; the built-in ones come
   with VastDeck and your changes are kept apart from them. The chat presets are applied

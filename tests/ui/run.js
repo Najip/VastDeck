@@ -1897,6 +1897,66 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await ph.ctx.close();
   }
 
+  console.log('AA. how the window is drawn: the way in use, the choice, and the fallback');
+  {
+    // Windows, Lite: Automatic is DirectX, else the CPU.
+    const draw = {os: 'windows', full: false, mode: 'auto', way: 'directx', failed: [], vulkan: true, choices: ['auto', 'vulkan', 'directx', 'cpu'],
+                  next: 'directx', auto: ['directx', 'cpu'], renderer: {kind: 'directx', gpu: 'Intel(R) HD Graphics 530'}};
+    const t = await open(browser, {os: 'windows', edition: 'Lite', draw, drawNext: {cpu: 'cpu', vulkan: 'vulkan', auto: 'directx', directx: 'directx'}});
+    await t.page.waitForFunction(() => !document.getElementById('draw-line').hidden, null, {timeout: 5000}).catch(() => {});
+    ok(await t.text('txt-draw') === 'Window: drawn by the GPU through DirectX (Intel(R) HD Graphics 530)', 'the way in use, with the GPU\'s name: ' + await t.text('txt-draw'));
+    ok(typeof (await t.fake()).drawAsked === 'string', 'the page told the program which renderer WebGL got');
+    const opts = await t.page.evaluate(() => [...document.querySelectorAll('#sel-draw option')].map(o => o.value + '=' + o.textContent));
+    ok(JSON.stringify(opts) === JSON.stringify(['auto=Automatic: DirectX, else the CPU', 'vulkan=Vulkan (GPU)', 'directx=DirectX (GPU)', 'cpu=CPU only, no GPU']) &&
+       await t.page.inputValue('#sel-draw') === 'auto', 'the choices, Automatic first and in use: ' + opts.join(' | '));
+    ok(await t.page.evaluate(() => document.body.classList.contains('light')), 'Lite draws lighter: no fades, no big shadows');
+    await t.page.selectOption('#sel-draw', 'cpu');
+    ok(await t.page.waitForFunction(() => /^From the next start: the CPU\. Close VastDeck and open it again to use it\.$/.test(document.getElementById('draw-note').textContent), null, {timeout: 4000}).then(() => true, () => false),
+       'CPU only: from the next start');
+    ok(calls(await t.fake(), 'drawing_set')[0][1].mode === 'cpu' && (await t.fake()).draw.mode === 'cpu', 'and the program keeps it');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // Windows, Full: Automatic tries Vulkan; it did not come up, so DirectX is next.
+    const draw = {os: 'windows', full: true, mode: 'auto', way: 'vulkan', failed: ['vulkan'], vulkan: true, choices: ['auto', 'vulkan', 'directx', 'cpu'],
+                  next: 'directx', auto: ['vulkan', 'directx', 'cpu'], renderer: {kind: 'cpu', gpu: 'SwiftShader Device (Subzero)'}, fellBack: {from: 'vulkan', next: 'directx'}};
+    const t = await open(browser, {os: 'windows', edition: 'Full', draw});
+    await t.page.waitForFunction(() => !document.getElementById('draw-line').hidden, null, {timeout: 5000}).catch(() => {});
+    ok(await t.text('txt-draw') === 'Window: drawn by the CPU, without the GPU' && await t.page.getAttribute('#dot-draw', 'class') === 'dot wait', 'Vulkan did not come up: the CPU drew instead');
+    ok(await t.text('draw-note') === 'Vulkan did not come up on this PC, so VastDeck draws with DirectX from the next start.', 'and the next start falls back: ' + await t.text('draw-note'));
+    ok((await t.page.locator('#sel-draw option').first().innerText()) === 'Automatic: Vulkan, else DirectX, else the CPU', 'Full\'s Automatic tries Vulkan first');
+    ok(!(await t.page.evaluate(() => document.body.classList.contains('light'))), 'Full draws as usual');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // macOS: the system's own way, nothing to choose; the Android module: nothing shown.
+    const draw = {os: 'macos', full: true, mode: 'auto', way: 'gpu', failed: [], vulkan: false, choices: [], next: 'gpu', auto: ['gpu'], renderer: {kind: 'metal', gpu: 'Apple M1'}};
+    const t = await open(browser, {os: 'macos', edition: 'Full', draw});
+    await t.page.waitForFunction(() => !document.getElementById('draw-line').hidden, null, {timeout: 5000}).catch(() => {});
+    ok(await t.text('txt-draw') === 'Window: drawn by the GPU through Metal (Apple M1)' && await t.page.locator('#sel-draw').isHidden(), 'macOS: Metal, no choice');
+    await t.ctx.close();
+    const ph = await open(browser, {os: 'android', edition: 'Android module'});
+    await ph.page.waitForTimeout(300);
+    ok(await ph.page.locator('#draw-line').isHidden() && ph.errors.length === 0, 'the Android module shows no drawing line');
+    await ph.ctx.close();
+  }
+  {
+    // Linux: WebKit hides the GPU's name, so the line says only the way; another
+    // VastDeck window was open, so this one is drawn as it is.
+    const draw = {os: 'linux', full: false, mode: 'cpu', way: 'gpu', failed: [], vulkan: false, choices: ['auto', 'cpu'], next: 'cpu', shared: true,
+                  auto: ['gpu', 'cpu'], renderer: {kind: 'gpu', gpu: ''}};
+    const t = await open(browser, {os: 'linux', edition: 'Lite', draw});
+    await t.page.waitForFunction(() => !document.getElementById('draw-line').hidden, null, {timeout: 5000}).catch(() => {});
+    ok(await t.text('txt-draw') === 'Window: drawn by the GPU', 'Linux: the way only, no name: ' + await t.text('txt-draw'));
+    ok(await t.text('draw-note') === 'Another VastDeck window was open, so this one is drawn the same way. Close both, then open VastDeck to use the CPU.', 'drawn like the other window: ' + await t.text('draw-note'));
+    const opts = await t.page.evaluate(() => [...document.querySelectorAll('#sel-draw option')].map(o => o.textContent));
+    ok(JSON.stringify(opts) === JSON.stringify(['Automatic: the GPU, else the CPU', 'CPU only, no GPU']) && await t.page.inputValue('#sel-draw') === 'cpu', 'Linux choices: ' + opts.join(' | '));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

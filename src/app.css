@@ -261,3 +261,9 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 .owui-cmd{display:flex;gap:8px;align-items:flex-start;margin:4px 0 10px}
 .owui-cmd pre{flex:1;margin:0;background:#070a10;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;
   white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+/* Lighter drawing in Lite, and when the CPU draws the window: no fades, no big shadows. */
+body.light *,body.light *::before,body.light *::after{transition:none !important;animation:none !important}
+body.light .modal .box,body.light .toast{box-shadow:none}
+/* The way to draw the window, under its line (card 2), lined up with the line's text. */
+.draw-pick{margin:-4px 0 10px 19px}
+#sel-draw{width:auto;max-width:100%}

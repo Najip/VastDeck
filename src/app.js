@@ -2172,6 +2172,57 @@ function wireHelp(){
   renderFixes();
 }
 
+// ---------------------------------------------------------------- how the window is drawn
+// drawing.rs chooses the way before the window exists (Vulkan, DirectX or the CPU on
+// Windows; the GPU or the CPU on Linux). Here the page says which renderer WebGL got,
+// shows it on card 2, and lets the person choose another way for the next start.
+const DRAW_WAY = {vulkan: "Vulkan", directx: "DirectX", gpu: "the GPU", metal: "Metal", cpu: "the CPU"};
+const DRAW_THROUGH = {vulkan: " through Vulkan", directx: " through DirectX", metal: " through Metal", gpu: ""};
+const capFirst = t => t.charAt(0).toUpperCase() + t.slice(1);
+const DRAW_CHOICE = {vulkan: "Vulkan (GPU)", directx: "DirectX (GPU)", cpu: "CPU only, no GPU"};
+let drawSt = null;
+function webglRenderer(){
+  try{
+    const c = document.createElement("canvas"), gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+    if(!gl) return "";
+    const x = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "");
+  }catch(e){ return ""; }
+}
+function renderDrawing(){
+  const s = drawSt; if(!s) return;
+  const r = s.renderer || {}, gpu = r.gpu ? " (" + r.gpu + ")" : "";
+  $("draw-line").hidden = false;
+  $("txt-draw").textContent = r.kind === "cpu" ? "Window: drawn by the CPU, without the GPU" :
+    "Window: drawn by the GPU" + (DRAW_THROUGH[r.kind || s.way] || "") + gpu;
+  dot("dot-draw", r.kind === "cpu" && s.way !== "cpu" ? "wait" : "ok");
+  const sel = $("sel-draw");
+  $("draw-pick").hidden = !(s.choices || []).length;
+  if(!sel.options.length) (s.choices || []).forEach(c => {
+    const o = el("option", null, c === "auto" ? "Automatic: " + s.auto.map(w => DRAW_WAY[w]).join(", else ") : DRAW_CHOICE[c]);
+    o.value = c; sel.appendChild(o); });
+  sel.value = s.mode;
+  // Lighter drawing (no fades, no big shadows) in Lite, and when the CPU draws.
+  if(s.way === "cpu") document.body.classList.add("light");
+}
+async function drawingInit(){
+  if(!inApp) return;
+  try{ drawSt = await inv("drawing_report", {renderer: webglRenderer()}); }catch(e){ return; }   // the Android module has none
+  renderDrawing();
+  if(drawSt.fellBack) note("draw-note", capFirst(DRAW_WAY[drawSt.fellBack.from]) + " did not come up on this " + dev() + ", so VastDeck draws with " +
+    DRAW_WAY[drawSt.fellBack.next] + " from the next start.", "warn");
+  else if(drawSt.shared) note("draw-note", "Another VastDeck window was open, so this one is drawn the same way. Close both, then open VastDeck to use " +
+    DRAW_WAY[drawSt.next] + ".");
+}
+async function drawingSet(){
+  try{
+    const r = drawSt && drawSt.renderer;
+    drawSt = Object.assign(await inv("drawing_set", {mode: $("sel-draw").value}), {renderer: r});
+    renderDrawing();
+    note("draw-note", "From the next start: " + DRAW_WAY[drawSt.next] + ". Close VastDeck and open it again to use it.");
+  }catch(e){ note("draw-note", msg(e), "warn"); }
+}
+
 // ---------------------------------------------------------------- closing the window
 function showQuit(){
   if(!billing()){ inv("app_quit").catch(() => {}); return; }
@@ -2329,6 +2380,7 @@ function wire(){
   $("in-cmd").addEventListener("keydown", e => { if(e.key === "Enter") runCmd(); });
   $("in-cmd").addEventListener("input", () => { tookSecret($("in-cmd"), "txt-cmd"); });
   wireHelp(); wireQuit(); wireWeb();
+  $("sel-draw").onchange = drawingSet;
 
   // Log tab
   const logPrefs = Object.assign({on:true, diag:false}, store.get("vd.log", {}));
@@ -2391,6 +2443,8 @@ async function init(){
   try{
     const info = await inv("app_info"); os = info.os || ""; osReady = true;
     $("edtag").textContent = info.edition + " edition · v" + info.version;
+    if(info.edition === "Lite") document.body.classList.add("light");
+    drawingInit();
     renderFixes(); renderLan(); deviceWords();
     // A release build of the Android module only runs on supported kernels.
     if(info.supported === false) showUnsupported(info.unsupported || "VastDeck does not support this device.");

@@ -170,6 +170,15 @@
       if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
       return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
+    // How the window is drawn (drawing.rs): st.draw is what the program answers (its
+    // way, choices, renderer...); st.drawNext maps a mode to the next start's way.
+    drawing_report: a => { if(!st.draw) throw "no such command: drawing_report"; st.drawAsked = a.renderer; return JSON.parse(JSON.stringify(st.draw)); },
+    drawing_set: a => {
+      if(!st.draw) throw "no such command: drawing_set";
+      if(!(st.draw.choices || []).includes(a.mode)) throw "That way of drawing is not offered here.";
+      const d = Object.assign({}, st.draw, {mode: a.mode, failed: [], next: (st.drawNext || {})[a.mode] || a.mode});
+      delete d.fellBack; delete d.renderer; st.draw = Object.assign({}, st.draw, {mode: a.mode, failed: []}); return d;
+    },
     // Context compaction (basics.rs): the chat settings read and written back whole here.
     webui_compaction: a => {
       const g = owCall({port: a.port, method: "GET", path: "/api/v1/chats/config", token: a.token});
