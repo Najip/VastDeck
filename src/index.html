@@ -20,7 +20,7 @@
   </header>
   <div class="tag">Rent a GPU, run your own chat model — point, click, connect.</div>
   <div id="advisory-slot"></div>
-  <div class="banner alarmbar" id="alarm-bar" hidden><span class="grow" id="txt-alarm-bar"></span><button class="btn sm" id="btn-alarm-stop">Stop alarm</button></div>
+  <div class="banner alarmbar" id="alarm-bar" hidden><span class="grow" id="txt-alarm-bar"></span><button class="btn sm" id="btn-guard-keep" hidden>Keep it running</button><button class="btn sm" id="btn-alarm-stop">Stop alarm</button></div>
 
   <!-- Deck: automatic mode. Choose a model and a GPU; VastDeck does the rest. -->
   <section id="tab-deck">
@@ -278,7 +278,19 @@
             <span class="alarm-vol" id="txt-alarm-vol"></span>
             <button class="btn sm" id="btn-alarm-test">Test</button>
           </div>
+          <div class="alarm-row" id="alarm-len-row">
+            <label for="sel-alarm-len">It stops by itself after</label>
+            <select id="sel-alarm-len"><option value="15">15 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="0">never (until I stop it)</option></select>
+          </div>
           <p class="hint" id="txt-alarm-watch" hidden></p>
+          <label class="chk"><input type="checkbox" id="opt-guard" /> When a running instance sits idle, act for me</label>
+          <div class="alarm-row" id="guard-row">
+            <select id="sel-guard-act" aria-label="What to do with an idle instance"><option value="stop">Stop it</option><option value="destroy">Destroy it</option></select>
+            <label for="sel-guard-min">after</label>
+            <select id="sel-guard-min"><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="custom">Other…</option></select>
+            <input type="number" id="in-guard-min" min="5" max="1440" step="5" aria-label="Minutes idle" hidden />
+          </div>
+          <p class="hint" id="txt-guard"></p>
           <label class="chk"><input type="checkbox" id="opt-lan" /> Let other devices on my network open the chat</label>
           <p class="hint" id="txt-lan" hidden></p>
           <div class="btns">
@@ -449,7 +461,9 @@
           <p class="hint top">Extras that Apply sets in Open WebUI on this PC, with an admin account. They make long tool work fit the model's context and let the model work in Ghidra.</p>
           <label class="chk"><input type="checkbox" id="opt-ad-trim" /> Trim old tool output</label>
           <p class="hint">A filter of VastDeck's own: before a chat goes to the model, the output of earlier tool calls is cut to its start and end. The newest results stay whole.</p>
-          <div class="psgrid three">
+          <label class="chk"><input type="checkbox" id="opt-ad-auto" /> Size them for the chat's context</label>
+          <p class="hint" id="ad-auto-how"></p>
+          <div class="psgrid three" id="ad-nums">
             <div class="psf"><label class="lbl" for="sel-ad-keep">Newest kept whole</label>
               <select id="sel-ad-keep"><option value="1">1 result</option><option value="2">2 results (usual)</option><option value="4">4 results</option><option value="8">8 results</option></select></div>
             <div class="psf"><label class="lbl" for="sel-ad-old">Older ones cut to</label>

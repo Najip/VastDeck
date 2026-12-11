@@ -572,7 +572,7 @@ function psRenderGpu(){
   const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
   note.id = "ps-gpu-note"; box.appendChild(note);
 }
-function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); termLoad(); psOwuiHow(); owFind(); }
+function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); adRender(); psRenderGpu(); ghLoad(); skLoad(); termLoad(); psOwuiHow(); owFind(); }
 
 // ---------------------------------------------------------------- finding Open WebUI on this device
 // Its port is looked for, so it need not be known: the port in the field first, then
@@ -787,15 +787,15 @@ async function psApply(){
 
     // Add-ons (addons.rs, admins only): the trim filter and the limit for one tool result,
     // and Ghidra's bridge. ghidraOn: whether the chat model gets Ghidra (null: as it is).
-    const ad = adGet();
+    const ad = adUsed();
     let ghidraOn = null;
     if(!admin) say("Add-ons skipped: they need an admin account.", "dim");
     else{
       await step("Add-ons", async () => {
         const r = await inv("webui_addons", {port, token: tok, trim: !!ad.trim, keep: ad.keep, old: ad.old, limit: ad.limit});
         if(r.filterError) throw r.filterError;
-        if(ad.trim) say("Trim old tool output " + (r.filter === "created" ? "added" : r.filter === "updated" ? "updated" : "on") + ": the " + ad.keep + " newest tool result" + (ad.keep === 1 ? "" : "s") +
-                        " stay whole, older ones are cut to " + ad.old.toLocaleString("en-US") + " characters.", "good");
+        if(ad.trim) say("Trim old tool output " + (r.filter === "created" ? "added" : r.filter === "updated" ? "updated" : "on") + ": " + (ad.keep === 1 ? "the newest tool result stays" : "the " + ad.keep + " newest tool results stay") +
+                        " whole, older ones are cut to " + ad.old.toLocaleString("en-US") + " characters" + (ad.auto ? " (sized for the " + kOf(psCtxOf(psUsed("chat"))) + " context)" : "") + ".", "good");
         else say(r.filter === "off" ? "Trim old tool output off: VastDeck's filter was switched off." : "Trim old tool output off.", "dim");
         if(r.limitError) throw r.limitError;
         if(r.limit) say("One tool result is cut at " + r.limit.toLocaleString("en-US") + " characters now.", "good");
@@ -1077,8 +1077,21 @@ function termRender(){
 // ---------------------------------------------------------------- add-ons for the chat
 // Kept on this device (vd.addons): the trim filter with its numbers, Open WebUI's limit
 // for one tool result, and Ghidra's bridge with ReVa's port. Apply sets them (addons.rs).
-const AD_DEF = {trim: true, keep: 2, old: 1500, limit: 20000, ghidra: false, gport: 8080};
+// With `auto` the three numbers follow the chat's context (the chat preset's own, else
+// the Deck's, which follows the GPU): a small context gets tight cuts, a large one room.
+const AD_DEF = {trim: true, auto: true, keep: 2, old: 1500, limit: 20000, ghidra: false, gport: 8080};
 function adGet(){ const a = store.get("vd.addons", {}); return Object.assign({}, AD_DEF, a && typeof a === "object" ? a : {}); }
+const adNice = v => { const p = Math.pow(10, Math.floor(Math.log10(v)) - 1); return Math.round(v / p) * p; };
+// The numbers for a context of `ctx` tokens (about 4 characters each): one tool result
+// may take about 15% of it, an old one about 1%, and fewer results stay whole when it is small.
+function adFor(ctx){
+  const chars = Math.max(4096, ctx || 32768) * 4;
+  return {keep: ctx <= 16384 ? 1 : ctx <= 65536 ? 2 : ctx <= 131072 ? 4 : 8,
+          old: Math.max(300, Math.min(10000, adNice(chars * 0.01))),
+          limit: Math.max(2000, Math.min(100000, adNice(chars * 0.15)))};
+}
+// The add-ons as Apply sets them: the numbers chosen by hand, or the ones for the context.
+function adUsed(){ const a = adGet(); return a.auto ? Object.assign(a, adFor(psCtxOf(psUsed("chat")))) : a; }
 function adNote(text, warn){ const n = $("ad-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
 function adRender(){
   const a = adGet();
@@ -1086,6 +1099,14 @@ function adRender(){
   $("sel-ad-keep").value = String(a.keep); $("sel-ad-old").value = String(a.old); $("sel-ad-limit").value = String(a.limit);
   $("sel-ad-keep").disabled = $("sel-ad-old").disabled = !a.trim;
   $("in-ad-gport").value = String(a.gport);
+  $("opt-ad-auto").checked = !!a.auto; $("ad-nums").hidden = !!a.auto; $("ad-limit-how").hidden = !!a.auto;
+  // Before the Deck has its first plan there is no context to size for yet.
+  const ctx = plan ? psCtxOf(psUsed("chat")) : 0, u = adFor(ctx), n = x => x.toLocaleString("en-US");
+  $("ad-auto-how").textContent = !plan ? "" : a.auto ?
+    "For the " + kOf(ctx) + " context the chat gets (" + plan.n + "× " + plan.g.name + "): " + (a.trim ? "the " + (u.keep === 1 ? "newest tool result stays" : u.keep + " newest tool results stay") +
+      " whole, older ones are cut to " + n(u.old) + " characters, and " : "") + "one tool result is cut at " + n(u.limit) + " characters (about " + kOf(Math.round(u.limit / 4)) +
+      " tokens). A smaller context, as on a smaller GPU, gets tighter cuts, so tool work overflows it less." :
+    "Off: the numbers below are used whatever the context is.";
   $("ad-limit-how").textContent = a.limit > 0 ? "A tool result longer than " + a.limit.toLocaleString("en-US") + " characters (about " + kOf(Math.round(a.limit / 4)) +
     " tokens) is cut by Open WebUI itself, which saves the whole result as a file for the model to read in parts. As it comes, Open WebUI allows 100,000." :
     "Open WebUI's own limit for one tool result is left as it is (100,000 characters as it comes).";
@@ -1093,7 +1114,7 @@ function adRender(){
 }
 function adSave(){
   const gp = parseInt($("in-ad-gport").value, 10);
-  store.set("vd.addons", {trim: $("opt-ad-trim").checked, keep: parseInt($("sel-ad-keep").value, 10) || 2, old: parseInt($("sel-ad-old").value, 10) || 1500,
+  store.set("vd.addons", {trim: $("opt-ad-trim").checked, auto: $("opt-ad-auto").checked, keep: parseInt($("sel-ad-keep").value, 10) || 2, old: parseInt($("sel-ad-old").value, 10) || 1500,
     limit: parseInt($("sel-ad-limit").value, 10) || 0, ghidra: $("opt-ad-ghidra").checked, gport: gp >= 1 && gp <= 65535 ? gp : 8080});
   adRender();
 }
@@ -1322,7 +1343,7 @@ function psInit(){
   $("btn-tools-install").onclick = () => toolsRun(true);
   $("btn-tools-check").onclick = () => toolsRun(false);
   $("btn-oc-apply").onclick = ocApply;
-  ["opt-ad-trim", "opt-ad-ghidra", "sel-ad-keep", "sel-ad-old", "sel-ad-limit", "in-ad-gport"].forEach(i => $(i).addEventListener("change", () => { adSave(); adNote(""); }));
+  ["opt-ad-trim", "opt-ad-auto", "opt-ad-ghidra", "sel-ad-keep", "sel-ad-old", "sel-ad-limit", "in-ad-gport"].forEach(i => $(i).addEventListener("change", () => { adSave(); adNote(""); }));
   $("btn-ad-gcheck").onclick = adCheck;
   adRender();
   $("btn-tools-rec").onclick = () => { if(toolsSt){ toolsTicked.ids = toolsSt.packs.filter(p => p.rec && !p.have).map(p => p.id); toolsRender(); } };

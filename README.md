@@ -41,12 +41,31 @@ drives are credited in [CREDITS.md](CREDITS.md).
    something else while an on-demand rental pulls its image. Choose the sound (alarm
    clock, siren, digital beeps, klaxon, phone ring or chime) and the volume in card 5,
    and press **Test** to hear it. It rings for a minute, or until you press **Stop
-   alarm** or Escape, and the window flashes in the taskbar. While the alarm is on and
+   alarm** or Escape, and the window flashes in the taskbar. **It stops by itself
+   after** sets that time for when you are away: 15 seconds, 1, 5 or 15 minutes, or
+   never (it rings until you stop it). While the alarm is on and
    an instance starts, VastDeck checks its status every 20 seconds (every 30 after 5
    minutes, in one request for all your instances). When Vast answers "too many
    requests" it waits longer, so the checks never look like spam.
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
+
+**The idle guard** (card 5, off as it comes) acts for you when you forget an instance:
+tick **When a running instance sits idle, act for me**, choose **Stop it** or **Destroy
+it** and a time (10 minutes to 4 hours, or any number of minutes from 5 to 1440). An
+instance is idle while every reading of its GPU stays under 5%; VastDeck reads that
+from Vast with the instance list, once a minute, for all your instances. After the
+chosen time it warns for 3 minutes, with the alarm when that is on and a **Keep it
+running** button that starts the count again; left alone, it stops or destroys the
+instance and says so in Activity. Things to know:
+
+- It works only while VastDeck is open on a device that is awake; nothing runs on the
+  instance itself.
+- Vast's reading is a sample, so a chat with long pauses can look idle: choose a time
+  longer than your pauses.
+- An instance whose GPU use Vast does not report, and one VastDeck is working on (a
+  model download), are never counted as idle.
+- A stopped instance still bills for its disk; a destroyed one loses everything on it.
 
 **A reserved rental.** Card 5 has two folded lines for the instance VastDeck follows.
 **Reserve: prepay for a discount** reserves an instance you rented on demand, or adds
@@ -285,10 +304,26 @@ A card on the Presets tab; **Apply** sets them in Open WebUI with an admin accou
 
 - **Trim old tool output** (on as it comes): a filter of VastDeck's own in Open WebUI.
   Before a chat goes to the model, the output of earlier tool calls is cut to its start
-  and end (1,500 characters as it comes); the newest two results stay whole. You choose
-  both numbers. **One tool result, at most** sets Open WebUI's own limit for a single
-  result (20,000 characters here; Open WebUI allows 100,000 as it comes, about 25K
-  tokens, which fills a small context at once). Open WebUI saves a result it cuts as a
+  and end; the newest results stay whole. **One tool result, at most** is Open WebUI's
+  own limit for a single result (Open WebUI allows 100,000 characters as it comes,
+  about 25K tokens, which fills a small context at once).
+- **Size them for the chat's context** (on as it comes) sets those numbers from the
+  context the chat gets, which follows the GPU you chose on the Deck, so a small
+  context overflows less: one tool result may take about 15% of the context, an old
+  one about 1%, and fewer results stay whole when the context is small.
+
+  | Context | Newest kept whole | Older ones cut to | One result, at most |
+  |---|---|---|---|
+  | 8K | 1 | 330 characters | 4,900 characters |
+  | 16K | 1 | 660 | 9,800 |
+  | 32K | 2 | 1,300 | 20,000 |
+  | 64K | 2 | 2,600 | 39,000 |
+  | 128K | 4 | 5,200 | 79,000 |
+  | 256K | 8 | 10,000 | 100,000 |
+
+  Turn it off to choose the numbers by hand. For a small context, the system prompt
+  *Careful helper, small context* and an earlier compaction (the chat preset's **Compact
+  at**) help as well. Open WebUI saves a result it cuts as a
   file the model can read in parts. Turned off, the filter is switched off and stays in
   Open WebUI's Functions, where you can delete it.
 - **Give Ghidra to the chat (ReVa)**: the chat's model works in the Ghidra window open
@@ -388,7 +423,7 @@ or add it to the end of a shortcut's **Target**. The choice is kept, as if made 
 `VastDeck-Full-…-macos-universal.dmg` holds the app to drag to Applications;
 `VastDeck-Lite-…-macos-universal.zip` is the app on its own. Each runs on Apple
 silicon and Intel Macs with macOS 11 or newer. Test builds (from pull requests and
-everyday pushes) are `…-macos-arm64`, for Apple silicon Macs only. VastDeck is not notarized by Apple, so
+everyday pushes) have no macOS app for now; a manually started run builds one. VastDeck is not notarized by Apple, so
 the first start takes one more step: open it once, then press **Open Anyway** in
 System Settings → Privacy & Security (on macOS 14 and older: Control-click the app,
 choose **Open**, then **Open**). macOS comes with OpenSSH, and cloudflared is fetched
@@ -454,8 +489,10 @@ NODE_PATH=$(npm root -g) node tests/android/bridge-test.js  # the KernelSU bridg
 ```
 
 **Builds.** Pull requests and pushes to `main` build the test set (Windows x64 Lite and
-Full, macOS for Apple silicon, the Android module); a manual run or a tag builds the
-rest. Changes that touch only docs and the like (`docs/`, any `*.md`, `LICENSE`,
+Full as portable exes, and the Android module). A manual run (Actions > Build > Run
+workflow) builds everything, or what its **What to build** choice says: the test set,
+Windows x64 portable only, Windows only, macOS only (universal or Apple silicon) or the
+Android module only. A tag (a pre-release or release) always builds everything. Changes that touch only docs and the like (`docs/`, any `*.md`, `LICENSE`,
 `.gitignore`, issue templates) never start a build, not even as new commits on an open
 pull request that has code. Details are in [Architecture](docs/architecture.md#builds).
 

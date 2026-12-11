@@ -12,10 +12,12 @@
 - **Versioning** (`.github/scripts/`, `VERSION`) — `base_version.sh` / `version_code.sh`,
   mirrored from the author's module repos; drives releases and the in-app update check.
 - **Builds** (`.github/workflows/build.yml`) — pull requests and everyday pushes build
-  the test set: Windows x64 Lite and Full as portable exes, the arm64 Android module,
-  and macOS for Apple silicon (arm64). Full's installer, Windows arm64 and the
-  universal macOS app (Apple silicon and Intel) take their place for manually started
-  runs, pre-releases and releases. Each file is uploaded as it is, not zipped again.
+  the test set: Windows x64 Lite and Full as portable exes, and the arm64 Android
+  module. Full's installer, Windows arm64 and the universal macOS app (Apple silicon
+  and Intel) are built for manually started runs, pre-releases and releases; there is
+  no macOS test build for now. A manual run's `build` input narrows it to the test
+  set or to one system; the `meta` job turns the choice into the `windows`, `android`,
+  `macos`, `arches` and `installer` outputs that the build jobs go by. Each file is uploaded as it is, not zipped again.
 - <a id="builds"></a>**Docs-only changes do not build.** The workflow's `paths-ignore`
   (`docs/**`, `**/*.md`, `LICENSE`, `.gitignore`, issue templates) skips a push or pull
   request whose whole change is such files. GitHub matches a pull request on its whole
@@ -139,6 +141,18 @@ A status first read as `running` never rings, so opening VastDeck does not.
 - **Background.** On Windows every drawing way adds `--disable-background-timer-throttling
   --disable-renderer-backgrounding`, so a minimized window keeps checking at that pace.
   On macOS 14 and later, the window's `backgroundThrottling` is `disabled`.
+- **How long it rings** (`alarm.ring`, seconds): the ring is scheduled for that long and
+  the bar goes with it; 0 rings a minute at a time until it is stopped.
+
+**Idle guard** (`app.js`, `vd.guard`: on, action, minutes): `instance_summary` passes on
+Vast's `gpu_util`. With each fresh instance list (the minute tick and the alarm's
+watcher) `guardCheck` notes when a running instance's reading first fell under 5%, and
+drops the note on a reading at or above it, on a missing reading, when the instance is
+not running, and while VastDeck works on the followed one. When the note is older than
+the chosen time it warns (the alarm for 3 minutes, a line in Activity, **Keep it
+running**), then `guardAct` calls `vast_set_state` (stopped) or `vast_destroy` and
+closes the tunnel when it was the followed instance. It runs in the page, so only while
+VastDeck is open.
 
 Closing the window while VastDeck's instances bill (the followed one and the others it
 rented, by label) asks whether to destroy them, stop them or leave them running. The pure text and JSON handling behind this lives in
@@ -588,7 +602,10 @@ only makes scripts and reads their answers; `terminal.rs` and `termux.rs` run th
 - On the phone, Termux runs `tools-in.sh` in the distribution (`tools.sh`, output in
   `~/.vastdeck/tools.log`), asked through RUN_COMMAND like Set up.
 
-**Add-ons for the chat** (`addons.rs`, the page's `vd.addons`, set by Apply):
+**Add-ons for the chat** (`addons.rs`, the page's `vd.addons`, set by Apply). With
+`auto` (as it comes) the page sizes the numbers for the chat's context (`adFor`: the
+limit for one result about 15% of the context at 4 characters a token, an old result
+about 1%, and 1, 2, 4 or 8 results kept whole), so they follow the GPU the Deck plans for:
 
 - `webui_addons`: VastDeck's filter function `vastdeck_trim_tools`
   (`src-tauri/addons/vastdeck_trim_tools.py`, a `Filter` with an `inlet`) is created

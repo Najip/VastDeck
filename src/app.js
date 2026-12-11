@@ -1687,9 +1687,102 @@ async function tick(){
     const list = await inv("vast_instances");
     if(busy) return;
     lastRefresh = Date.now();
-    if(Array.isArray(list)){ account = list; renderAccount(); renderConn(); }
+    if(Array.isArray(list)){ account = list; renderAccount(); renderConn(); guardCheck(list); }
     if(++ticks % 5 === 0) await refreshCredit();
   }catch(e){}
+}
+
+// ---------------------------------------------------------------- idle guard
+// Protects against paying for a forgotten instance: when a running instance's GPU has
+// sat idle for the chosen time, VastDeck stops or destroys it. "Idle" is what Vast
+// reports (gpu_util, read with the instance list once a minute): every reading in that
+// time below GUARD_BELOW percent. A reading at or above it, a job of VastDeck's on the
+// instance (a model download), or no reading at all starts the count again. Before
+// acting it warns for GUARD_GRACE_S seconds, with the alarm when that is on and a
+// "Keep it running" button, which starts the count again. It works while VastDeck is
+// open; nothing runs on the instance.
+const GUARD0 = {on: false, action: "stop", minutes: 30};
+const GUARD_BELOW = 5, GUARD_GRACE_S = 180;
+let guard = Object.assign({}, GUARD0, store.get("vd.guard", {}));
+const idleSince = {};        // instance id: when its GPU was first seen idle (ms)
+let guardWarn = null;        // {id, at}: the instance being warned about, and when it is acted on
+function guardReset(id){ delete idleSince[id]; if(guardWarn && guardWarn.id === id){ guardWarn = null; if(ring) stopAlarm(); } }
+// Called with every fresh instance list.
+function guardCheck(list){
+  const now = Date.now(), seen = {};
+  (guard.on ? list : []).forEach(i => {
+    if(!i || !i.id) return;
+    seen[i.id] = 1;
+    const idle = i.status === "running" && typeof i.gpu_util === "number" && i.gpu_util < GUARD_BELOW && !(busy && i.id === conn.id);
+    if(!idle){ guardReset(i.id); return; }
+    if(!idleSince[i.id]) idleSince[i.id] = now;
+  });
+  Object.keys(idleSince).forEach(id => { if(!seen[id]) guardReset(Number(id)); });
+  if(guardWarn){ if(now >= guardWarn.at) guardAct(guardWarn.id); return; }
+  const due = Object.keys(idleSince).map(Number).find(id => now - idleSince[id] >= guard.minutes * 60000);
+  if(!due) return;
+  guardWarn = {id: due, at: now + GUARD_GRACE_S * 1000};
+  const what = guard.action === "destroy" ? "destroys" : "stops";
+  const text = "Instance #" + due + " has been idle for " + guardSpan(guard.minutes) + ". VastDeck " + what + " it in " + Math.round(GUARD_GRACE_S / 60) + " minutes.";
+  act(text + " Press Keep it running to keep it.", "err");
+  if(alarm.on) ringAlarm(text, GUARD_GRACE_S);
+  else { $("txt-alarm-bar").textContent = text; $("alarm-bar").hidden = false; }
+  $("btn-guard-keep").hidden = false;
+  setTimeout(() => { if(guardWarn && guardWarn.id === due) guardAct(due); }, GUARD_GRACE_S * 1000 + 500);
+}
+const guardSpan = m => m % 60 === 0 ? (m / 60) + " hour" + (m === 60 ? "" : "s") : m + " minutes";
+async function guardAct(id){
+  if(!guardWarn || guardWarn.id !== id) return;
+  guardWarn = null; delete idleSince[id];
+  $("alarm-bar").hidden = true; $("btn-guard-keep").hidden = true;
+  if(!guard.on) return;
+  const destroy = guard.action === "destroy", mine = id === conn.id;
+  try{
+    if(mine){ conn.wantTunnel = false; try{ await inv("tunnel_stop"); }catch(e){} }
+    if(destroy){
+      await inv("vast_destroy", {id});
+      account = account.filter(i => i.id !== id); reservedSet(id, null);
+      if(mine) clearConn();
+    }else{
+      await inv("vast_set_state", {id, state: "stopped"});
+      const e = account.find(i => i.id === id); if(e) Object.assign(e, {status: "stopping", intended: "stopped"});
+      if(mine){ conn.status = "stopping"; conn.intended = "stopped"; saveConn(); }
+    }
+    act("Idle guard: instance #" + id + " was idle for " + guardSpan(guard.minutes) + " and was " + (destroy ? "destroyed. Its billing has stopped." : "stopped. Its disk still bills a little until you destroy it."), "good");
+    renderAccount(); renderConn(); if(mine) pollTunnel();
+  }catch(e){ act("Idle guard: instance #" + id + " could not be " + (destroy ? "destroyed" : "stopped") + ": " + msg(e), "err"); }
+}
+function guardKeep(){
+  const w = guardWarn; if(!w) return;
+  guardWarn = null; idleSince[w.id] = Date.now();
+  stopAlarm(); $("alarm-bar").hidden = true; $("btn-guard-keep").hidden = true;
+  act("Instance #" + w.id + " keeps running. The idle guard counts again from now.", "dim");
+}
+function renderGuard(){
+  $("opt-guard").checked = guard.on; $("guard-row").hidden = !guard.on;
+  $("sel-guard-act").value = guard.action;
+  const listed = [...$("sel-guard-min").options].some(o => o.value === String(guard.minutes)), custom = !listed || $("sel-guard-min").dataset.custom === "1";
+  $("sel-guard-min").value = custom ? "custom" : String(guard.minutes);
+  $("in-guard-min").hidden = !custom; if(custom) $("in-guard-min").value = String(guard.minutes);
+  $("txt-guard").textContent = !guard.on ? "Off: an instance you forget keeps billing until you stop it." :
+    "A running instance whose GPU stays under " + GUARD_BELOW + "% for " + guardSpan(guard.minutes) + " is " + (guard.action === "destroy" ? "destroyed (billing ends; everything on it is lost)" : "stopped (its disk still bills a little)") +
+    ". VastDeck warns " + Math.round(GUARD_GRACE_S / 60) + " minutes before, and it only watches while it is open. GPU use is what Vast reports once a minute, so a chat with long pauses can look idle: choose a time longer than your pauses.";
+}
+function wireGuard(){
+  if(!["stop", "destroy"].includes(guard.action)) guard.action = "stop";
+  if(!(guard.minutes >= 5 && guard.minutes <= 1440)) guard.minutes = GUARD0.minutes;
+  const keep = () => { store.set("vd.guard", guard); renderGuard(); };
+  $("opt-guard").onchange = () => { guard.on = $("opt-guard").checked; if(!guard.on){ Object.keys(idleSince).forEach(k => delete idleSince[k]); if(guardWarn){ guardWarn = null; stopAlarm(); } } keep(); };
+  $("sel-guard-act").onchange = () => { guard.action = $("sel-guard-act").value; keep(); };
+  $("sel-guard-min").onchange = () => {
+    const v = $("sel-guard-min").value;
+    $("sel-guard-min").dataset.custom = v === "custom" ? "1" : "";
+    if(v !== "custom") guard.minutes = Number(v);
+    keep(); if(v === "custom") $("in-guard-min").focus();
+  };
+  $("in-guard-min").onchange = () => { const m = Math.round(Number($("in-guard-min").value)); guard.minutes = Math.max(5, Math.min(1440, m || GUARD0.minutes)); keep(); };
+  $("btn-guard-keep").onclick = guardKeep;
+  renderGuard();
 }
 
 // ---------------------------------------------------------------- alarm when an instance is ready
@@ -1698,7 +1791,7 @@ async function tick(){
 // Audio (nothing to download), and a whole ring is scheduled at once on the audio
 // clock, so a hidden window's slower timers cannot cut it short. The window also asks
 // for attention (a flashing taskbar button, a bouncing Dock icon).
-const ALARM0 = {on: true, volume: 80, sound: "clock"};
+const ALARM0 = {on: true, volume: 80, sound: "clock", ring: 60};
 const ALARM_SOUNDS = [["clock", "Alarm clock"], ["siren", "Siren"], ["digital", "Digital beeps"], ["klaxon", "Klaxon"], ["phone", "Phone ring"], ["chime", "Chime"]];
 const ALARM_RING_S = 60, ALARM_TEST_S = 4;
 const STARTING = ["created", "loading", "scheduling", "starting"];
@@ -1750,7 +1843,7 @@ async function watchRun(){
       if(Array.isArray(list)){
         const mine = conn.id && list.find(i => i.id === conn.id);
         if(mine && !busy){ applyInstance(mine); saveConn(); }
-        account = list; renderAccount(); renderConn();
+        account = list; renderAccount(); renderConn(); guardCheck(list);
       }
     }catch(e){ if(/answered 429/.test(msg(e))) watchBack = Math.min(watchBack * 2, 8); }
   }
@@ -1799,14 +1892,17 @@ const ALARM_SOUND = {
 };
 // 100% drives the sounds into the limiter just under full scale: as loud as can be without distortion.
 const alarmGain = v => 1.5 * Math.pow(Math.max(0, Math.min(100, v)) / 100, 1.6);
+// `secs` is given for a test or a short ring; else the alarm rings for as long as the
+// setting says (alarm.ring seconds; 0: until it is stopped, a minute at a time).
 function ringAlarm(text, secs){
   stopAlarm();
-  secs = secs || ALARM_RING_S;
+  const forever = !secs && alarm.ring === 0;
+  secs = secs || (forever ? ALARM_RING_S : alarm.ring > 0 ? alarm.ring : ALARM_RING_S);
   alarmRings.push({text, sound: alarm.sound, volume: alarm.volume, secs});
   $("txt-alarm-bar").textContent = text; $("alarm-bar").hidden = false;
   try{ if(T && T.window) T.window.getCurrentWindow().requestUserAttention(T.window.UserAttentionType.Critical).catch(() => {}); }catch(e){}
   const c = audio(), r = ring = {nodes: [], gain: null};
-  r.timer = setTimeout(() => { if(ring === r) stopAlarm(); }, secs * 1000 + 300);
+  r.timer = setTimeout(() => { if(ring !== r) return; if(forever){ const keep = !$("btn-guard-keep").hidden; ringAlarm(text); $("btn-guard-keep").hidden = !keep; } else stopAlarm(); }, secs * 1000 + (forever ? 0 : 300));
   if(!c) return;
   const g = c.createGain(), lim = c.createDynamicsCompressor();
   g.gain.value = alarmGain(alarm.volume);
@@ -1820,7 +1916,7 @@ function ringAlarm(text, secs){
 }
 function stopAlarm(){
   const r = ring; ring = null;
-  $("alarm-bar").hidden = true;
+  $("alarm-bar").hidden = true; $("btn-guard-keep").hidden = true;
   if(!r) return;
   clearTimeout(r.timer);
   r.nodes.forEach(o => { try{ o.stop(); }catch(e){} });
@@ -1830,6 +1926,7 @@ function renderAlarm(){
   $("opt-alarm").checked = alarm.on; $("alarm-row").hidden = !alarm.on;
   $("sel-alarm").value = alarm.sound; $("rng-alarm").value = String(alarm.volume);
   $("txt-alarm-vol").textContent = alarm.volume + "%";
+  $("alarm-len-row").hidden = !alarm.on; $("sel-alarm-len").value = String(alarm.ring);
 }
 function wireAlarm(){
   const sel = $("sel-alarm");
@@ -1843,7 +1940,10 @@ function wireAlarm(){
     if(ring && ring.gain && actx) ring.gain.gain.setTargetAtTime(alarmGain(alarm.volume), actx.currentTime, 0.02);
   };
   $("btn-alarm-test").onclick = () => { if(ring) stopAlarm(); else ringAlarm("Alarm test: this is how an instance that is ready sounds.", ALARM_TEST_S); };
+  if(![15, 60, 300, 900, 0].includes(alarm.ring)) alarm.ring = ALARM0.ring;
+  $("sel-alarm-len").onchange = () => { alarm.ring = Number($("sel-alarm-len").value); keep(); };
   $("btn-alarm-stop").onclick = stopAlarm;
+  wireGuard();
   // Sound starts only once the person has used the page, so the first click or key
   // readies it for a later alarm; while it rings, Escape stops it.
   ["pointerdown", "keydown"].forEach(ev => window.addEventListener(ev, () => { if(alarm.on) audio(); }, {capture: true, passive: true}));

@@ -213,6 +213,8 @@ pub fn instance_summary(v: &Value) -> Value {
         "num_gpus": num(&v["num_gpus"]),
         "dph": v["dph_total"].as_f64(),
         "start": v["start_date"].as_f64(),
+        // How busy the GPU is, in percent, as Vast last measured it (null when it does not say).
+        "gpu_util": v["gpu_util"].as_f64(),
         "image": text(&v["image_uuid"]),
         // Rented with a bid (interruptible).
         "bid": v["is_bid"].as_bool().unwrap_or(false),

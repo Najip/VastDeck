@@ -2272,7 +2272,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await t.page.waitForFunction(() => document.getElementById('alarm-bar').hidden, null, {timeout: 3000}).then(() => true, () => false), 'and stops by itself');
     await t.page.selectOption('#sel-alarm', 'siren');
     await t.page.fill('#rng-alarm', '35'); await t.page.dispatchEvent('#rng-alarm', 'input');
-    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren"}', 'sound and volume kept');
+    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren","ring":60}', 'sound and volume kept');
     await t.page.click('#btn-alarm-test');
     ok((await rings()).pop().sound === 'siren' && (await rings()).pop().volume === 35, 'the test uses them');
     await t.page.keyboard.press('Escape');
@@ -2381,8 +2381,22 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // The add-ons card: the trim filter is on as it comes, Ghidra off.
     let t = await open(browser, {ow: owSeed(), term: {versions: {wsl: "0.19.1"}, distro: "Ubuntu"}, tools: {wsl: {cli: true, "re-core": true, ghidra: true, "ghidra-mcp": true, opencode: true}}}), {waitText, out} = psTools(t);
     await t.page.click('.tabs button[data-tab="presets"]');
-    ok(await t.page.isChecked('#opt-ad-trim') && !(await t.page.isChecked('#opt-ad-ghidra')) && await t.page.inputValue('#sel-ad-keep') === '2' && await t.page.inputValue('#sel-ad-old') === '1500' &&
-       await t.page.inputValue('#sel-ad-limit') === '20000' && await t.page.inputValue('#in-ad-gport') === '8080', 'as it comes: trim on (2 whole, 1,500 characters), 20,000 per result, Ghidra off');
+    // As it comes the numbers are sized for the chat's context, which follows the GPU.
+    const sized = async gpu => { await t.page.evaluate(g => { pick.gpu = g; opt.ctx = 0; store.set('vd.pick', pick); render(); psRenderAll(); }, gpu); return [await t.page.evaluate(() => adUsed()), await t.text('ad-auto-how')]; };
+    ok(await t.page.isChecked('#opt-ad-trim') && await t.page.isChecked('#opt-ad-auto') && !(await t.page.isChecked('#opt-ad-ghidra')) && await t.page.locator('#ad-nums').isHidden() &&
+       await t.page.inputValue('#in-ad-gport') === '8080', 'as it comes: trim on, sized for the context, Ghidra off');
+    let [u, how] = await sized('pro6000');
+    ok(u.keep === 4 && u.old === 5200 && u.limit === 79000 && /^For the 128K context the chat gets \(1× RTX PRO 6000\): the 4 newest tool results stay whole, older ones are cut to 5,200 characters, and one tool result is cut at 79,000 characters \(about 19K tokens\)\./.test(how),
+       'a 128K context: roomy cuts: ' + how);
+    [u, how] = await sized('5090');
+    ok(u.keep === 2 && u.old === 2600 && u.limit === 39000 && /^For the 64K context the chat gets \(1× RTX 5090\)/.test(how), 'a smaller GPU and context: tighter: ' + JSON.stringify(u));
+    ok(JSON.stringify(await t.page.evaluate(() => [8192, 16384, 32768].map(c => adFor(c)))) === JSON.stringify([{keep: 1, old: 330, limit: 4900}, {keep: 1, old: 660, limit: 9800}, {keep: 2, old: 1300, limit: 20000}]),
+       'small contexts: one result whole, a few hundred characters for old ones');
+    await sized('pro6000');
+    // By hand: the numbers show and are used as chosen.
+    await t.page.uncheck('#opt-ad-auto');
+    ok(await t.page.locator('#ad-nums').isVisible() && await t.page.inputValue('#sel-ad-keep') === '2' && await t.page.inputValue('#sel-ad-old') === '1500' && await t.page.inputValue('#sel-ad-limit') === '20000' &&
+       await t.text('ad-auto-how') === 'Off: the numbers below are used whatever the context is.', 'by hand: 2 whole, 1,500 characters, 20,000 per result');
     ok(/^A tool result longer than 20,000 characters \(about 5K tokens\) is cut by Open WebUI itself/.test(await t.text('ad-limit-how')), 'the limit is explained: ' + await t.text('ad-limit-how'));
     // Check Ghidra: nothing there, another program on the port, then ReVa.
     await t.page.click('#btn-ad-gcheck');
@@ -2397,7 +2411,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // Apply with the reverse engineering chat preset and Ghidra on.
     await t.page.check('#opt-ad-ghidra');
     await t.page.selectOption('#sel-ad-keep', '4');
-    ok(JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.addons')))) === JSON.stringify({trim: true, keep: 4, old: 1500, limit: 20000, ghidra: true, gport: 8765}), 'the choices are kept on this device');
+    ok(JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.addons')))) === JSON.stringify({trim: true, auto: false, keep: 4, old: 1500, limit: 20000, ghidra: true, gport: 8765}), 'the choices are kept on this device');
     await t.page.selectOption('#ps-chat-sel', 'reverse'); await t.page.click('#ps-chat-use');
     const want = await t.page.evaluate(() => plan.id);
     await t.page.evaluate(w => { window.__FAKE.ow.list = [w.includes(':') ? w : w + ':latest']; }, want);
@@ -2427,14 +2441,20 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
        !f.ow.tools.some(x => x.info.id === 'vastdeck-ghidra') && !(f.ow.models['vd-vastdeck-re'].meta.toolIds || []).includes('server:mcp:vastdeck-ghidra'), 'off again: the filter is switched off, Ghidra is taken out of the chat and the model');
     ok(!f.ow.models['vd-vastdeck-re'].params.system.includes('### Ghidra bridge (ReVa)'), 'and the prompt no longer names the bridge');
     // A filter that Open WebUI refuses is a problem that is told; the rest goes on.
-    await t.page.check('#opt-ad-trim'); await t.page.evaluate(() => { window.__FAKE.adFail = true; });
+    // Sized for the context again: Apply says so and sends those numbers.
+    await t.page.check('#opt-ad-trim'); await t.page.check('#opt-ad-auto');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Trim old tool output on: the 4 newest tool results stay whole, older ones are cut to 5,200 characters \(sized for the 128K context\)\./) &&
+       JSON.stringify(calls(await t.fake(), 'webui_addons').pop()[1]).includes('"keep":4,"old":5200,"limit":79000'), 'sized for the context: said and sent');
+    await t.page.waitForFunction(() => /^Done/.test((document.querySelector('#ps-ow-out > div:last-child') || {}).textContent || ''));
+    await t.page.evaluate(() => { window.__FAKE.adFail = true; });
     await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
     ok(await waitText('ps-ow-out', /Done, with 1 problem above\./) && (await out()).includes('Add-ons: Open WebUI refused the filter (400: boom).'), 'a refused filter is said, the rest is applied');
     // Someone who is not an admin: skipped.
     await t.page.evaluate(() => { window.__FAKE.adFail = false; });
     await t.page.fill('#ps-ow-email', 'kid@example.com'); await t.page.fill('#ps-ow-pass', 'kid-pass-1'); await t.page.click('#btn-ps-apply');
     ok(await waitText('ps-ow-out', /Add-ons skipped: they need an admin account\./), 'not an admin: the add-ons are skipped');
-    ok(calls(await t.fake(), 'webui_addons').length === 3 && calls(await t.fake(), 'webui_ghidra').length === 3, 'and nothing was asked for them');
+    ok(calls(await t.fake(), 'webui_addons').length === 4 && calls(await t.fake(), 'webui_ghidra').length === 4, 'and nothing was asked for them');
 
     // OpenCode in WSL2: VastDeck passes the model on at Windows' address there.
     await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
@@ -2463,6 +2483,63 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const per = await t.page.evaluate(() => CAT.gpus.map(g => { pick.gpu = g.key; const p = computePlan(); return [g.name, p.autoCtx / 1024, p.maxCtx / 1024, p.ctx / 1024]; }));
     ok(per.every(x => x[2] >= x[1] && x[3] === x[2]) && new Set(per.map(x => x[2])).size > 1, 'Max follows the GPU and is never below Auto: ' + per.map(x => x[0] + ' auto ' + x[1] + 'K max ' + x[2] + 'K').join('; '));
     ok(/^Auto: the largest context that fits .* Max: all that fits the GPU's memory, up to /.test(await t.page.getAttribute('#o-ctx', 'title')), 'hovering says how each decides');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('AM. the alarm stops by itself after a chosen time; the idle guard stops or destroys an idle instance');
+  {
+    const run = (id, util) => ({id, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "H100 SXM", dph: 1.7, start: 1765000000, gpu_util: util, addrs: []});
+    let t = await open(browser, {instances: [run(41, 0), run(42, 87), run(43, null)]});
+    const has = (re, ms) => t.page.waitForFunction(r => [...document.querySelectorAll('#activity > div')].some(d => new RegExp(r).test(d.textContent)), re.source, {timeout: ms || 15000}).then(() => true, () => false);
+    const rings = () => t.page.evaluate(() => alarmRings.slice());
+    // How long the alarm rings: a minute as it comes; the choice is kept and used.
+    ok(await t.page.inputValue('#sel-alarm-len') === '60' && (await t.page.locator('#sel-alarm-len option').allInnerTexts()).join('|') === '15 seconds|1 minute|5 minutes|15 minutes|never (until I stop it)', 'the alarm stops by itself after a minute, as it comes');
+    await t.page.selectOption('#sel-alarm-len', '15');
+    ok((await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))).ring === 15, 'the choice is kept');
+    await t.page.evaluate(() => ringAlarm('Instance #9 is running: it was loading.'));
+    ok((await rings()).pop().secs === 15 && await t.page.waitForFunction(() => document.getElementById('alarm-bar').hidden, null, {timeout: 3000}).then(() => true, () => false), 'it rings for 15 seconds and goes away by itself');
+    await t.page.selectOption('#sel-alarm-len', '0');
+    const n0 = (await rings()).length;
+    await t.page.evaluate(() => ringAlarm('Instance #9 is running: it was loading.'));
+    await t.page.waitForFunction(n => alarmRings.length >= n + 3, n0, {timeout: 5000}).catch(() => {});
+    ok((await rings()).length >= n0 + 3 && await t.page.locator('#alarm-bar').isVisible(), 'never: it keeps ringing, a minute at a time');
+    await t.page.click('#btn-alarm-stop');
+    await t.page.waitForTimeout(700);
+    ok(await t.page.locator('#alarm-bar').isHidden() && (await rings()).length === await t.page.evaluate(() => alarmRings.length), 'until it is stopped');
+    await t.page.selectOption('#sel-alarm-len', '60');
+
+    // The idle guard: off as it comes; on, it says what it will do.
+    ok(!(await t.page.isChecked('#opt-guard')) && await t.page.locator('#guard-row').isHidden() && await t.text('txt-guard') === 'Off: an instance you forget keeps billing until you stop it.', 'the idle guard is off as it comes');
+    await t.page.check('#opt-guard'); await t.page.selectOption('#sel-guard-min', '10');
+    ok(/^A running instance whose GPU stays under 5% for 10 minutes is stopped \(its disk still bills a little\)\. VastDeck warns 3 minutes before, and it only watches while it is open\./.test(await t.text('txt-guard')) &&
+       JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.guard')))) === '{"on":true,"action":"stop","minutes":10}', 'on: what it does is said and kept: ' + await t.text('txt-guard'));
+    // The idle one is warned about, with the alarm and a way to keep it.
+    ok(await has(/^Instance #41 has been idle for 10 minutes\. VastDeck stops it in 3 minutes\. Press Keep it running to keep it\.$/), 'after 10 idle minutes: a warning');
+    ok(await t.page.evaluate(() => !document.getElementById('alarm-bar').hidden && !document.getElementById('btn-guard-keep').hidden && alarmRings[alarmRings.length - 1].secs === 180), 'the alarm rings for the 3 minutes, with Keep it running');
+    await t.page.evaluate(() => document.getElementById('btn-guard-keep').click());
+    ok(await has(/^Instance #41 keeps running\. The idle guard counts again from now\.$/) && await t.page.locator('#alarm-bar').isHidden() && !calls(await t.fake(), 'vast_set_state').length, 'Keep it running: nothing is stopped, the count starts again');
+    // Left alone the next time, it is stopped; the busy one and the one Vast says nothing about are not.
+    ok(await has(/^Idle guard: instance #41 was idle for 10 minutes and was stopped\. Its disk still bills a little until you destroy it\.$/, 20000), 'left alone: it is stopped');
+    let f = await t.fake();
+    ok(JSON.stringify(calls(f, 'vast_set_state').map(c => c[1])) === '[{"id":41,"state":"stopped"}]' && !calls(f, 'vast_destroy').length &&
+       f.instances.find(i => i.id === 42).status === 'running' && f.instances.find(i => i.id === 43).status === 'running', 'only the idle one; a busy GPU and an unknown reading are left alone');
+    ok(await t.page.locator('#alarm-bar').isHidden(), 'the bar is gone');
+    // Destroy, after a time typed in; a reading that goes up starts the count again.
+    await t.page.selectOption('#sel-guard-act', 'destroy');
+    await t.page.selectOption('#sel-guard-min', 'custom');
+    await t.page.fill('#in-guard-min', '15'); await t.page.dispatchEvent('#in-guard-min', 'change');
+    ok((await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.guard')))).minutes === 15 && /for 15 minutes is destroyed \(billing ends; everything on it is lost\)/.test(await t.text('txt-guard')), 'destroy after 15 minutes, typed in');
+    await t.page.evaluate(() => { window.__FAKE.instances.find(i => i.id === 42).gpu_util = 1; });
+    await t.page.waitForTimeout(2000);
+    await t.page.evaluate(() => { window.__FAKE.instances.find(i => i.id === 42).gpu_util = 60; });
+    await t.page.waitForTimeout(1000);
+    await t.page.evaluate(() => { window.__FAKE.instances.find(i => i.id === 42).gpu_util = 2; });
+    ok(await has(/^Instance #42 has been idle for 15 minutes\. VastDeck destroys it in 3 minutes\./, 20000), 'idle again for the whole time: a warning to destroy');
+    ok(await has(/^Idle guard: instance #42 was idle for 15 minutes and was destroyed\. Its billing has stopped\.$/, 10000) && !(await t.fake()).instances.some(i => i.id === 42), 'and it is destroyed');
+    // Off: nothing is counted any more.
+    await t.page.uncheck('#opt-guard');
+    ok(await t.page.evaluate(() => Object.keys(idleSince).length === 0 && !guardWarn) && await t.page.locator('#guard-row').isHidden(), 'off: the counts are dropped');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

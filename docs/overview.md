@@ -24,7 +24,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   downloaded again.
 - **Context** — Auto by default: the largest that fits the chosen GPU beside the model,
   up to the model's own limit; the plan and the recommended GPU follow it.
-- **Alarm** — rings when an instance starts running (sound, volume and on/off in card 5),
+- **Idle guard** — stops or destroys a running instance whose GPU sat idle for a time
+  you choose, after a warning you can answer.
+- **Alarm** — rings when an instance starts running (sound, volume, how long it rings and on/off in card 5),
   with careful status checks so on-demand waiting needs no watching.
 - **Reserved rentals** — rent on demand, interruptible or reserved (prepaid for a
   discount); a calculator works out price, deposit and how long it lasts; fix a stuck
