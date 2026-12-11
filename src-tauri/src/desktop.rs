@@ -318,6 +318,7 @@ pub fn run() {
             open_url,
             crate::basics::local_http_ready,
             crate::basics::webui_call,
+            crate::basics::webui_compaction,
             crate::basics::presets_save,
             close_guard,
             app_quit,

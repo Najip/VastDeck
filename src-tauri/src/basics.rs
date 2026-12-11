@@ -182,6 +182,53 @@ pub(crate) fn webui_req(app: &AppHandle, port: u16, method: &str, path: &str, to
     Ok((status, body))
 }
 
+/// A model id as Open WebUI shows it: letters, digits and . _ : / @ + -; empty means
+/// the chat's own model.
+pub(crate) fn model_id_ok(m: &str) -> bool {
+    m.len() <= 200 && m.chars().all(|c| c.is_ascii_alphanumeric() || "._:/@+-".contains(c))
+}
+
+/// Context compaction in Open WebUI's chat settings on this device: read, changed and
+/// written back whole. Those settings hold other things too, API keys among them, which
+/// stay as they are and never reach the page. `threshold` is the chat model's (its own
+/// params.compact_token_threshold); Open WebUI compacts at the lower of a model's
+/// threshold and the cap, so a cap below it is raised to it. An empty `model` means
+/// each chat's own model; a model Open WebUI does not list falls back to that too.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn webui_compaction(app: AppHandle, port: u16, token: String, on: bool, model: String, threshold: u32, keep: u32) -> Result<Value, String> {
+    blocking(move || {
+        if !model_id_ok(&model) {
+            return Err("That is not a model id.".into());
+        }
+        if !(10..=50).contains(&keep) || !(1024..=1_048_576).contains(&threshold) {
+            return Err("The compaction settings are out of range.".into());
+        }
+        let (code, cur) = webui_req(&app, port, "GET", "/api/v1/chats/config", Some(&token), None)?;
+        if code == 401 || code == 403 {
+            return Err("Context compaction is set with an admin account in Open WebUI.".into());
+        }
+        if code == 404 || code == 405 {
+            return Err("This Open WebUI has no context compaction yet: it came in Open WebUI 0.14.".into());
+        }
+        if code != 200 || !cur.is_object() {
+            return Err(format!("Could not read the chat settings ({code})."));
+        }
+        let mut c = cur;
+        let cap = c["CONTEXT_COMPACTION_TOKEN_CAP"].as_u64().unwrap_or(80_000).max(threshold as u64);
+        c["ENABLE_CONTEXT_COMPACTION"] = json!(on);
+        c["CONTEXT_COMPACTION_MODEL"] = json!(model);
+        c["CONTEXT_COMPACTION_RETENTION_PERCENTAGE"] = json!(keep);
+        c["CONTEXT_COMPACTION_TOKEN_CAP"] = json!(cap);
+        let (code, _) = webui_req(&app, port, "POST", "/api/v1/chats/config", Some(&token), Some(c))?;
+        if code != 200 {
+            return Err(format!("Open WebUI refused the compaction settings ({code})."));
+        }
+        log(&app, false, format!("Context compaction {} in the chat on this device", if on { "set" } else { "turned off" }));
+        Ok(json!({ "on": on, "cap": cap }))
+    })
+    .await
+}
+
 /// One call to the chat (Open WebUI) on this device, used to apply presets to it.
 /// The page keeps the sign-in token only while it applies.
 /// Answers { status, body }: body is the parsed JSON, or { raw } when it is not JSON.

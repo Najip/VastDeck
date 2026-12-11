@@ -616,6 +616,11 @@ try:
     log_text = "\n".join(call("log_since", {"from": 0})["ok"]["lines"])
     ok(bk not in log_text and "pw@" not in log_text and "Brave Search key saved" in log_text, "the keys are not logged")
     ok(call("search_set_key", {"engine": "brave", "key": ""})["ok"] == {"searxng": {"hint": "search.example.com"}}, "an empty key removes it")
+    # Context compaction: the chat settings read and written back whole (here, the echo).
+    r = call("webui_compaction", {"port": eport, "token": "tok-9", "on": True, "model": "", "threshold": 98304, "keep": 40})["ok"]
+    ok(r == {"on": True, "cap": 98304}, "compaction set; the cap raised to the chat model's threshold: " + json.dumps(r))
+    ok(call("webui_compaction", {"port": eport, "token": "tok-9", "on": True, "model": "a b", "threshold": 98304, "keep": 40}).get("err") == "That is not a model id.", "a model id is checked")
+    ok("out of range" in call("webui_compaction", {"port": eport, "token": "tok-9", "on": True, "model": "", "threshold": 98304, "keep": 60}).get("err", ""), "how much is kept is checked")
     del ENV["VASTDECK_DOWNLOADS"]
 
     if os.environ.get("VD_CLI_GATE"):
