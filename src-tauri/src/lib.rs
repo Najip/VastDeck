@@ -24,6 +24,7 @@ mod ghapp;
 mod github;
 mod host;
 mod models;
+mod search;
 mod ssh;
 mod util;
 mod vast;

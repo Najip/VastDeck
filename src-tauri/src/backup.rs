@@ -131,6 +131,10 @@ pub(crate) fn gather_secrets(app: &AppHandle) -> Value {
     if let Some(t) = crate::basics::github_token(app) {
         s["githubToken"] = json!(t);
     }
+    let search = crate::search::keys_for_backup(app);
+    if search.as_object().is_some_and(|o| !o.is_empty()) {
+        s["searchKeys"] = search;
+    }
     let cf = crate::cloudflare::load(app);
     if cf.as_object().is_some_and(|o| !o.is_empty()) {
         s["cloudflare"] = cf;
@@ -274,6 +278,9 @@ pub(crate) fn apply_secrets(app: &AppHandle, s: &Value) -> Result<Vec<&'static s
     if let Some(t) = s["githubToken"].as_str().filter(|t| crate::github::token_ok(t.trim())) {
         crate::basics::set_github_token(app, t)?;
         done.push("GitHub token");
+    }
+    if s["searchKeys"].is_object() && crate::search::restore(app, &s["searchKeys"])? > 0 {
+        done.push("search keys");
     }
     if let Some(private) = s["sshKey"]["private"].as_str() {
         restore_ssh(app, private, s["sshKey"]["public"].as_str().unwrap_or(""))?;

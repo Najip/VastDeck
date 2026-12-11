@@ -601,6 +601,21 @@ try:
     log_text = "\n".join(call("log_since", {"from": 0})["ok"]["lines"])
     ok(tok not in log_text and "GitHub token saved" in log_text, "the token is not logged")
     ok(call("github_set_token", {"token": ""})["ok"]["hasToken"] is False, "an empty token removes it")
+    # Search keys: kept by the program, shown by their last 4, put into the chat's settings.
+    ok(call("search_status")["ok"] == {}, "no search keys yet")
+    ok("not a Brave Search key" in call("search_set_key", {"engine": "brave", "key": "short"}).get("err", ""), "a key that is not one is refused")
+    ok("does not know the search engine" in call("search_set_key", {"engine": "google_pse", "key": "AIzaSyABCDEFGH"}).get("err", ""), "Google PSE is not offered (it ends on 1 January 2027)")
+    bk = "BSAxk29dKq8mZpLwR7tYvN3hJ6cVfG1sW9q"
+    ok(call("search_set_key", {"engine": "brave", "key": bk})["ok"] == {"brave": {"hint": "sW9q"}}, "a Brave Search key saved; only its last 4 shown")
+    ok(call("search_set_key", {"engine": "searxng", "key": "https://me:pw@search.example.com/search"})["ok"]["searxng"] == {"hint": "search.example.com"}, "a SearXNG address, shown by its host")
+    ok(json.load(open(os.path.join(HOME, "settings.json")))["search"]["brave"]["key"] == bk and oct(os.stat(os.path.join(HOME, "settings.json")).st_mode & 0o777) == "0o600",
+       "kept in settings.json, readable by root only")
+    r = call("webui_search", {"port": eport, "token": "tok-9", "engine": "brave"})["ok"]
+    ok(r == {"set": True}, "put into the chat's web search settings: " + json.dumps(r))
+    ok(call("webui_search", {"port": eport, "token": "tok-9", "engine": "tavily"})["ok"] == {"set": False}, "no key for that engine: nothing sent")
+    log_text = "\n".join(call("log_since", {"from": 0})["ok"]["lines"])
+    ok(bk not in log_text and "pw@" not in log_text and "Brave Search key saved" in log_text, "the keys are not logged")
+    ok(call("search_set_key", {"engine": "brave", "key": ""})["ok"] == {"searxng": {"hint": "search.example.com"}}, "an empty key removes it")
     del ENV["VASTDECK_DOWNLOADS"]
 
     if os.environ.get("VD_CLI_GATE"):
