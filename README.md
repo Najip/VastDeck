@@ -28,8 +28,12 @@ drives are credited in [CREDITS.md](CREDITS.md).
    Press the button again later and it continues with the instance you already have.
    **Models and disk on the instance** lists the models downloaded there (size, and
    whether a loaded one sits fully in GPU memory) and the free disk space, read when
-   you open it or press Refresh; delete a model there to free space. A model that
-   would not fit on the disk is not downloaded: VastDeck says so and opens that list.
+   you open it or press Refresh; switch the chat to one of them, or delete one to free
+   space. Before a download, VastDeck looks at the instance first: a model that is
+   there is not downloaded again, and when other models are there, or there is no
+   room, it asks: use one that is there, delete some to make room, or (when the model
+   is bigger than the whole disk) rent with a bigger disk next time. When Ollama cannot
+   read a model file, VastDeck updates Ollama once and tries again.
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 

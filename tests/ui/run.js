@@ -818,23 +818,89 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const f0 = await t.fake();
     ok(/OLLAMA_HOST="127\.0\.0\.1:11434"/.test(f0.scripts.models) && /api\/tags/.test(f0.scripts.models) && /api\/ps/.test(f0.scripts.models), 'the read asks Ollama itself');
     fs.writeFileSync(path.join(OUT, 'models.sh'), f0.scripts.models);
-    ok((await dbl(t.page, '#mdl-list .offer:nth-child(2) button')) === 'Click again: deletes it', 'Delete asks for a second click');
+    ok((await dbl(t.page, '#mdl-list .offer:nth-child(2) button.danger')) === 'Click again: deletes it', 'Delete asks for a second click');
     await t.page.waitForFunction(() => document.querySelectorAll('#mdl-list .offer').length === 1, null, {timeout: 5000}); await t.idle();
     ok(/ollama rm "llama3\.3:70b"/.test((await t.fake()).scripts.rm) && has(await t.activity(), /llama3\.3:70b is deleted/), 'deleted on the instance, and the list read again');
-    ok((await t.page.locator('#mdl-list .offer button').innerText()) === 'Delete' && (await dbl(t.page, '#mdl-list .offer button')) === 'Click again: Prepare downloads it again', 'deleting the chat model warns it would be downloaded again');
+    ok((await t.page.locator('#mdl-list .offer button').count()) === 1 && (await dbl(t.page, '#mdl-list .offer button.danger')) === 'Click again: Prepare downloads it again', 'deleting the chat model warns it would be downloaded again');
     await t.page.waitForFunction(() => document.querySelectorAll('#mdl-list .offer').length === 0, null, {timeout: 5000}); await t.idle();
     ok(/No models yet/.test(await t.text('mdl-list')), 'an empty list says what fills it');
     await t.ctx.close();
-    t = await open(browser, { instances: [inst], prepCode: 5, prepLines: ["Only 12 GB is free on the instance, and the model needs about 33 GB."],
-      remoteModels: {disk: (100 * G) + " " + (88 * G) + " " + (12 * G) + " /root/.ollama/models", tags: [models[1]], ps: []} },
-      {'vd.conn': {id: 41, host: "ssh4.vast.ai", port: 12345, sshOk: "ssh4.vast.ai:12345", status: "running", intended: "running", ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
-    await t.page.waitForTimeout(150); await t.idle();
-    await t.page.click('#btn-i-prep'); await t.page.waitForTimeout(300); await t.idle();
-    const a = await t.activity(), f = await t.fake();
+    const conn41 = {'vd.conn': {id: 41, host: "ssh4.vast.ai", port: 12345, sshOk: "ssh4.vast.ai:12345", status: "running", intended: "running", ollamaPort: 11434, chatPort: 8080, localChat: 8080}};
+    const disk = (size, used) => (size * G) + " " + (used * G) + " " + ((size - used) * G) + " /root/.ollama/models";
+    const q38q8 = {name: "huihui_ai/qwen3.8-abliterated:27b-q8_0", size: 30 * G, modified_at: "2026-12-09T08:00:00Z", details: {quantization_level: "Q8_0"}};
+    const prep = async (scen) => { const t = await open(browser, Object.assign({instances: [inst]}, scen), conn41); await t.page.waitForTimeout(150); await t.idle(); await t.page.click('#btn-i-prep'); return t; };
+    // 1. the chosen model is there already: no question, no download
+    t = await prep({remoteModels: {disk: disk(100, 40), tags: [models[0]], ps: []}});
+    await t.page.waitForFunction(() => /Instance is prepared/.test(document.getElementById('activity').textContent), null, {timeout: 8000}); await t.idle();
+    ok(has(await t.activity(), /is already on the instance; it is not downloaded again/) && await t.page.locator('#mpick').isHidden(), 'the chosen model already there: no question, no download');
+    let f = await t.fake();
+    ok(/have\(\)\{ ollama list/.test(f.scripts.prep) && /The model is already on the instance; not downloading it again/.test(f.scripts.prep), 'the instance script skips the download of a model it has');
+    fs.writeFileSync(path.join(OUT, 'prep-have.sh'), f.scripts.prep);
+    await t.ctx.close();
+    // 2. other models there, room to download: use one that is there instead
+    t = await prep({remoteModels: {disk: disk(200, 73), tags: [q38q8, models[1]], ps: []}});
+    await t.page.waitForSelector('#mpick:not([hidden])', {timeout: 8000});
+    ok(/You chose Qwen4-35B-A3B \(Q4\), about 33\.0 GB\. It is not on the instance yet\. Its disk has 127 GB free of 200 GB\. Already there:/.test(await t.text('mpick-txt')), 'the dialog says what was chosen and what is free: ' + await t.text('mpick-txt'));
+    ok(/There is room to download it/.test(await t.text('mpick-room')) && (await t.text('mpick-dl')) === 'Download Qwen4-35B-A3B', 'with room: Download, or use one that is there');
+    ok(/bigger than this GPU's memory/.test(await t.page.locator('#mpick-list .offer').nth(1).innerText()) && !/bigger than/.test(await t.page.locator('#mpick-list .offer').nth(0).innerText()), 'a model bigger than the GPU memory is marked');
+    await t.page.locator('#mpick-list .offer').nth(0).locator('button').click();
+    await t.page.waitForFunction(() => /Instance is prepared/.test(document.getElementById('activity').textContent), null, {timeout: 8000}); await t.idle();
+    f = await t.fake();
+    ok(/MODEL="huihui_ai\/qwen3\.8-abliterated:27b-q8_0"/.test(f.scripts.prep) && await t.page.evaluate(() => pick.model === 'q38' && opt.build === 'q8'), 'used the Q8 Qwen3.8 that was there: the built-in model, Q8 build');
+    await t.ctx.close();
+    // 3. no room: tick models to delete (the oldest suggested), then download
+    t = await prep({remoteModels: {disk: disk(100, 85), tags: [q38q8, models[1]], ps: []}});
+    await t.page.waitForSelector('#mpick:not([hidden])', {timeout: 8000});
+    const ticks = () => t.page.evaluate(() => [...document.querySelectorAll('#mpick-list input')].map(c => c.checked).join());
+    ok((await ticks()) === 'false,true' && /Deleting the ticked models frees 43\.0 GB: enough room/.test(await t.text('mpick-room')) && (await t.text('mpick-dl')) === 'Delete 1 and download Qwen4-35B-A3B',
+       'no room: the oldest model is suggested for deleting: ' + await t.text('mpick-room'));
+    await t.page.locator('#mpick-list input').nth(1).uncheck();
+    ok(await t.page.isDisabled('#mpick-dl') && /Not enough room: 20\.0 GB more is needed/.test(await t.text('mpick-room')), 'not enough ticked: Download is off');
+    await t.page.locator('#mpick-list input').nth(0).check();
+    ok(!(await t.page.isDisabled('#mpick-dl')), 'enough ticked again');
+    await t.page.click('#mpick-dl');
+    await t.page.waitForFunction(() => /Instance is prepared/.test(document.getElementById('activity').textContent), null, {timeout: 8000}); await t.idle();
+    f = await t.fake();
+    ok(/ollama rm "huihui_ai\/qwen3\.8-abliterated:27b-q8_0"/.test(f.scripts.rm) && /MODEL="orcarouter\/qwen4-35b-a3b-abliterated"/.test(f.scripts.prep), 'deleted the ticked model, then downloaded the chosen one');
+    await t.ctx.close();
+    // 4. bigger than the whole disk: no Download; set a bigger disk for next time, or Cancel
+    t = await prep({remoteModels: {disk: disk(30, 10), tags: [{name: "llama3.2:3b", size: 2 * G, modified_at: "2026-12-01T08:00:00Z", details: {}}], ps: []}});
+    await t.page.waitForSelector('#mpick:not([hidden])', {timeout: 8000});
+    ok(/cannot fit on this instance, even with every model deleted: it needs about 35\.0 GB and the disk is 30\.0 GB/.test(await t.text('mpick-room')) && await t.page.locator('#mpick-dl').isHidden(), 'too big for the whole disk: says so, no Download');
+    ok((await t.text('mpick-disk')) === 'Set Disk to 40 GB for the next rental', 'and offers a bigger disk for the next rental');
+    await t.page.click('#mpick-disk');
+    ok(await t.page.evaluate(() => opt.disk === 40) && (await t.text('mpick-disk')) === 'Disk is 40 GB for the next rental', 'Disk is set for the next rental');
+    await t.page.click('#mpick-cancel'); await t.page.waitForTimeout(200); await t.idle();
+    const a4 = await t.activity();
+    ok(has(a4, /Nothing was downloaded\. The instance is still running \(\$0\.60\/hr\): Stop or Destroy it/) && has(a4, /Prepare cancelled/) && !(await t.fake()).scripts.prep, 'Cancel: nothing downloaded, and a reminder that it bills');
+    await t.ctx.close();
+    // 5. a job cancelled from elsewhere (closing the window: the quit dialog) closes it too
+    t = await prep({remoteModels: {disk: disk(200, 73), tags: [models[1]], ps: []}});
+    await t.page.waitForSelector('#mpick:not([hidden])', {timeout: 8000});
+    ok(await t.page.evaluate(() => getComputedStyle(document.getElementById('quit')).zIndex > getComputedStyle(document.getElementById('mpick')).zIndex), 'the quit dialog shows above it');
+    await t.page.evaluate(() => cancelJob()); await t.page.waitForTimeout(400); await t.idle();
+    ok(await t.page.locator('#mpick').isHidden() && has(await t.activity(), /Prepare cancelled/), 'a cancelled job closes the dialog');
+    await t.ctx.close();
+    // 6. Ollama cannot read the model: one update and one more try
+    t = await prep({prepCodeSeq: [8, 0], prepLines: ["VASTDECK_OLLAMA_VERSION=0.11.2", "VASTDECK_ARCH=qwen4exp", "VASTDECK_GPU=full", "VASTDECK_CHAT_PORT=8080", "VASTDECK_READY"]});
+    await t.page.waitForFunction(() => /Instance is prepared/.test(document.getElementById('activity').textContent), null, {timeout: 8000}); await t.idle();
+    f = await t.fake();
+    ok(has(await t.activity(), /Ollama on the instance \(version 0\.11\.2\) cannot read this model: its type “qwen4exp” is new to it\. Updating Ollama and trying again/) && /ollama\.com\/install\.sh/.test(f.scripts.update),
+       'a model Ollama cannot read: Ollama is updated and the load tried again');
+    ok(/key not found in model/.test(f.scripts.prep) && /exit 8/.test(f.scripts.prep), 'the instance script tells that case apart');
+    await t.ctx.close();
+    t = await prep({prepCodeSeq: [8, 8], prepLines: ["VASTDECK_ARCH=qwen4exp", "VASTDECK_READY"]});
+    await t.page.waitForFunction(() => /Prepare failed/.test(document.getElementById('activity').textContent), null, {timeout: 8000}); await t.idle();
+    ok(has(await t.activity(), /Prepare failed: Even the newest Ollama cannot read orcarouter\/qwen4-35b-a3b-abliterated \(its type “qwen4exp” is unknown to it\)\. This model file does not run in Ollama yet/), 'still unreadable: says to pick another model');
+    await t.ctx.close();
+    // 7. the models could not be read first: the instance script's own disk check still stops it
+    t = await prep({prepCode: 5, prepLines: ["Only 12 GB is free on the instance, and the model needs about 33 GB."],
+      remoteModels: {disk: disk(100, 88), tags: [models[1]], ps: [], down: true}});
+    await t.page.waitForFunction(() => /Prepare failed/.test(document.getElementById('activity').textContent), null, {timeout: 8000}); await t.idle();
+    const a = await t.activity(); f = await t.fake();
     ok(/exit 5; fi/.test(f.scripts.prep) && /Only \$\{FREE\} GB is free/.test(f.scripts.prep), 'the download is not started when it cannot fit');
     ok(has(a, /Prepare failed: The model does not fit on the instance's disk\. Delete models you no longer use/), 'it says why and what to do');
-    ok(await t.page.evaluate(() => document.getElementById('mdl').open) && /The chat model \(.*about 33 GB\) is not here and would not fit/.test(await t.text('mdl-disk')) && (await t.page.locator('#mdl-list .offer').count()) === 1,
-       'the list of models opens, to delete some there: ' + await t.text('mdl-disk'));
+    ok(await t.page.evaluate(() => document.getElementById('mdl').open), 'the list of models opens, to delete some there');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

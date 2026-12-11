@@ -19,7 +19,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   Vast's search filters (versions, ports, costs, speeds, CPU, RAM and more).
 - **Models and disk on the instance** — the models downloaded there, whether a
   loaded one sits fully in GPU memory, and the free disk space, read on demand;
-  delete a model to free space. A download that would not fit is not started.
+  use one for the chat or delete one to free space. Before a download VastDeck asks
+  when other models are there or there is no room; a model that is there is not
+  downloaded again.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
   missing) and a key pair of its own.
 - **Backup and restore** — one file that moves VastDeck to another device, whatever

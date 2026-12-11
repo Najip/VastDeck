@@ -139,15 +139,17 @@
           {line: "pulling abc 10%", replace: true}, {line: "pulling abc 90%", replace: true}, {line: "success", replace: true},
           "VASTDECK_GPU=full", "VASTDECK_CHAT_PORT=8080", "VASTDECK_READY"];
         realST(() => { lines.forEach(l => emit("vd-out", typeof l === "string" ? {id: a.id, line: l, replace: false, err: false} : Object.assign({id: a.id, err: true}, l)));
-          emit("vd-done", {id: a.id, code: st.prepCode}); }, 5);
+          emit("vd-done", {id: a.id, code: st.prepCodeSeq && st.prepCodeSeq.length ? st.prepCodeSeq.shift() : st.prepCode}); }, 5);
       } else if(a.id === "models"){
         // the models script: disk, the models Ollama has and the loaded ones
-        const m = st.remoteModels || {disk: "107374182400 64424509440 42949672960 /root/.ollama/models", tags: [], ps: []};
-        realST(() => { ["VASTDECK_DISK=" + m.disk, "VASTDECK_TAGS=" + (m.down ? "" : JSON.stringify({models: m.tags})), "VASTDECK_PS=" + (m.down ? "" : JSON.stringify({models: m.ps}))]
+        const m = st.remoteModels || {disk: "500000000000 50000000000 450000000000 /root/.ollama/models", tags: [], ps: []};
+        realST(() => { ["VASTDECK_VRAM=" + (m.vram || 32607), "VASTDECK_DISK=" + m.disk, "VASTDECK_TAGS=" + (m.down ? "" : JSON.stringify({models: m.tags})), "VASTDECK_PS=" + (m.down ? "" : JSON.stringify({models: m.ps}))]
           .forEach(l => emit("vd-out", {id: a.id, line: l, replace: false, err: false})); emit("vd-done", {id: a.id, code: 0}); }, 5);
       } else if(a.id === "rm"){
-        const n = (/ollama rm "([^"]+)"/.exec(a.script) || [])[1];
-        if(st.remoteModels) st.remoteModels.tags = st.remoteModels.tags.filter(x => x.name !== n);
+        const gone = [...a.script.matchAll(/ollama rm "([^"]+)"/g)].map(x => x[1]), n = gone.join(", ");
+        if(st.remoteModels){ const free = st.remoteModels.tags.filter(x => gone.includes(x.name)).reduce((t, x) => t + x.size, 0);
+          st.remoteModels.tags = st.remoteModels.tags.filter(x => !gone.includes(x.name));
+          const f = st.remoteModels.disk.split(" "); st.remoteModels.disk = [f[0], +f[1] - free, +f[2] + free].concat(f.slice(3)).join(" "); }
         realST(() => { emit("vd-out", {id: a.id, line: "deleted '" + n + "'", replace: false, err: false}); emit("vd-done", {id: a.id, code: 0}); }, 5);
       } else realST(() => { emit("vd-out", {id: a.id, line: "out of " + a.id, replace: false, err: false}); emit("vd-done", {id: a.id, code: 0}); }, 5);
       return null;

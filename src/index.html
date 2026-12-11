@@ -333,6 +333,20 @@
     <p class="hint" id="quit-err"></p>
   </div>
 </div>
+<!-- Shown before a model is downloaded on an instance that has other models, or no room -->
+<div class="modal" id="mpick" hidden>
+  <div class="box">
+    <h2 id="mpick-title">Which model?</h2>
+    <p id="mpick-txt"></p>
+    <div id="mpick-list"></div>
+    <p class="mroom" id="mpick-room"></p>
+    <div class="btns">
+      <button class="btn sm" id="mpick-dl">Download it</button>
+      <button class="btn sm" id="mpick-disk" hidden>Use a bigger disk next time</button>
+      <button class="btn sm" id="mpick-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script src="bridge-ksu.js"></script>
 <script src="manual.js"></script>

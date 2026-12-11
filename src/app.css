@@ -196,6 +196,13 @@ details.sub[open]{padding-bottom:12px}
 #mdl-list .offer small .warn{color:var(--warn)}
 .mtag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid var(--border);color:var(--muted);margin-left:6px}
 .mtag.on{color:var(--accent);border-color:var(--accent)}
+/* Which model? (before a download) */
+#quit{z-index:41}
+#mpick .box{max-height:calc(100vh - 40px);overflow:auto}
+#mpick-list{margin-top:10px}
+#mpick-list .offer label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap;cursor:pointer}
+.mroom{margin-top:10px!important;font-size:12.5px!important}
+.mroom.low{color:var(--warn)}
 /* Backup and restore (card 2) */
 .bkinfo{font-size:12.5px;line-height:1.5;margin:10px 0 8px;overflow-wrap:anywhere}
 #bk-list .offer b{overflow-wrap:anywhere}

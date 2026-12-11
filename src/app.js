@@ -981,9 +981,12 @@ const MODEL_RE = /^[A-Za-z0-9_.\/:\-]+$/;
 const gbOf = b => (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + " GB";
 const sshReady = async () => { if(conn.sshOk !== conn.host + ":" + conn.port) await waitSsh(); };
 const ollamaHere = () => 'export OLLAMA_HOST="127.0.0.1:' + (parseInt(conn.ollamaPort, 10) || 11434) + '"';
-function modelsScript(){
+function modelsScript(wait){
   return [
     ollamaHere(), 'P=${OLLAMA_HOST##*:}',
+    // Right after a start Ollama can need a moment.
+    wait ? 'for i in $(seq 1 45); do curl -s -m 2 "http://127.0.0.1:$P/api/version" >/dev/null 2>&1 && break; sleep 2; done' : ':',
+    'echo "VASTDECK_VRAM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk \'{s+=$1} END{print s+0}\')"',
     // The models folder: the instance's setting, else Ollama's default.
     'D="$OLLAMA_MODELS"',
     '[ -z "$D" ] && [ -r /etc/environment ] && D=$(grep -m1 "^OLLAMA_MODELS=" /etc/environment | cut -d= -f2- | tr -d "\\"")',
@@ -999,11 +1002,12 @@ function readModelMark(k, v){
   if(k === "DISK"){ const f = v.split(" "); if(f.length >= 4 && +f[0] > 0) rmtNew.disk = {size: +f[0], used: +f[1], avail: +f[2], dir: f.slice(3).join(" ")}; return true; }
   if(k === "TAGS"){ rmtNew.tags = json(v); return true; }
   if(k === "PS"){ rmtNew.ps = json(v); return true; }
+  if(k === "VRAM"){ rmtNew.vram = (parseFloat(v) || 0) * 1048576; return true; }   // MiB, all cards
   return false;
 }
-async function readModels(){
-  rmtNew = {disk: null, tags: null, ps: null};
-  try{ const code = await runRemote("models", modelsScript()); if(code !== 0) act("Reading the models stopped with code " + code + ".", "dim"); }
+async function readModels(wait){
+  rmtNew = {disk: null, tags: null, ps: null, vram: 0};
+  try{ const code = await runRemote("models", modelsScript(wait)); if(code !== 0) act("Reading the models stopped with code " + code + ".", "dim"); }
   finally{ rmt = Object.assign({at: Date.now(), host: conn.host + ":" + conn.port}, rmtNew); rmtNew = null; renderModels(); }
 }
 async function checkModels(){
@@ -1046,6 +1050,11 @@ function renderModels(){
       info.appendChild(el("span", gpu < 100 ? "warn" : "", gpu >= 100 ? "loaded, all in GPU memory" : "loaded, " + gpu + "% in GPU memory, the rest on the CPU (slow)"));
     }
     g.appendChild(info); row.appendChild(g);
+    if(MODEL_RE.test(name) && !sameModel(name, chat)){
+      const use = el("button", "btn sm", "Use for chat"); use.type = "button";
+      use.onclick = () => { switchToModel(name, m); act(name + " is now the chat model. Prepare (or Provision & launch) loads it; it is not downloaded again.", "good"); };
+      row.appendChild(use);
+    }
     if(MODEL_RE.test(name)){
       const del = el("button", "btn sm danger", "Delete"); del.type = "button";
       confirmClick(del, sameModel(name, chat) ? "Click again: Prepare downloads it again" : "Click again: deletes it", () => deleteModel(name));
@@ -1054,6 +1063,118 @@ function renderModels(){
     list.appendChild(row);
   });
   $("mdl-n").textContent = "(" + (rmt.tags ? tags.length + " model" + (tags.length === 1 ? "" : "s") : "no answer") + (k ? " · " + gbOf(k.avail) + " free" : "") + ")";
+}
+// Makes a model that is on the instance the chat model: the built-in one (and its
+// build) when it is one of those, else one of the user's own models, added when new.
+function switchToModel(name, info){
+  info = info || {};
+  for(const m of CAT.models){
+    if(m.ollamaBig && sameModel(name, m.ollamaBig)){ pick.model = m.key; opt.build = "q8"; break; }
+    if(sameModel(name, m.ollama)){ pick.model = m.key; if(m.ollamaBig) opt.build = "q4"; break; }
+  }
+  if(!sameModel(computePlan().id, name)){
+    const own = custom.models.find(x => sameModel(x.ollama, name));
+    if(own) pick.model = own.key;
+    else {
+      const d = info.details || {};
+      custom.models = custom.models.concat([{key: "o:" + name, name: name.replace(/^hf\.co\//, ""), custom: true, ollama: name, vllm: null,
+        sizeGB: {fp4: Math.round((info.size || 0) / 1e8) / 10 || 1}, quant: d.quantization_level || "", defaultCtx: 32768, maxCtx: 0}]).slice(-8);
+      pick.model = "o:" + name;
+    }
+  }
+  savePick(); clearOffers(); render();
+  return Object.assign({}, plan);
+}
+// Before anything is downloaded: what is on the instance already, and is there room.
+// The chosen model there: nothing to download. Not there, and nothing else there
+// with room to spare (a new instance): download it. Otherwise the user decides in
+// a dialog: use a model that is there, make room, or (when it cannot fit at all)
+// rent with a bigger disk next time.
+const ROOM = 2e9;   // left free for the chat app and logs
+async function chooseModel(p){
+  try{ await readModels(true); }catch(e){ if(e === CANCEL) throw e; return p; }
+  const r = rmt;
+  if(!r || r.tags == null) return p;   // Ollama did not answer: Prepare waits for it as before
+  if(r.tags.some(m => sameModel(m.name, p.id))){ act(p.id + " is already on the instance; it is not downloaded again.", "dim"); return p; }
+  const need = (p.need || 0) * 1e9, fits = !r.disk || !need || r.disk.avail >= need + ROOM;
+  if(!r.tags.length && fits) return p;
+  act("Waiting for your choice: which model to use on instance #" + conn.id + "…", "step");
+  const c = await askModel(p, r);
+  if(!c){
+    act("Nothing was downloaded. The instance is still running" + (conn.dph ? " ($" + Number(conn.dph).toFixed(2) + "/hr)" : "") + ": Stop or Destroy it if you will not use it now.", "dim");
+    throw CANCEL;
+  }
+  if(c.use){ act("Using " + c.use + ", which is already on the instance.", "good"); return switchToModel(c.use, r.tags.find(m => m.name === c.use)); }
+  if(c.del && c.del.length){
+    act("Deleting " + c.del.join(", ") + " to make room…", "step");
+    const code = await runRemote("rm", ollamaHere() + "\n" + c.del.map(n => 'ollama stop "' + n + '" >/dev/null 2>&1; ollama rm "' + n + '"').join("\n"));
+    if(code !== 0) throw "Could not delete the models (code " + code + "). Details are above.";
+    await readModels();
+  }
+  return p;
+}
+// The dialog. It resolves to {use: name}, {download: true, del: [names]} or null
+// (Cancel, or the job's own Cancel button).
+function askModel(p, r){
+  return new Promise(resolve => {
+    const need = (p.need || 0) * 1e9, d = r.disk, tags = r.tags.slice();
+    const have = d ? d.avail : Infinity, all = d ? d.avail + tags.reduce((t, m) => t + (m.size || 0), 0) : Infinity;
+    const never = !!d && !!need && (need + ROOM > d.size || need + ROOM > all);
+    const short = need && d ? Math.max(0, need + ROOM - have) : 0;
+    const del = new Set();
+    // Suggest the oldest downloads first until there is room (never the one in use).
+    if(short && !never){ let got = 0;
+      tags.filter(m => !(r.ps || []).some(x => sameModel(x.name, m.name))).sort((a, b) => Date.parse(a.modified_at) - Date.parse(b.modified_at))
+        .forEach(m => { if(got < short){ del.add(m.name); got += m.size || 0; } }); }
+    const base = n => String(n).replace(/^hf\.co\//, "").split(":")[0];
+    $("mpick-title").textContent = "Which model on instance #" + conn.id + "?";
+    $("mpick-txt").textContent = "You chose " + p.m.name + (p.build ? " (" + p.build + ")" : "") + (need ? ", about " + gbOf(need) : "") + ". It is not on the instance yet." +
+      (d ? " Its disk has " + gbOf(d.avail) + " free of " + gbOf(d.size) + "." : "") + (tags.length ? " Already there:" : "");
+    const list = $("mpick-list"); list.textContent = "";
+    const room = () => {
+      const freed = tags.filter(m => del.has(m.name)).reduce((t, m) => t + (m.size || 0), 0), ok = !short || freed >= short, rm = $("mpick-room"), dl = $("mpick-dl");
+      rm.className = "mroom" + (never || !ok ? " low" : "");
+      if(never){
+        const gbNeed = Math.ceil((need + ROOM + 5e9) / 1e9 / 10) * 10;
+        rm.textContent = "It cannot fit on this instance, even with every model deleted: it needs about " + gbOf(need + ROOM) + " and the disk is " + gbOf(d.size) +
+          ". Use one of the models above, or rent a new instance with a disk of at least " + gbNeed + " GB.";
+        dl.hidden = true; $("mpick-disk").hidden = false; $("mpick-disk").textContent = "Set Disk to " + gbNeed + " GB for the next rental";
+        $("mpick-disk").onclick = () => { opt.disk = gbNeed; savePick(); render(); $("mpick-disk").textContent = "Disk is " + gbNeed + " GB for the next rental"; $("mpick-disk").disabled = true; };
+        return;
+      }
+      $("mpick-disk").hidden = true; dl.hidden = false;
+      rm.textContent = !short ? "There is room to download it (" + gbOf(have - need) + " stays free)."
+        : ok ? "Deleting the ticked models frees " + gbOf(freed) + ": enough room to download it."
+             : "Not enough room: " + gbOf(short) + " more is needed. Tick models to delete (" + gbOf(freed) + " ticked).";
+      dl.disabled = !ok;
+      dl.textContent = (del.size && short ? "Delete " + del.size + " and download " : "Download ") + p.m.name;
+    };
+    tags.forEach(m => {
+      const row = el("div", "offer"), g = el("div", "grow"), name = String(m.name || ""), dd = m.details || {};
+      g.appendChild(el("b", null, name));
+      const bits = [gbOf(m.size || 0)]; if(dd.quantization_level) bits.push(dd.quantization_level);
+      if(base(name) === base(p.id)) bits.push("the same model, another build");
+      if(r.vram && (m.size || 0) > r.vram * 0.95 - 1.5e9) bits.push("bigger than this GPU's memory: part would run on the CPU (slow)");
+      if((r.ps || []).some(x => sameModel(x.name, name))) bits.push("loaded now");
+      g.appendChild(el("small", null, bits.join(" · ")));
+      row.appendChild(g);
+      if(short && !never && MODEL_RE.test(name)){
+        const l = el("label"), c = document.createElement("input"); c.type = "checkbox"; c.checked = del.has(name);
+        c.onchange = () => { if(c.checked) del.add(name); else del.delete(name); room(); };
+        l.append(c, document.createTextNode("Delete")); row.appendChild(l);
+      }
+      const use = el("button", "btn sm", "Use this"); use.type = "button";
+      use.onclick = () => done({use: name});
+      row.appendChild(use); list.appendChild(row);
+    });
+    let timer = 0;
+    const done = v => { clearInterval(timer); $("mpick").hidden = true; resolve(v); };
+    $("mpick-dl").onclick = () => done({download: true, del: short ? [...del] : []});
+    $("mpick-cancel").onclick = () => done(null);
+    $("mpick-disk").disabled = false;
+    timer = setInterval(() => { if(cancelFlag) done(null); }, 200);   // the job's Cancel button
+    room(); $("mpick").hidden = false;
+  });
 }
 async function deleteModel(name){
   if(!MODEL_RE.test(name)) return;
@@ -1459,7 +1580,7 @@ async function waitSsh(){
 }
 
 // ---------------------------------------------------------------- Deck: remote scripts and tunnel
-let gpuFit = "", tools = "", ollamaVer = "";
+let gpuFit = "", tools = "", ollamaVer = "", modelArch = "";
 // Runs a script on the instance and waits for its exit code. The script travels
 // over the same connection as input, so it is wrapped to keep any command in it
 // from reading (and swallowing) the rest of the script.
@@ -1493,15 +1614,20 @@ function prepScript(p){
     'echo "VASTDECK_OLLAMA_PORT=$P"',
     'export OLLAMA_HOST="127.0.0.1:$P"',
     'echo "VASTDECK_OLLAMA_VERSION=$(ollama --version 2>/dev/null | grep -o "[0-9][0-9.]*" | head -1)"',
+    // Is exactly this model (this tag) on the instance? ("name" is "name:latest".)
+    'have(){ ollama list 2>/dev/null | awk \'NR>1{print $1}\' | grep -qxF -e "$1" -e "$1:latest"; }',
     // A model that is not there yet and would not fit on the disk is not started:
     // a download that fills the disk fails late and can break the chat app too.
-    'if ! ollama list 2>/dev/null | grep -q -F "$MODEL"; then',
+    'if ! have "$MODEL"; then',
     '  FREE=$(df -BG --output=avail "${OLLAMA_MODELS:-$HOME/.ollama}" 2>/dev/null | tail -1 | tr -dc 0-9)',
     '  [ -z "$FREE" ] && FREE=$(df -BG --output=avail / 2>/dev/null | tail -1 | tr -dc 0-9)',
     '  if [ -n "$FREE" ] && [ "$NEED" -gt 0 ] && [ "$FREE" -lt "$NEED" ]; then echo "Only ${FREE} GB is free on the instance, and the model needs about ${NEED} GB."; exit 5; fi',
     'fi',
+    'if have "$MODEL"; then echo "== The model is already on the instance; not downloading it again =="',
+    'else',
     'echo "== Downloading the model (large; progress below) =="',
     'n=0; until ollama pull "$MODEL"; do n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times."; exit 4; fi; echo "Download interrupted. Trying again ($n of 2)..."; sleep 5; done',
+    'fi',
     'echo "== Models on the instance =="; ollama list',
     // Tools in a chat app (web search, GitHub, memory) need the model to report
     // tool support; a too-old Ollama loses it.
@@ -1510,7 +1636,12 @@ function prepScript(p){
     // that does not fit this GPU shows up here instead of in the chat.
     'echo "== Loading the model into the GPU (can take a minute or two) =="',
     'R=$(curl -sS -m 900 "http://127.0.0.1:$P/api/generate" -d "{\\"model\\":\\"$MODEL\\",\\"keep_alive\\":-1}" 2>&1)',
-    'case "$R" in *\\"done\\":true*) ;; *) echo "The model did not load: $(printf %s "$R" | head -c 300)"; exit 6;; esac',
+    'case "$R" in *\\"done\\":true*) ;; *) echo "The model did not load: $(printf %s "$R" | head -c 300)"',
+    // A model file this Ollama cannot read (a type it does not know yet): code 8.
+    '  case "$R" in *"key not found in model"*|*"unknown model architecture"*|*"unsupported model"*)',
+    '    A=$(printf %s "$R" | grep -o "key not found in model: [A-Za-z0-9_]*" | head -1 | sed "s/.*: //")',
+    '    echo "VASTDECK_ARCH=${A:-unknown}"; exit 8;; esac',
+    '  exit 6;; esac',
     'PS=$(ollama ps 2>/dev/null | sed -n 2p); [ -n "$PS" ] && echo "$PS"',
     'case "$PS" in *"100% GPU"*) echo "VASTDECK_GPU=full";; *CPU*) echo "VASTDECK_GPU=partial";; esac',
     // The chat UI starts by itself with the container; it can need a few minutes the first time.
@@ -1535,9 +1666,19 @@ const PREP_FAIL = {
 async function prepare(p){
   p = p || plan;
   if(!conn.host) throw "No instance address yet.";
+  p = await chooseModel(p);
   act("Preparing the instance: downloading and loading " + p.m.name + "…", "step");
-  conn.chatFound = true; gpuFit = ""; tools = ""; ollamaVer = "";
-  const code = await runRemote("prep", prepScript(p));
+  conn.chatFound = true; gpuFit = ""; tools = ""; ollamaVer = ""; modelArch = "";
+  let code = await runRemote("prep", prepScript(p));
+  // Ollama could not read the model file: a newer Ollama may know its type. One
+  // update (as Update Ollama does) and one more try.
+  if(code === 8){
+    act("Ollama on the instance" + (ollamaVer ? " (version " + ollamaVer + ")" : "") + " cannot read this model" + (modelArch && modelArch !== "unknown" ? ": its type “" + modelArch + "” is new to it" : "") + ". Updating Ollama and trying again…", "step");
+    const u = await runRemote("update", updateScript());
+    if(u === 0){ modelArch = ""; code = await runRemote("prep", prepScript(p)); }
+    if(code === 8) throw "Even the newest Ollama cannot read " + p.id + (modelArch && modelArch !== "unknown" ? " (its type “" + modelArch + "” is unknown to it)" : "") +
+      ". This model file does not run in Ollama yet: choose another model in 1 · Model and GPU, or use one already on the instance (Models and disk on the instance).";
+  }
   // Not enough disk: open the list of models on the instance, to delete some there.
   if(code === 5){ $("mdl").open = true; try{ await readModels(); }catch(e){} }
   if(code !== 0) throw (PREP_FAIL[code] || "The preparation stopped with code " + code + ".") + " Details are above and in the Log tab.";
@@ -2280,6 +2421,7 @@ async function init(){
       else if(k === "GPU") gpuFit = v;
       else if(k === "TOOLS") tools = v;
       else if(k === "OLLAMA_VERSION") ollamaVer = v;
+      else if(k === "ARCH") modelArch = v;
       else readModelMark(k, v);
       return;
     }
