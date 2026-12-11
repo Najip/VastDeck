@@ -37,7 +37,7 @@ drives are credited in [CREDITS.md](CREDITS.md).
    room, it asks: use one that is there, delete some to make room, or (when the model
    is bigger than the whole disk) rent with a bigger disk next time. When Ollama cannot
    read a model file, VastDeck updates Ollama once and tries again.
-   An **alarm** rings when an instance goes from loading to running, so you can do
+   An **alarm** rings when an instance starts running (after loading, or when a stopped one starts again), so you can do
    something else while an on-demand rental pulls its image. Choose the sound (alarm
    clock, siren, digital beeps, klaxon, phone ring or chime) and the volume in card 5,
    and press **Test** to hear it. It rings for a minute, or until you press **Stop
@@ -163,7 +163,9 @@ them are kept apart, so an update never overwrites them, and **Reset to default*
 forgets them. **Apply presets** sends the chat model, chat settings, GitHub tools, the
 terminal and memories in use to an Open WebUI running on this PC (for example at
 `http://localhost:8080`), never to the rented machine. It signs in with your Open WebUI
-email and password; the password is used once and never saved. Memories already there
+email and password; the password is used once and never saved. VastDeck looks for
+Open WebUI by itself (the port in the field, then 3000, 8080, 3001 and 8081) and fills
+in the port that answers. Memories already there
 are not added twice.
 
 **Keys for the chat** connects VastDeck to GitHub. **Sign in to GitHub** works like

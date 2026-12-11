@@ -271,7 +271,7 @@
             <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
           </div>
           <label class="chk"><input type="checkbox" id="opt-autochat" checked /> Open the chat in my browser when it is ready</label>
-          <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance goes from loading to running</label>
+          <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance starts running</label>
           <div class="alarm-row" id="alarm-row">
             <select id="sel-alarm" aria-label="Alarm sound"></select>
             <input type="range" id="rng-alarm" min="5" max="100" step="5" aria-label="Alarm volume" />
@@ -357,13 +357,14 @@
           <h2>Apply to the chat on this PC</h2>
           <p class="hint top">Sends the chat model, chat settings, GitHub tools, the terminal and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
           <div class="psgrid three">
-            <div class="psf"><label class="lbl" for="ps-ow-port">Port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="3000" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-port">Open WebUI port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="3000" /></div>
             <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
             <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
           </div>
+          <p class="hint" id="txt-ow-found" hidden></p>
           <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button></div>
           <div class="out ps-out" id="ps-ow-out"></div>
-          <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings and GitHub tools need an admin account.</p>
+          <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
           <details class="more" id="ps-owui-how"><summary>No Open WebUI on this PC yet?</summary>
             <p class="hint">It installs with uv, without Docker or WSL, and keeps your chats on this PC. Run each block in a terminal; the last one keeps running while you chat.</p>
             <div id="ps-owui-steps"></div>

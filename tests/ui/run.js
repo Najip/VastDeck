@@ -1138,7 +1138,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await load('big.json', Buffer.alloc(70000, 32));
     ok(await waitText('ps-io-note', /over 64 KB/), 'a file over 64 KB is not read');
 
-    // Apply to Open WebUI on this PC.
+    // Apply to Open WebUI on this PC. Its port was found by itself (the field held 3000).
+    ok(await waitText('txt-ow-found', /^Open WebUI 0\.14\.0 answers on port 3000 of this PC\.$/), 'Open WebUI found: ' + await t.text('txt-ow-found'));
+    await t.page.evaluate(() => { window.__FAKE.owLog = []; });
     const want = await t.page.evaluate(() => plan.id);
     await t.page.evaluate(w => { window.__FAKE.ow.list = ['llama3:8b', w.includes(':') ? w : w + ':latest']; }, want);
     await t.page.fill('#ps-ow-email', 'me@example.com');
@@ -1151,7 +1153,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
       'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
       'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
     ok((await out()).some(l => /^GitHub tools: VastDeck has no GitHub sign-in or token \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub sign-in or token: said, and nothing set');
-    ok(calls(f, 'webui_call').every(c => c[1].port === 3000) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 3000 (the default), signed in');
+    ok(calls(f, 'webui_call').every(c => c[1].port === 3000) && calls(f, 'webui_call').filter(c => !['/api/config', '/api/v1/auths/signin'].includes(c[1].path)).every(c => c[1].token === 'tok-0'), 'all to port 3000 (the default), signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
     ok(o.web.ENABLE_WEB_SEARCH === true && o.web.WEB_SEARCH_ENGINE === 'duckduckgo' && o.web.WEB_SEARCH_RESULT_COUNT === 5 && o.web.WEB_SEARCH_CONCURRENT_REQUESTS === 1, 'web search set from the preset');
     ok(o.openai.ENABLE_OPENAI_API === false && o.openai.OPENAI_API_BASE_URLS[0] === 'https://api.openai.com/v1', 'the OpenAI connection off, its addresses kept');
@@ -1201,7 +1203,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.evaluate(() => { window.__FAKE.ow.name = 'Some other app'; window.__FAKE.owLog = []; });
     await t.page.fill('#ps-ow-port', '3000'); await t.page.fill('#ps-ow-pass', 'x');
     await t.page.click('#btn-ps-apply');
-    ok(await waitText('ps-ow-out', /No Open WebUI answers on port 3000/) && (await t.fake()).owLog.join() === 'GET /api/config', 'another program on the port gets no password');
+    ok(await waitText('ps-ow-out', /No Open WebUI answers on port 3000/) && (await t.fake()).owLog.every(l => l === 'GET /api/config'), 'another program on the port gets no password');
     ok(!(await t.activity()).join('\n').includes('pw-123456') && !(await out()).join('\n').includes('pw-123456'), 'the password shows nowhere');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
@@ -2329,6 +2331,13 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(r.length === 1 && r[0].text === 'Instance #96 is running: it was loading.', 'another instance: rings when it runs: ' + JSON.stringify(r));
     await t.page.waitForTimeout(100);
     ok(await t.page.locator('#txt-alarm-watch').isHidden(), 'nothing starting: no more checks');
+    // One answer without a status for a running instance is a gap, not a restart; stopped and started again does ring.
+    await t.page.evaluate(() => { noteStatus(96, 'starting'); noteStatus(96, 'running'); });
+    ok((await rings()).length === 1, 'a gap in Vast\'s answer does not ring again');
+    await t.page.evaluate(() => { stopAlarm(); noteStatus(96, 'exited'); noteStatus(96, 'running'); });
+    ok((await rings()).length === 2 && (await rings())[1].text === 'Instance #96 is running: it was exited.', 'stopped, then running again: rings');
+    await t.page.evaluate(() => stopAlarm());
+    ok(await t.page.evaluate(() => { const now = Date.now() / 1000; return fmtAge(now - 3 * 3600 - 120) + ' | ' + fmtAge(now - 52 * 3600) + ' | ' + fmtAge(now - 600); }) === '3h 2m | 2d 4h | 10m', 'ages read well: hours, then days');
     n0 = await lists(); await t.page.waitForTimeout(1000); n1 = await lists();
     ok(n1 - n0 <= 4, 'back to the minute refresh (' + (n1 - n0) + ' reads in 200 s of page time)');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
@@ -2345,6 +2354,28 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
+  console.log('AJ. Open WebUI on this PC is found by itself: its port is filled in');
+  {
+    // The field holds 3000; Open WebUI answers on 8080.
+    let t = await open(browser, {ow: Object.assign(owSeed(), {port: 8080})});
+    let {waitText} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(await waitText('txt-ow-found', /^Open WebUI 0\.14\.0 answers on port 8080 of this PC: filled in\.$/) && await t.page.inputValue('#ps-ow-port') === '8080' &&
+       (await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.webui')))).port === 8080, 'found on 8080 and filled in: ' + await t.text('txt-ow-found'));
+    ok(await t.page.locator('label[for="ps-ow-port"]').innerText() === 'Open WebUI port' && /The terminal's own port needs no entry/.test(await t.text('ps-ow-note')), 'the field says whose port it is; the terminal\'s needs none');
+    // A port typed by hand is checked alone, and never replaced while it is being typed.
+    await t.page.fill('#ps-ow-port', '9999'); await t.page.dispatchEvent('#ps-ow-port', 'change');
+    ok(await waitText('txt-ow-found', /^No Open WebUI answers on port 9999 of this PC\.$/) && await t.page.inputValue('#ps-ow-port') === '9999', 'a typed port: checked, and left as typed');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+    // None anywhere: said, with the ports tried.
+    t = await open(browser, {});
+    ({waitText} = psTools(t));
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(await waitText('txt-ow-found', /^No Open WebUI found on this PC \(ports 3000, 8080, 3001, 8081 tried\)\. Start it, or enter its port\.$/), 'none: ' + await t.text('txt-ow-found'));
+    await t.ctx.close();
+  }
+
   console.log('AH. the terminal for the chat: set up in WSL2 or Windows, given to the chat on this PC, taken out');
   {
     const t = await open(browser, {ow: owSeed()}), {waitText, out} = psTools(t);

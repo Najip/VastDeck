@@ -325,7 +325,7 @@ const PS_UI = {
              {k: "compactAt", type: "select", label: "Compact at", num: true,
               options: () => [[60, "60% of the context"], [70, "70% of the context"], [75, "75% (recommended)"], [80, "80% of the context"], [85, "85% of the context"], [90, "90% of the context"]]},
              {k: "keep", type: "select", label: "Then keep, as it was", num: true,
-              options: () => [[20, "20% of it"], [30, "30% of it"], [40, "40% (Open WebUI's usual)"], [50, "50% of it"]]},
+              options: () => [[20, "20% of it"], [30, "30% of it"], [40, "40% (usual)"], [50, "50% of it"]]},
              {k: "compactModel", type: "select", label: "Summed up by", options: p => psCompactModels(p)}]},
   prompt: {title: "System prompts", use: false, item: "prompt",
     help: "What the chat model is told before every conversation. The Chat model preset chooses which one it uses.",
@@ -561,7 +561,41 @@ function psRenderGpu(){
   const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
   note.id = "ps-gpu-note"; box.appendChild(note);
 }
-function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); termLoad(); psOwuiHow(); }
+function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); termLoad(); psOwuiHow(); owFind(); }
+
+// ---------------------------------------------------------------- finding Open WebUI on this device
+// Its port is looked for, so it need not be known: the port in the field first, then
+// the usual ones (3000 as VastDeck's guide starts it, 8080 Open WebUI's own, and the
+// next of each). The one that answers /api/config as Open WebUI is filled in. Never
+// the tunnel's chat port: that is the Open WebUI on the rented machine.
+const OW_PORTS = [3000, 8080, 3001, 8081];
+let owFinding = false, owFoundAt = 0;
+function owNote(text, warn){ const n = $("txt-ow-found"); n.textContent = text || ""; n.hidden = !text; n.className = "hint" + (warn ? " warn" : ""); }
+async function owProbe(port){
+  try{ const r = await inv("webui_call", {port, method: "GET", path: "/api/config", token: null, body: null});
+       return r.status === 200 && r.body && r.body.name === "Open WebUI" ? {port, version: r.body.version || ""} : null; }
+  catch(e){ return null; }
+}
+// `only`: check just the port typed in the field.
+async function owFind(only){
+  if(!inApp || owFinding || psApplying || (!only && Date.now() - owFoundAt < 30000)) return;
+  owFinding = true;
+  try{
+    const typed = parseInt($("ps-ow-port").value, 10) || 0, far = tunnelUp && conn.liveChat ? conn.liveChat : 0;
+    const tries = [...new Set([typed, ...(only ? [] : OW_PORTS)])].filter(p => p > 0 && p < 65536 && p !== far);
+    let hit = null;
+    for(const p of tries){ hit = await owProbe(p); if(hit) break; }
+    owFoundAt = Date.now();
+    const v = hit && hit.version ? " " + hit.version : "";
+    if(hit && hit.port !== typed && document.activeElement !== $("ps-ow-port")){
+      $("ps-ow-port").value = String(hit.port); store.set("vd.webui", Object.assign({}, store.get("vd.webui", {}), {port: hit.port}));
+      owNote("Open WebUI" + v + " answers on port " + hit.port + " of this PC: filled in.");
+    }
+    else if(hit) owNote("Open WebUI" + v + " answers on port " + hit.port + " of this PC.");
+    else if(typed && typed === far) owNote("Port " + typed + " is the chat on the rented machine. Presets go to an Open WebUI on this PC.", true);
+    else owNote(only ? "No Open WebUI answers on port " + typed + " of this PC." : "No Open WebUI found on this PC (ports " + tries.join(", ") + " tried). Start it, or enter its port.", true);
+  }finally{ owFinding = false; }
+}
 
 // ---------------------------------------------------------------- save and load presets
 function psIoNote(text, warn){ const n = $("ps-io-note"); n.textContent = text; n.className = "hint" + (warn ? " warn" : ""); }
@@ -1080,6 +1114,7 @@ function psInit(){
   if(w && w.port > 0) $("ps-ow-port").value = String(w.port);
   if(w && typeof w.email === "string") $("ps-ow-email").value = w.email;
   $("ps-ow-email").addEventListener("input", () => tookSecret($("ps-ow-email"), "ps-ow-note"));
+  $("ps-ow-port").addEventListener("change", () => owFind(true));
   $("btn-ps-apply").onclick = psApply;
   $("ps-ow-pass").addEventListener("keydown", e => { if(e.key === "Enter") psApply(); });
   $("btn-ps-export").onclick = psExport;

@@ -112,7 +112,8 @@ counts every instance that bills.
 **Alarm when an instance is ready** (`app.js`, card 5): every status VastDeck reads of an
 instance goes through `noteStatus`. The followed one comes from `applyInstance` only, the
 others from `renderAccount`, so an older list cannot ring the same start twice. A change
-from `created`, `loading`, `scheduling` or `starting` to `running` rings, once per change.
+from any other status to `running` rings, once per change (one answer without a status
+for an instance that runs is taken as a gap, not a restart).
 A status first read as `running` never rings, so opening VastDeck does not.
 
 - **Sound.** Six sounds are made with Web Audio: oscillators through a gain (the volume,

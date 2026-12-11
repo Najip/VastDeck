@@ -1086,6 +1086,8 @@ const statusText = () => conn.status + (conn.msg && conn.status !== "running" ? 
 function fmtAge(start){
   const s = Date.now() / 1000 - start; if(!(s > 0)) return "";
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  // From two days on, days and hours read better than a long count of hours.
+  if(h >= 48) return Math.floor(h / 24) + "d " + (h % 24) + "h";
   return (h ? h + "h " : "") + m + "m";
 }
 const chatPortNow = () => conn.liveChat || conn.localChat;
@@ -1657,8 +1659,8 @@ async function tick(){
 }
 
 // ---------------------------------------------------------------- alarm when an instance is ready
-// Rings when an instance goes from starting (created, loading, scheduling) to running,
-// for instance while an on-demand rental pulls its image. The sounds are made with Web
+// Rings when an instance that was not running (loading, scheduling, stopped, offline)
+// is seen running, for instance when an on-demand rental has pulled its image. The sounds are made with Web
 // Audio (nothing to download), and a whole ring is scheduled at once on the audio
 // clock, so a hidden window's slower timers cannot cut it short. The window also asks
 // for attention (a flashing taskbar button, a bouncing Dock icon).
@@ -1668,12 +1670,17 @@ const ALARM_RING_S = 60, ALARM_TEST_S = 4;
 const STARTING = ["created", "loading", "scheduling", "starting"];
 let alarm = Object.assign({}, ALARM0, store.get("vd.alarm", {}));
 let actx = null, ring = null, alarmRings = [];
-const lastStatus = {};   // instance id: the status last read this session
+const lastStatus = {}, knownStart = {};   // instance id: the status last read this session; a status-less answer seen once
 // Every status VastDeck reads of an instance comes here (applyInstance, renderAccount).
 function noteStatus(id, status){
   if(!id) return;
-  const was = lastStatus[id]; lastStatus[id] = status;
-  if(status === "running" && STARTING.includes(was) && alarm.on) ringAlarm("Instance #" + id + " is running: it was " + was + ".");
+  const was = lastStatus[id];
+  // An answer without a status (read as "starting") for an instance that runs is a
+  // gap in Vast's answer, not a restart: it must not ring again a moment later.
+  if(status === "starting" && was === "running" && !knownStart[id]){ knownStart[id] = 1; return; }
+  knownStart[id] = 0; lastStatus[id] = status;
+  // From any other state: loading (a new rental), scheduling or stopped (started again), offline (back).
+  if(status === "running" && was && was !== "running" && alarm.on) ringAlarm("Instance #" + id + " is running: it was " + was + ".");
   if(STARTING.includes(status)) watchNext();
 }
 // While the alarm is on and an instance is starting, VastDeck reads the instance list
