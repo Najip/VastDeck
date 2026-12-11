@@ -2330,6 +2330,130 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
+  console.log('AH. the terminal for the chat: set up in WSL2 or Windows, given to the chat on this PC, taken out');
+  {
+    const t = await open(browser, {ow: owSeed()}), {waitText, out} = psTools(t);
+    const termOut = () => t.page.evaluate(() => [...document.querySelectorAll('#term-out > div')].map(d => d.textContent));
+    const apply = async () => { await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456');
+      await t.page.click('#btn-ps-apply'); return waitText('ps-ow-out', /^.*Done/); };
+    const want = await t.page.evaluate(() => plan.id);
+    await t.page.evaluate(w => { window.__FAKE.ow.list = [w.includes(':') ? w : w + ':latest']; }, want);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await waitText('txt-term', /yet\.$/);
+    ok(await t.text('txt-term') === 'Not set up in WSL2 yet.' && await t.page.inputValue('#sel-term-where') === 'wsl' && await t.page.locator('#term-where-f').isVisible(),
+       'Windows: WSL2 first, not set up: ' + await t.text('txt-term'));
+    ok(await t.text('btn-term-setup') === 'Set up' && await t.page.locator('#btn-term-start').isHidden() && await t.page.locator('#btn-term-stop').isHidden() && await t.page.locator('#term-out').isHidden(),
+       'only Set up, and no empty output box');
+    ok(await t.text('term-how') === 'In WSL2 it has your Linux distribution\'s tools, as your Linux user.', 'what WSL2 means: ' + await t.text('term-how'));
+    // Applying while it was never set up asks Open WebUI nothing about machines.
+    ok(await apply(), 'applied: ' + (await out()).join(' | '));
+    ok(!(await t.fake()).owLog.some(l => /machines|terminal_servers/.test(l)) && !(await out()).some(l => /Terminal/.test(l)), 'never set up: nothing asked, nothing said');
+    // Set up: install, start, and it is wanted in the chat from then on.
+    await t.page.click('#btn-term-setup');
+    ok(await waitText('txt-term', /runs in/), 'set up: ' + (await termOut()).join(' | '));
+    let lines = await termOut();
+    ok(lines[0] === 'Installing Open Terminal in WSL2 with uv (a few minutes the first time)…' && lines.includes('Installed 2 executables: open-terminal, owui') &&
+       lines.includes('Open Terminal 0.19.1 is set up in WSL2 (Ubuntu).') && lines.includes('It runs on port 47218 of this PC.'), 'what Set up did: ' + lines.join(' | '));
+    ok(await t.text('txt-term') === 'Open Terminal 0.19.1 runs in WSL2 (Ubuntu), on port 47218.' && await t.text('btn-term-setup') === 'Update' &&
+       await t.page.locator('#btn-term-stop').isVisible() && await t.page.isChecked('#chk-term-chat'), 'running, Update and Stop offered, and given to the chat when applying');
+    ok(await t.text('term-note') === 'Press Apply presets to give it to the chat.', 'says what is next: ' + await t.text('term-note'));
+    // Apply: Open WebUI gets the machine with the key the program keeps.
+    ok(await apply(), 'applied');
+    let f = await t.fake(), m = (f.ow.machines || []).filter(x => x.id === 'vastdeck-terminal');
+    ok(m.length === 1 && m[0].url === 'http://127.0.0.1:47218' && m[0].key === 'vdt_test_key' && m[0].name === 'This PC (WSL2)' && m[0].auth_type === 'bearer' && m[0].path === '/openapi.json' && m[0].enabled === true,
+       'a machine in Open WebUI: ' + JSON.stringify(m));
+    ok(!JSON.stringify(calls(f, 'webui_terminal')).includes('vdt_test_key') && !JSON.stringify(calls(f, 'terminal_settings')).includes('vdt_'), 'the page never had the key: the program put it there');
+    ok((await out()).includes('Terminal “This PC (WSL2)” added. In a chat, pick it in the chat box\'s machine menu.'), 'and says how to use it: ' + (await out()).join(' | '));
+    // A machine added by hand stays; applying again changes nothing.
+    await t.page.evaluate(() => { const o = window.__FAKE.ow; o.machines.unshift({id: 'lab', name: 'Lab', url: 'http://10.0.0.5:8000', key: 'x'}); });
+    const posts = () => t.fake().then(f => f.owLog.filter(l => l === 'POST /api/v1/configs/machines').length);
+    const before = await posts();
+    ok(await apply(), 'applied again');
+    f = await t.fake();
+    ok(await posts() === before && f.ow.machines.length === 2 && f.ow.machines[0].id === 'lab', 'nothing changed: not written again, and the hand-made machine stays');
+    // Windows itself: the running one stops (it ran in WSL2); Set up there, then Apply renames it.
+    await t.page.selectOption('#sel-term-where', 'windows');
+    ok(await waitText('term-note', /^It stopped, as it ran in WSL2: press Start\.$/), 'moved to Windows: the WSL2 one stopped: ' + await t.text('term-note'));
+    ok(await t.text('txt-term') === 'Not set up in Windows yet.' && (await t.fake()).term.place === 'windows', 'Windows: not set up there yet');
+    await t.page.click('#btn-term-setup');
+    ok(await waitText('txt-term', /runs in Windows/), 'set up in Windows: ' + (await termOut()).join(' | '));
+    ok(await t.text('term-note') === 'Press Apply presets to give it to the chat again: it moved to Windows.' &&
+       await t.text('term-how') === 'In Windows its commands run in cmd; the model is told to use powershell -Command for PowerShell.', 'moved: Apply again, and how Windows runs commands');
+    ok(await apply(), 'applied');
+    f = await t.fake(); m = f.ow.machines.filter(x => x.id === 'vastdeck-terminal');
+    ok(m.length === 1 && m[0].name === 'This PC (Windows)' && f.ow.machines.length === 2, 'one machine, now This PC (Windows)');
+    // The folder to start in: home or below it only.
+    await t.page.fill('#in-term-dir', '/etc'); await t.page.dispatchEvent('#in-term-dir', 'change');
+    ok(await waitText('term-note', /^Start in is ~ or a folder in it, like ~\/projects\.$/) && (await t.fake()).term.startDir === '', 'a folder outside the home: refused, and not kept');
+    await t.page.fill('#in-term-dir', '~/projects'); await t.page.dispatchEvent('#in-term-dir', 'change');
+    ok(await waitText('term-note', /^The new folder counts from its next start/) && (await t.fake()).term.startDir === '~/projects', '~/projects kept, from the next start');
+    // Stop, then Start on a port that moved: Apply is needed again.
+    await t.page.click('#btn-term-stop');
+    ok(await waitText('txt-term', /not running\.$/), 'stopped: ' + await t.text('txt-term'));
+    await t.page.evaluate(() => { window.__FAKE.termPortBusy = true; });
+    await t.page.click('#btn-term-start');
+    ok(await waitText('term-note', /^Press Apply presets to give it to the chat again: its port changed\.$/), 'the port moved: Apply again: ' + await t.text('term-note'));
+    await t.page.click('#chk-term-auto');
+    ok(await t.page.waitForFunction(() => window.__FAKE.term.autostart === true, null, {timeout: 3000}).then(() => true, () => false), 'Start it with VastDeck: kept by the program');
+    // Off: Apply takes VastDeck's machine out, then asks nothing more.
+    await t.page.click('#chk-term-chat');
+    ok(await apply(), 'applied with the terminal off');
+    f = await t.fake();
+    ok(!f.ow.machines.some(x => x.id === 'vastdeck-terminal') && f.ow.machines.length === 1 && (await out()).includes('Terminal off: the one VastDeck added was taken out.'), 'off: taken out, the hand-made one kept');
+    const n = (await t.fake()).owLog.length;
+    ok(await apply(), 'applied once more');
+    ok(!(await t.fake()).owLog.slice(n).some(l => /machines/.test(l)), 'then nothing more is asked about machines');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // Not an admin: skipped, and said. An Open WebUI 0.12 takes it under the old name;
+    // one without terminals says so.
+    const seed = owSeed();
+    let t = await open(browser, {ow: seed, term: {versions: {wsl: '0.19.1'}, distro: 'Ubuntu', chat: true}});
+    let {waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.fill('#ps-ow-email', 'kid@example.com'); await t.page.fill('#ps-ow-pass', 'kid-pass-1'); await t.page.click('#btn-ps-apply');
+    await waitText('ps-ow-out', /Done/);
+    ok((await out()).includes('Terminal skipped: it needs an admin account.') && !(await t.fake()).term.running, 'not an admin: skipped, and not started for nothing');
+    await t.ctx.close();
+    t = await open(browser, {ow: Object.assign(owSeed(), {termRoute: 'terminal_servers'}), term: {versions: {wsl: '0.19.1'}, chat: true}});
+    ({waitText, out} = psTools(t));
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    await waitText('ps-ow-out', /Done/);
+    ok(((await t.fake()).ow.machines || []).some(x => x.id === 'vastdeck-terminal') && (await t.fake()).owLog.includes('POST /api/v1/configs/terminal_servers'), 'Open WebUI 0.12: added as a terminal server');
+    ok((await t.fake()).term.running && (await out()).includes('Starting the terminal in WSL2…'), 'it was not running: started first');
+    await t.ctx.close();
+    t = await open(browser, {ow: Object.assign(owSeed(), {termRoute: 'none'}), term: {versions: {wsl: '0.19.1'}, chat: true}});
+    ({waitText, out} = psTools(t));
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    await waitText('ps-ow-out', /Done/);
+    ok((await out()).includes('Terminal: This Open WebUI has no Open Terminal support. Update Open WebUI.'), 'no terminals in that Open WebUI: said: ' + (await out()).join(' | '));
+    ok(!(await t.fake()).term.running, 'and the terminal was not started for it');
+    await t.ctx.close();
+  }
+  {
+    // Set up fails: said. Linux: no place to choose. The Android module: no card.
+    let t = await open(browser, {term: {}, termFail: 'The install needs curl or wget in WSL2.'});
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.waitForFunction(() => document.getElementById('txt-term').textContent !== '', null, {timeout: 3000});
+    await t.page.click('#btn-term-setup');
+    await t.page.waitForFunction(() => document.querySelector('#term-out .err'), null, {timeout: 3000}).catch(() => {});
+    ok((await t.page.locator('#term-out .err').innerText()) === 'The install needs curl or wget in WSL2.' && await t.text('txt-term') === 'Not set up in WSL2 yet.', 'Set up failed: said, nothing changed');
+    await t.ctx.close();
+    t = await open(browser, {os: 'linux'});
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.waitForFunction(() => document.getElementById('txt-term').textContent !== '', null, {timeout: 3000});
+    ok(await t.page.locator('#term-where-f').isHidden() && await t.page.locator('#term-how').isHidden() && await t.text('txt-term') === 'Not set up in your account yet.', 'Linux: in your own account, nothing to choose: ' + await t.text('txt-term'));
+    await t.ctx.close();
+    const ph = await open(browser, {os: 'android', edition: 'Android module'});
+    await ph.page.click('.tabs button[data-tab="presets"]').catch(() => {});
+    await ph.page.waitForTimeout(300);
+    ok(await ph.page.locator('#ps-term').isHidden() && ph.errors.length === 0, 'the Android module shows no terminal card');
+    await ph.ctx.close();
+  }
 
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');

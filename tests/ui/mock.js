@@ -44,6 +44,19 @@
     if(!d || d.format !== "vastdeck-backup" || typeof d.settings !== "object") throw "That file is not a VastDeck backup."; return d; };
   const bkInfo = d => ({made: d.made, app: d.app, from: d.from, secrets: !!d.secrets, settings: Object.keys(d.settings).length});
   const cfStatus = () => ({hasToken: !!cf().token, tokenHint: cf().token ? cf().token.slice(-4) : "", web: cf().web || null, run: runStatus()});
+  const tm = () => (st.term = st.term || {});
+  const termStatus = () => {
+    const t = tm(), win = (st.os || "windows") === "windows", place = !win ? "local" : t.place === "windows" ? "windows" : "wsl", run = t.running;
+    return {place, places: win ? ["wsl", "windows"] : [], running: !!run, port: run ? run.port : null, runningIn: run ? run.place : null,
+            version: (t.versions || {})[place] || "", distro: place === "wsl" ? t.distro || "" : "", startDir: t.startDir || "",
+            autostart: !!t.autostart, chat: !!t.chat, added: !!t.added, addedPort: t.added ? t.addedPort : null, addedIn: t.added ? t.addedIn : null};
+  };
+  const termStart = () => {
+    const t = tm(), s = termStatus();
+    if(!s.version) throw s.place === "windows" ? "Open Terminal is not installed in Windows: press Set up." : "Open Terminal is not installed in WSL2: press Set up.";
+    t.key = t.key || "vdt_test_key"; t.starts = (t.starts || 0) + 1;
+    t.running = {port: st.termPortBusy ? 47219 : 47218, place: s.place}; return termStatus();
+  };
   // The chat on this PC (Open WebUI) for presets: st.ow = {port, users: {email: {password, role, name}},
   // admin, web, openai, list (model ids)}. It answers like Open WebUI 0.14 (status and body).
   const owCall = a => {
@@ -89,6 +102,15 @@
       if(a.method === "GET") return r(200, {TOOL_SERVER_CONNECTIONS: o.tools});
       if(!Array.isArray(b.TOOL_SERVER_CONNECTIONS) || b.TOOL_SERVER_CONNECTIONS.some(c => typeof c.url !== "string" || !("key" in c) || !("config" in c))) return r(422, {detail: "Field required"});
       o.tools = b.TOOL_SERVER_CONNECTIONS; return r(200, {TOOL_SERVER_CONNECTIONS: o.tools}); }
+    // Machines (terminals): admin-only. o.termRoute "terminal_servers" answers like Open
+    // WebUI 0.12, "none" like one without terminals.
+    const mRoute = o.termRoute === "terminal_servers" ? ["/api/v1/configs/terminal_servers", "TERMINAL_SERVER_CONNECTIONS"] :
+                   o.termRoute === "none" ? [null, null] : ["/api/v1/configs/machines", "MACHINE_CONNECTIONS"];
+    if(p === mRoute[0]){ if(!admin) return refuse;
+      if(a.method === "GET") return r(200, {[mRoute[1]]: o.machines || null});
+      const l = b[mRoute[1]] || b.MACHINE_CONNECTIONS;
+      if(!Array.isArray(l) || l.some(c => typeof c.url !== "string")) return r(422, {detail: "Field required"});
+      o.machines = l; return r(200, {[mRoute[1]]: o.machines}); }
     const toolOk = id => (o.ownTools || []).includes(id) ||
       (admin && (o.tools || []).some(c => c.type === "mcp" && c.config && c.config.enable && "server:mcp:" + (c.info || {}).id === id));
     if(a.method === "POST" && (p === "/api/v1/models/create" || p === "/api/v1/models/model/update") && ((b.meta || {}).toolIds || []).some(i => !toolOk(i)))
@@ -283,6 +305,44 @@
       const w = owCall({port: a.port, method: "POST", path, token: a.token, body: {TOOL_SERVER_CONNECTIONS: list}});
       if(w.status !== 200) throw "Open WebUI refused the tool servers (" + w.status + ").";
       return {on: !!a.on, changed: true, relay: !!(gh && relay), tool: "server:mcp:vastdeck-github"};
+    },
+    // The terminal for the chat (terminal.rs): st.term = {place, versions: {wsl, windows,
+    // local}, distro, running: {port, place}, startDir, autostart, chat, added, addedPort,
+    // key}. st.termFail makes Set up fail with that text; st.termPortBusy moves the port.
+    terminal_status: () => termStatus(),
+    terminal_settings: a => {
+      const t = tm(), d = String(a.startDir || "").trim();
+      if(!(d === "" || d === "~" || (/^~\/[A-Za-z0-9._\/-]{1,200}$/.test(d) && d.slice(2).split("/").every(x => x && x !== "." && x !== ".."))))
+        throw "The folder to start in is ~ or a folder in it, like ~/projects.";
+      if(a.place != null && (st.os || "windows") === "windows"){ if(!["wsl", "windows"].includes(a.place)) throw "The terminal runs in WSL2 or in Windows."; t.place = a.place; }
+      Object.assign(t, {startDir: d, autostart: !!a.autostart, chat: !!a.chat});
+      if(t.running && t.running.place !== termStatus().place) delete t.running;
+      return termStatus();
+    },
+    terminal_install: () => new Promise((res, rej) => realST(() => {
+      if(st.termFail) return rej(st.termFail);
+      const t = tm(), s = termStatus(); t.versions = Object.assign({}, t.versions, {[s.place]: "0.19.1"}); if(s.place === "wsl") t.distro = "Ubuntu";
+      t.installs = (t.installs || 0) + 1;
+      res({version: "0.19.1", out: "== Installing Open Terminal ==\nResolved 41 packages in 1.2s\nInstalled 2 executables: open-terminal, owui", status: termStatus()});
+    }, 30)),
+    terminal_start: () => termStart(),
+    terminal_stop: () => { delete tm().running; return termStatus(); },
+    webui_terminal: a => {
+      const t = tm(), place = termStatus().place;
+      const names = {wsl: "This PC (WSL2)", windows: "This PC (Windows)", local: "This computer"};
+      let path = "/api/v1/configs/machines", name = "MACHINE_CONNECTIONS", g = owCall({port: a.port, method: "GET", path, token: a.token});
+      if(g.status === 404){ path = "/api/v1/configs/terminal_servers"; name = "TERMINAL_SERVER_CONNECTIONS"; g = owCall({port: a.port, method: "GET", path, token: a.token}); }
+      if(g.status === 401 || g.status === 403) throw "Adding the terminal needs an admin account in Open WebUI.";
+      if(g.status === 404){ if(a.on) throw "This Open WebUI has no Open Terminal support. Update Open WebUI."; t.added = false; t.addedPort = null; return {on: false, changed: false}; }
+      // Started only once Open WebUI can take it.
+      if(a.on && !(t.running && t.running.place === place)) termStart();
+      const had = (g.body[name] || []), list = had.filter(c => c.id !== "vastdeck-terminal"), mine = had.find(c => c.id === "vastdeck-terminal");
+      const conn = a.on ? {id: "vastdeck-terminal", name: names[place], enabled: true, url: "http://127.0.0.1:" + t.running.port, path: "/openapi.json", key: t.key, auth_type: "bearer"} : null;
+      const changed = conn ? JSON.stringify(mine) !== JSON.stringify(conn) : !!mine;
+      if(conn) list.push(conn);
+      if(changed){ const w = owCall({port: a.port, method: "POST", path, token: a.token, body: {[name]: list}}); if(w.status !== 200) throw "Open WebUI refused the machines (" + w.status + ")."; }
+      t.added = !!a.on; t.addedPort = a.on ? t.running.port : null; t.addedIn = a.on ? place : null;
+      return {on: !!a.on, changed, name: names[place], port: a.on ? t.running.port : null};
     },
     // Presets files: st.presetFiles is the Downloads folder.
     presets_save: a => {

@@ -304,6 +304,7 @@ pub fn run() {
         .setup(|app| {
             crate::ghapp::relay_start(app.handle().clone());
             crate::drawing::watch(app.handle().clone());
+            crate::terminal::autostart(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -381,6 +382,12 @@ pub fn run() {
             crate::search::search_check,
             crate::search::webui_search,
             crate::drawing::drawing_report,
+            crate::terminal::terminal_status,
+            crate::terminal::terminal_settings,
+            crate::terminal::terminal_install,
+            crate::terminal::terminal_start,
+            crate::terminal::terminal_stop,
+            crate::terminal::webui_terminal,
             crate::drawing::drawing_set,
             vast::vast_user,
             vast::vast_instances,
@@ -411,6 +418,7 @@ pub fn run() {
         // the window is closed.
         if let RunEvent::Exit = event {
             ssh::kill_all(handle);
+            crate::terminal::stop(handle);
         }
     });
 }

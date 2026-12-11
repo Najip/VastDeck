@@ -32,6 +32,10 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   GPU tuning and rental templates as presets you can edit, copy and reset; the built-in ones come
   with VastDeck and your changes are kept apart from them. The chat presets are applied
   to Open WebUI on this PC, so your work stays on your device.
+- **Terminal for the chat** — Open WebUI's Open Terminal on this PC, in WSL2 or in
+  Windows itself (on Linux and macOS, in your own account). VastDeck installs it, runs
+  it for this PC only with a key of its own, and gives it to the chat when presets are
+  applied. The chat's model can then run commands and work with your files.
 - **Cloud sync** — the same settings on every device through Google Drive (VastDeck's
   own hidden folder there; OneDrive, Dropbox and WebDAV are coming). Keys go too only if
   you turn it on, locked with a sync code that you type or scan on the other device.

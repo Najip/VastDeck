@@ -561,7 +561,7 @@ function psRenderGpu(){
   const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
   note.id = "ps-gpu-note"; box.appendChild(note);
 }
-function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); psOwuiHow(); }
+function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); termLoad(); psOwuiHow(); }
 
 // ---------------------------------------------------------------- save and load presets
 function psIoNote(text, warn){ const n = $("ps-io-note"); n.textContent = text; n.className = "hint" + (warn ? " warn" : ""); }
@@ -638,7 +638,7 @@ async function psApply(){
     const tok = si.body.token, admin = si.body.role === "admin";
     say("Signed in as " + (si.body.name || email) + (admin ? " (admin)." : "."), "good");
     let fails = 0, owIds = [];
-    const step = async (name, fn) => { try{ await fn(); }catch(e){ fails++; say(name + ": " + msg(e) + ".", "err"); } };
+    const step = async (name, fn) => { try{ await fn(); }catch(e){ fails++; say(name + ": " + String(msg(e)).replace(/\.+$/, "") + ".", "err"); } };
     const why = r => r.status + (r.body && r.body.detail ? ": " + String(r.body.detail).slice(0, 120) : "");
 
     // 1. Settings for the whole chat (admins only).
@@ -723,6 +723,22 @@ async function psApply(){
       else say((gh.on ? "GitHub tools: VastDeck has no GitHub sign-in or token (Keys for the chat), so the chat has none" : "GitHub tools off") +
                (r && r.changed ? "; the ones set before were taken out." : "."), "dim");
     });
+
+    // The terminal on this PC (terminal.rs, admins only): the program starts it when it
+    // is not running and adds it to Open WebUI's machines with its key; turned off, it
+    // takes VastDeck's out. Nothing is asked of Open WebUI while it was never added.
+    let ts = null;
+    if(dev() !== "phone") try{ ts = await inv("terminal_status"); }catch(e){}
+    if(ts && (ts.chat || ts.added)){
+      if(!admin){ if(ts.chat) say("Terminal skipped: it needs an admin account.", "dim"); }
+      else await step("Terminal", async () => {
+        if(ts.chat && !ts.running) say("Starting the terminal in " + termWhere(ts) + "…", "step");
+        const r = await inv("webui_terminal", {port, token: tok, on: !!ts.chat});
+        if(ts.chat) say("Terminal “" + r.name + "” added. In a chat, pick it in the chat box's machine menu.", "good");
+        else if(r.changed) say("Terminal off: the one VastDeck added was taken out.", "dim");
+      });
+      termLoad();
+    }
 
     // 4. The chat model: VastDeck's own model entry, based on the model the Deck loads.
     const c = psUsed("chat"), pu = psPromptFor(c), pr = pu.p, want = plan.id;
@@ -939,6 +955,84 @@ async function skCheck(){
   finally{ skRender(); }
 }
 
+// ---------------------------------------------------------------- terminal for the chat
+// Open WebUI's Open Terminal on this PC (terminal.rs): the program installs it, runs it
+// on 127.0.0.1 and keeps its key; on Windows in WSL2 or in Windows itself. The page
+// asks nothing of WSL2 by itself: it shows what the program noted at Set up. Not on a
+// phone.
+let termSt = null, termBusy = false;
+const termDirOk = d => d === "" || d === "~" || (/^~\/[A-Za-z0-9._\/-]{1,200}$/.test(d) && d.slice(2).split("/").every(x => x && x !== "." && x !== ".."));
+const termWhere = s => s.place === "windows" ? "Windows" : s.place === "wsl" ? "WSL2" + (s.distro ? " (" + s.distro + ")" : "") : "your account";
+function termNote(text, warn){ const n = $("term-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
+async function termLoad(){ if(inApp){ try{ termSt = await inv("terminal_status"); }catch(e){} } termRender(); }
+function termRender(){
+  const card = $("ps-term"); if(!card) return;
+  card.hidden = dev() === "phone";
+  const s = termSt, off = !inApp || !s || termBusy;
+  $("term-where-f").hidden = !(s && s.places.length);
+  const how = $("term-how"); how.textContent = "";
+  if(s && s.places.length){
+    if(s.place === "windows") how.append("In Windows its commands run in cmd; the model is told to use ", el("span", "nw", "powershell -Command"), " for PowerShell.");
+    else how.append("In WSL2 it has your Linux distribution's tools, as your Linux user.");
+  }
+  how.hidden = !how.textContent;
+  if(s){
+    $("sel-term-where").value = s.place === "windows" ? "windows" : "wsl";
+    if(document.activeElement !== $("in-term-dir")) $("in-term-dir").value = s.startDir;
+    $("chk-term-chat").checked = s.chat; $("chk-term-auto").checked = s.autostart;
+  }
+  ["sel-term-where", "in-term-dir", "chk-term-chat", "chk-term-auto", "btn-term-setup", "btn-term-start", "btn-term-stop"].forEach(id => $(id).disabled = off);
+  $("txt-term").textContent = !inApp ? "The terminal works inside the VastDeck app." : !s ? "" :
+    s.running ? "Open Terminal" + (s.version ? " " + s.version : "") + " runs in " + termWhere(s) + ", on port " + s.port + "." :
+    s.version ? "Open Terminal " + s.version + " is set up in " + termWhere(s) + ", not running." : "Not set up in " + termWhere(s) + " yet.";
+  $("btn-term-setup").textContent = s && s.version ? "Update" : "Set up";
+  $("btn-term-start").hidden = !s || s.running || !s.version;
+  $("btn-term-stop").hidden = !s || !s.running;
+}
+// The choices, as the program keeps them; `more` replaces some.
+const termArgs = more => Object.assign({place: $("sel-term-where").value, startDir: $("in-term-dir").value.trim(),
+                                        autostart: $("chk-term-auto").checked, chat: $("chk-term-chat").checked}, more || {});
+async function termSave(){
+  if(!inApp || !termSt) return;
+  const a = termArgs();
+  if(!termDirOk(a.startDir)){ termNote("Start in is ~ or a folder in it, like ~/projects.", true); return; }
+  const was = termSt;
+  try{
+    termSt = await inv("terminal_settings", a);
+    termNote(was.running && !termSt.running ? "It stopped, as it ran in " + termWhere({place: was.runningIn}) + ": press Start." :
+             a.startDir !== was.startDir && termSt.running ? "The new folder counts from its next start: press Stop, then Start." :
+             a.chat && !was.chat ? "Press Apply presets to give it to the chat." : "");
+  }catch(e){ termNote(msg(e), true); }
+  termRender();
+}
+async function termRun(kind){
+  if(termBusy || !inApp || !termSt) return;
+  const out = $("term-out"); out.innerHTML = ""; termNote("");
+  const say = (t, cls) => appendLine(out, t, cls), where = termWhere(termSt);
+  termBusy = true; termRender();
+  try{
+    if(kind === "setup"){
+      say((termSt.version ? "Updating" : "Installing") + " Open Terminal in " + where + " with uv (a few minutes the first time)…", "step");
+      const r = await inv("terminal_install");
+      String(r.out || "").split("\n").filter(Boolean).slice(-4).forEach(l => say(l, "dim"));
+      termSt = r.status || termSt;
+      say("Open Terminal " + r.version + " is set up in " + termWhere(termSt) + ".", "good");
+      // Setting it up is asking for it in the chat.
+      if(!termSt.chat) termSt = await inv("terminal_settings", termArgs({chat: true}));
+    }
+    if(kind === "stop"){ termSt = await inv("terminal_stop"); say("Stopped.", "dim"); }
+    else{
+      say("Starting it in " + termWhere(termSt) + "…", "step");
+      termSt = await inv("terminal_start");
+      say("It runs on port " + termSt.port + " of this PC.", "good");
+      const inChat = termSt.added && termSt.addedPort === termSt.port && termSt.addedIn === termSt.place;
+      termNote(inChat ? "The chat on this PC has it: pick it in a chat's machine menu." :
+               "Press Apply presets to give it to the chat" + (!termSt.added ? "." : termSt.addedIn !== termSt.place ? " again: it moved to " + termWhere(termSt) + "." : " again: its port changed."));
+    }
+  }catch(e){ say(msg(e), "err"); }
+  finally{ termBusy = false; await termLoad(); }
+}
+
 // "No Open WebUI on this PC yet?": installing it with uv (no Docker, no WSL) and
 // starting it from its own folder on port 3000, per system. Not on a phone.
 function psOwuiHow(){
@@ -994,4 +1088,9 @@ function psInit(){
   $("btn-sk-check").onclick = skCheck;
   confirmClick($("btn-sk-remove"), "Click again to remove it", skRemove);
   $("btn-sk-get").onclick = () => { const u = SK_GET[skShown]; if(u) inv("open_url", {url: u}).catch(() => window.open(u, "_blank")); };
+  $("btn-term-setup").onclick = () => termRun("setup");
+  $("btn-term-start").onclick = () => termRun("start");
+  $("btn-term-stop").onclick = () => termRun("stop");
+  ["sel-term-where", "in-term-dir", "chk-term-chat", "chk-term-auto"].forEach(id => $(id).addEventListener("change", termSave));
+  $("in-term-dir").addEventListener("keydown", e => { if(e.key === "Enter") $("in-term-dir").blur(); });
 }

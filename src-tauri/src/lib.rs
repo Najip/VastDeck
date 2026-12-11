@@ -21,6 +21,8 @@ mod cloudflared;
 mod desktop;
 #[cfg(feature = "desktop")]
 mod drawing;
+#[cfg(feature = "desktop")]
+mod terminal;
 mod basics;
 mod ghapp;
 mod github;

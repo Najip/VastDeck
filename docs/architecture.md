@@ -429,6 +429,74 @@ are named; `github-authentication-token-expiration`), then GitHub's MCP server
 headers, and reports how many tools it offers. The token is in backups and keys sync
 (`githubToken`, locked) and nowhere else.
 
+**Terminal for the chat** (`terminal.rs`, desktop only): Open WebUI's Open Terminal
+(the `open-terminal` package, a FastAPI server), run by VastDeck where the person's
+tools are. On Windows `terminal.where` in settings.json picks the place:
+
+- `wsl` (the default) runs scripts through `wsl.exe -e bash -lc` in the default
+  distribution.
+- `windows` runs `open-terminal.exe` itself.
+
+On Linux and macOS it runs through `bash -lc` in the person's own account.
+
+**Set up** (`terminal_install`) runs `uv tool install --upgrade --python 3.12
+open-terminal`, after Astral's uv installer when uv is missing. In Windows this is a
+PowerShell script sent with `-EncodedCommand` (UTF-16 in base64, so no quoting changes
+it), and uv runs through `cmd /c ... 2>&1`: when Windows PowerShell's own output goes to
+a pipe, it wraps what a program writes to stderr as errors. The version found, and
+WSL2's distribution, are noted in settings.json. `terminal_status` answers from those
+notes alone: asking WSL2 would start its virtual machine for someone who never uses
+the terminal.
+
+**Running it** (`terminal_start`): the key (`vdt_` and 48 hex digits) is made once and
+kept in settings.json (`terminal.key`). It never reaches the page or a command line:
+
+- In WSL2 and on Linux it is written over stdin to `~/.config/vastdeck/open-terminal.key`
+  with umask 077.
+- In Windows it is written to the same path in the profile, which only that user can
+  read.
+
+Open Terminal reads it through `OPEN_TERMINAL_API_KEY_FILE`. It runs with:
+
+- `--host 127.0.0.1`, on the first free port of 47218 to 47228 (the last one used first),
+  and `--cors-allowed-origins` set to its own address. Web pages are not let in; Open
+  WebUI's server makes every request, and relays the chat's terminal too.
+- `OPEN_TERMINAL_ENABLE_DESKTOP` and `_BROWSER` off, and `OPEN_TERMINAL_START_DIR` from
+  **Start in** (`~` or a path below it, checked on both sides).
+- Its home as its folder: wsl.exe would start in VastDeck's own folder, under /mnt/c.
+
+Open Terminal reads commands with `COMSPEC /s /c` in Windows (cmd.exe), so
+`OPEN_TERMINAL_EXECUTE_DESCRIPTION` tells the model to use `powershell -NoProfile
+-Command` for PowerShell, and `USER` is set from `USERNAME`. VastDeck polls `/health`
+for up to 90 seconds. What the server prints goes to the diagnostic log, with the key
+taken out.
+
+**Stopping it** (`terminal_stop`, and on quitting):
+
+- In WSL2 and on Linux: the shell notes its process id in
+  `~/.config/vastdeck/open-terminal.pid` before it `exec`s Open Terminal. Stopping sends
+  that process a TERM when `ps` still shows it is Open Terminal; ending wsl.exe alone
+  would leave it running.
+- In Windows: `taskkill /T /F` ends the launcher, its Python and the shells. A pid file
+  (`open-terminal-win.pid`, checked with `tasklist`) ends one that a closed VastDeck left.
+
+Each start ends a server an earlier VastDeck left. **Start it with VastDeck** starts it
+in the background from `setup`.
+
+**Apply's terminal step** (`webui_terminal`, admins only) runs when the terminal is
+turned on, or was added before. It reads `GET /api/v1/configs/machines` (Open WebUI 0.13
+and later); 0.12 called them terminal servers, `/api/v1/configs/terminal_servers` with
+`TERMINAL_SERVER_CONNECTIONS`. Then:
+
+- It removes the entry with id `vastdeck-terminal`. When the terminal is on, it starts
+  the terminal if it is not running, and adds the entry back with `url`
+  `http://127.0.0.1:<port>`, `path` `/openapi.json`, `auth_type` `bearer` and the key.
+  The entry has no `access_grants`, so only admins can use it.
+- It posts the whole list back only when it changed. Open WebUI keeps its managed
+  (SSH, this computer) machines whatever is posted.
+- It notes whether the terminal was added, with which port and from where, so the page
+  can say when Apply is needed again.
+
 The system prompt is chosen for the model's kind: an uncensored model (one found with
 the Abliterated switch, or whose names say abliterated, uncensored and the like) gets
 the chat preset's prompt for uncensored models when it names one. Its placeholders

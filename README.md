@@ -160,8 +160,8 @@ delete and reset:
 
 The built-in presets come with VastDeck ([catalog.json](catalog.json)). Your changes to
 them are kept apart, so an update never overwrites them, and **Reset to default**
-forgets them. **Apply presets** sends the chat model, chat settings, GitHub tools and
-memories in use to an Open WebUI running on this PC (for example at
+forgets them. **Apply presets** sends the chat model, chat settings, GitHub tools, the
+terminal and memories in use to an Open WebUI running on this PC (for example at
 `http://localhost:8080`), never to the rented machine. It signs in with your Open WebUI
 email and password; the password is used once and never saved. Memories already there
 are not added twice.
@@ -193,6 +193,26 @@ settings preset uses that engine, Apply presets puts the key into Open WebUI's w
 search settings from VastDeck itself (the page never holds it), since Open WebUI does
 the searching. Google PSE is not offered: Google ends its Custom Search JSON API on
 1 January 2027. Search keys are in backups and keys sync, locked.
+
+**Terminal for the chat** lets the chat's model run commands and work with files on
+this PC, through Open WebUI's [Open Terminal](https://docs.openwebui.com/features/open-terminal/).
+On Windows, choose where it runs:
+
+- **WSL2**: your Linux distribution, with its tools, as your Linux user.
+- **Windows**: Windows itself. Open Terminal runs its commands in cmd there, and the
+  model is told to use `powershell -Command` for PowerShell.
+
+On Linux and macOS it runs in your own account. **Set up** installs it with uv, and uv
+too if it is missing, then starts it. **Start in** is the folder it starts in, `~` or a
+folder in it, like `~/projects`. **Start it with VastDeck** starts it whenever VastDeck
+opens.
+
+It listens on this PC only (127.0.0.1, port 47218) and asks for a key that VastDeck
+makes and keeps. Apply presets adds it to Open WebUI as a machine, with that key, and
+only Open WebUI's admin accounts can use it. In a chat, pick it in the chat box's
+machine menu. The model then works as your user there: it can read, change and delete
+what you can, so a start folder sets only where it begins. Turned off, the next Apply
+takes it out of Open WebUI.
 
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed

@@ -355,7 +355,7 @@
       <div class="col">
         <section class="card" id="ps-apply">
           <h2>Apply to the chat on this PC</h2>
-          <p class="hint top">Sends the chat model, chat settings, GitHub tools and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
+          <p class="hint top">Sends the chat model, chat settings, GitHub tools, the terminal and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
           <div class="psgrid three">
             <div class="psf"><label class="lbl" for="ps-ow-port">Port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="3000" /></div>
             <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
@@ -412,6 +412,22 @@
           <div class="btns"><button class="btn sm" id="btn-sk-check" disabled>Check</button><button class="btn sm" id="btn-sk-remove" disabled>Remove</button>
             <button class="btn sm" id="btn-sk-get">Get a key</button></div>
           <p class="hint" id="sk-note"></p>
+        </section>
+        <section class="card" id="ps-term">
+          <h2>Terminal for the chat</h2>
+          <p class="hint top">Open WebUI's Open Terminal: the chat's model runs commands and works with files on this PC, as your user there, so it can change and delete what you can. VastDeck installs it, runs it for this PC only and keeps its key. Only Open WebUI's admin accounts can use it.</p>
+          <div class="psgrid">
+            <div class="psf" id="term-where-f"><label class="lbl" for="sel-term-where">Runs in</label>
+              <select id="sel-term-where"><option value="wsl">WSL2</option><option value="windows">Windows</option></select></div>
+            <div class="psf"><label class="lbl" for="in-term-dir">Start in</label><input type="text" id="in-term-dir" placeholder="~ (home)" autocomplete="off" spellcheck="false" /></div>
+          </div>
+          <p class="hint" id="term-how"></p>
+          <p class="hint" id="txt-term"></p>
+          <div class="btns"><button class="btn sm" id="btn-term-setup">Set up</button><button class="btn sm" id="btn-term-start" hidden>Start</button><button class="btn sm" id="btn-term-stop" hidden>Stop</button></div>
+          <label class="chk"><input type="checkbox" id="chk-term-chat" /> Give it to the chat when applying</label>
+          <label class="chk"><input type="checkbox" id="chk-term-auto" /> Start it with VastDeck</label>
+          <div class="out ps-out" id="term-out"></div>
+          <p class="hint" id="term-note"></p>
         </section>
         <section class="card ps" id="ps-gpu"></section>
         <section class="card ps" id="ps-rental"></section>
