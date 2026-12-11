@@ -33,6 +33,18 @@ on:
         description: "Tag (e.g. v1.0.0; blank = auto)"
         type: string
         default: ""
+      build:
+        description: "What to build (pre and release always build everything)"
+        type: choice
+        default: everything
+        options:
+          - everything
+          - "test set: Windows x64 portable + Android module"
+          - "Windows x64 portable only (Lite + Full)"
+          - "Windows only (x64 + arm64, with installer)"
+          - "macOS only (universal)"
+          - "macOS only (Apple silicon)"
+          - "Android module only"
 
 permissions:
   contents: write
@@ -51,6 +63,8 @@ jobs:
       arches: ${{ steps.m.outputs.arches }}
       macos: ${{ steps.m.outputs.macos }}
       installer: ${{ steps.m.outputs.installer }}
+      windows: ${{ steps.m.outputs.windows }}
+      android: ${{ steps.m.outputs.android }}
       skip: ${{ steps.docs.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
@@ -114,18 +128,29 @@ jobs:
           else
             MODE=ci; TAG="${BASE_VER}-canary-${SHORT_SHA}"
           fi
-          # Everyday pushes and pull requests build the test set: Windows x64 Lite
-          # and Full, both portable only (no installer), and the Android module
-          # (arm64). No macOS: its runners queue the longest and cost the most, and
-          # nobody tests on a Mac for now (MACOS=arm64 here brings an Apple silicon
-          # test build back). Windows arm64, the Full installer and the universal
-          # macOS app are built for pre-releases, releases and manually started
-          # runs (Run workflow, as is).
-          if [[ "$MODE" == "ci" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
-            ARCHES='["x64"]'; MACOS=none; INSTALLER=false
-          else
-            ARCHES='["x64","arm64"]'; MACOS=universal; INSTALLER=true
+          # What is built. Pull requests and everyday pushes build the test set:
+          # Windows x64 Lite and Full, both portable only (no installer), and the
+          # Android module (arm64). No macOS there: its runners queue the longest
+          # and cost the most. A manually started run (Run workflow) builds
+          # everything as it comes (Windows x64 and arm64 with the Full installer,
+          # the universal macOS app, the Android module), or what its "build"
+          # choice says. Pre-releases and releases always build everything.
+          ARCHES='["x64","arm64"]'; MACOS=universal; INSTALLER=true; WINDOWS=true; ANDROID=true
+          WHAT=everything
+          if [[ "$MODE" == "ci" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then WHAT="${{ github.event.inputs.build }}"; else WHAT="test set"; fi
           fi
+          case "$WHAT" in
+            "test set"*)                ARCHES='["x64"]'; MACOS=none; INSTALLER=false ;;
+            "Windows x64 portable"*)    ARCHES='["x64"]'; MACOS=none; INSTALLER=false; ANDROID=false ;;
+            "Windows only"*)            MACOS=none; ANDROID=false ;;
+            "macOS only (universal)")   WINDOWS=false; ANDROID=false ;;
+            "macOS only (Apple"*)       MACOS=arm64; WINDOWS=false; ANDROID=false ;;
+            "Android module only")      WINDOWS=false; MACOS=none ;;
+          esac
+          echo "Building: $WHAT (windows=$WINDOWS $ARCHES installer=$INSTALLER, macos=$MACOS, android=$ANDROID)"
+          echo "windows=$WINDOWS" >> "$GITHUB_OUTPUT"
+          echo "android=$ANDROID" >> "$GITHUB_OUTPUT"
           echo "arches=$ARCHES" >> "$GITHUB_OUTPUT"
           echo "macos=$MACOS"   >> "$GITHUB_OUTPUT"
           echo "installer=$INSTALLER" >> "$GITHUB_OUTPUT"
@@ -140,7 +165,7 @@ jobs:
   # builds make the portable exe of each and skip the installer.
   build-windows:
     needs: [meta]
-    if: needs.meta.outputs.skip != 'true'
+    if: needs.meta.outputs.skip != 'true' && needs.meta.outputs.windows == 'true'
     concurrency:
       group: build-windows-${{ github.ref }}-${{ matrix.edition }}-${{ matrix.arch }}
       cancel-in-progress: ${{ github.ref_type != 'tag' }}
@@ -337,7 +362,7 @@ jobs:
   # changes, so an everyday build only compiles VastDeck itself.
   build-android:
     needs: [meta]
-    if: needs.meta.outputs.skip != 'true'
+    if: needs.meta.outputs.skip != 'true' && needs.meta.outputs.android == 'true'
     concurrency:
       group: build-android-${{ github.ref }}
       cancel-in-progress: ${{ github.ref_type != 'tag' }}
