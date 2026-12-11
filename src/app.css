@@ -73,6 +73,8 @@ input:focus{outline:1px solid var(--accent)}
 .offer:last-child{border-bottom:0}
 .offer .grow{flex:1;min-width:0}
 .offer b{font-variant-numeric:tabular-nums}
+/* Badges on an offer: Best match, Interruptible, a reserved discount, Secure Cloud, Unverified. */
+.pill{display:inline-block;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:2px 7px;font-size:12px;font-weight:500;color:var(--accent2);margin-left:6px}
 .offer small{display:block;color:var(--muted);margin-top:2px}
 /* Several buttons on one row (the other instances in card 5): they wrap together. */
 .offer .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none;max-width:60%}
