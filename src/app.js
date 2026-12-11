@@ -116,10 +116,30 @@ if(!MODEL_SORTS.some(x => x[0] === pick.sort)) pick.sort = "downloads";
 // the values a large model download wants: a dependable host with fast internet.
 // `more` holds the "More filters", by the names the offer search takes (0, "" or
 // absent: any).
-const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price", more:{}};
+const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price", more:{},
+              rent:"ondemand", bid:10, term:1};
 const opt = Object.assign({}, OPT0, store.get("vd.opt", {}));
 opt.more = Object.assign({}, opt.more && typeof opt.more === "object" ? opt.more : {});
 const moreCount = () => Object.keys(opt.more).filter(k => opt.more[k]).length;
+// How the machine is rented (Options): on demand, interruptible with a bid (`bid`: the
+// percent over the lowest bid that wins now), or reserved: rented on demand, then
+// prepaid for `term` months at the host's discount (vast.rs and util.rs work out the
+// price of each offer for it).
+const RENTS = ["ondemand", "bid", "reserved"], TERMS = [1, 3, 6];
+if(!RENTS.includes(opt.rent)) opt.rent = "ondemand";
+if(!TERMS.includes(opt.term)) opt.term = 1;
+const monthsText = n => n + " month" + (n === 1 ? "" : "s");
+const RENT_TEXT = {
+  bid: "Interruptible: you bid for the machine, which costs less, but Vast pauses the instance when someone bids more or rents it on demand. " +
+       "It starts again by itself when your bid is the highest, with its disk kept. A higher bid is paused less often.",
+  reserved: m => "Reserved: VastDeck rents on demand, then prepays " + monthsText(m) + " to the instance for the host's discount (the price shown is VastDeck's estimate; Vast works out the real one). " +
+       "The prepaid credit stays with that instance: destroying it early takes back the discount plus a 5% fee, and stopping it frees its GPU for others. Only machines that give a discount and stay listed that long are shown."};
+const rentalWant = () => opt.rent === "bid" ? " Interruptible, bidding " + (opt.bid ? opt.bid + "% over the lowest bid" : "the lowest bid that wins") + "."
+  : opt.rent === "reserved" ? " Reserved for " + monthsText(opt.term) + "." : "";
+// Instances VastDeck reserved (prepaid), by id: what was paid and what Vast gave for it.
+const reservedAll = () => { const m = store.get("vd.reserved", {}); return m && typeof m === "object" ? m : {}; };
+const reservedOf = id => id ? reservedAll()[id] || null : null;
+function reservedSet(id, r){ const m = reservedAll(); if(r) m[id] = Object.assign({at: Math.floor(Date.now() / 1000)}, r); else delete m[id]; store.set("vd.reserved", m); }
 
 // Filters set with a slider or typed into their box, like Vast's own search; the
 // ones Vast asks to type (CUDA, driver, Ubuntu) get a slider too. Wide ranges slide
@@ -326,6 +346,10 @@ function render(){
   $("o-build").disabled = !twoBuilds; $("o-build").value = twoBuilds ? opt.build : "auto";
   $("o-build").options[0].textContent = twoBuilds ? "Auto (" + plan.build + ")" : (plan.build || "as chosen");
   $("o-region").value = opt.region; $("o-sort").value = opt.sort; $("o-dc").checked = !!opt.dc;
+  $("o-rent").value = opt.rent; $("o-bid").value = String(opt.bid); $("o-term").value = String(opt.term);
+  $("o-bid-w").hidden = opt.rent !== "bid"; $("o-term-w").hidden = opt.rent !== "reserved";
+  $("txt-rent").hidden = opt.rent === "ondemand";
+  $("txt-rent").textContent = opt.rent === "bid" ? RENT_TEXT.bid : opt.rent === "reserved" ? RENT_TEXT.reserved(opt.term) : "";
 
   // Summary line and the "does it fit" warning.
   const sum = $("sum"); sum.innerHTML = "";
@@ -348,7 +372,7 @@ function render(){
   if(opt.region !== "any" && REGIONS[opt.region]) f.push(REGIONS[opt.region].name);
   if(opt.dc) f.push("Secure Cloud only");
   if(moreCount()) f.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
-  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalLabel();
+  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalWant() + rentalLabel();
 
   if(gpuView === "rank" && !$("gpu-results").hidden) renderGpuRank();
 }
@@ -891,7 +915,7 @@ async function useGpus(){
 }
 
 // ---------------------------------------------------------------- Deck: instance state
-const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"", label:"",
+const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"", label:"", bid:false,
                sshOk:"", chatFound:true, liveChat:0, liveApi:0, shared:false, lanIp:"", wantTunnel:false};
 const conn = Object.assign({}, CONN0, {ollamaPort:11434, chatPort:8080, localChat:8080}, store.get("vd.conn", {}));
 conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
@@ -918,6 +942,7 @@ function applyInstance(i){
   if(i.start != null) conn.start = i.start;
   if(i.gpu) conn.gpu = i.gpu;
   if(i.label != null) conn.label = i.label;
+  if(i.bid) conn.bid = true;
   conn.addrs = Array.isArray(i.addrs) ? i.addrs : [];
   if(conn.addrs.length && !conn.addrs.some(a => a.host === conn.host && a.port === conn.port)){
     conn.host = conn.addrs[0].host; conn.port = conn.addrs[0].port; conn.sshOk = "";
@@ -940,7 +965,7 @@ const idsText = list => { const t = list.map(i => "#" + i.id); return t.length >
 // stays listed, and counted while it bills, until Vast's list is read again.
 function keepInAccount(){
   if(!conn.id) return;
-  const e = {id: conn.id, status: conn.status, intended: conn.intended, msg: conn.msg, dph: conn.dph, start: conn.start, gpu: conn.gpu, label: conn.label, addrs: conn.addrs.slice()};
+  const e = {id: conn.id, status: conn.status, intended: conn.intended, msg: conn.msg, dph: conn.dph, start: conn.start, gpu: conn.gpu, label: conn.label, bid: !!conn.bid, addrs: conn.addrs.slice()};
   const k = account.findIndex(i => i.id === conn.id);
   if(k >= 0) account[k] = Object.assign({}, account[k], e); else account.push(e);
 }
@@ -976,6 +1001,9 @@ function renderConn(){
   const addr = conn.host ? conn.host + ":" + conn.port : "";
   $("i-addr").textContent = addr ? addr + (a ? (a.kind === "direct" ? " (direct)" : " (Vast relay)") : "") : "—";
   let cost = conn.dph ? "$" + Number(conn.dph).toFixed(3) + "/hr" : "—";
+  const rv = reservedOf(conn.id);
+  if(conn.id && conn.bid) cost += " · interruptible";
+  else if(rv) cost += " · reserved" + (rv.off != null ? " at " + (Math.round(rv.off * 1000) / 10) + "% off" : "");
   if(conn.dph && conn.start && conn.status === "running"){ const age = fmtAge(conn.start); if(age) cost += " · created " + age + " ago"; }
   $("i-cost").textContent = cost;
   // The credit runs down for every instance that bills, not only this one.
@@ -1413,8 +1441,9 @@ function renderAccount(){
   others.forEach(i => {
     const off = stoppedOf(i), row = el("div", "offer"), info = el("div", "grow"), acts = el("div", "acts");
     info.appendChild(el("b", null, "#" + i.id + (i.gpu ? " · " + i.gpu : "")));
+    const rv = reservedOf(i.id);
     info.appendChild(el("small", null, [i.status || "starting", i.dph ? "$" + Number(i.dph).toFixed(3) + "/hr" + (off ? "" : ", billing") : "",
-      i.label ? "label: " + i.label : ""].filter(Boolean).join(" · ")));
+      i.bid ? "interruptible" : rv ? "reserved" : "", i.label ? "label: " + i.label : ""].filter(Boolean).join(" · ")));
     const btn = (text, cls) => { const b = el("button", "btn sm" + (cls ? " " + cls : ""), text); b.type = "button"; acts.appendChild(b); return b; };
     btn("Use").onclick = () => guarded("Switch instance", async () => {
       const prev = billing() ? conn.id : null;
@@ -1422,8 +1451,8 @@ function renderAccount(){
       act("Now following instance #" + i.id + "." + (prev ? " Instance #" + prev + " keeps running and billing; it is listed under Also on your Vast account." : ""), "good");
     });
     const st = btn(off ? "Start" : "Stop"), del = btn("Destroy", "danger");
-    confirmClick(st, off ? "Click again: billing resumes" : "Click again to stop", () => onOther(st, off ? "Start" : "Stop", () => setOther(i, off ? "running" : "stopped")));
-    confirmClick(del, "Click again: deletes it", () => onOther(del, "Destroy", () => destroyOther(i)));
+    confirmClick(st, off ? "Click again: billing resumes" : rv ? "Click again: frees its GPU" : "Click again to stop", () => onOther(st, off ? "Start" : "Stop", () => setOther(i, off ? "running" : "stopped")));
+    confirmClick(del, rv ? "Click again: fee for ending early" : "Click again: deletes it", () => onOther(del, "Destroy", () => destroyOther(i)));
     row.appendChild(info); row.appendChild(acts); box.appendChild(row);
   });
   updateGuard();
@@ -1469,6 +1498,8 @@ async function syncAccount(opts){
       act("Found instance #" + pickOne.id + " that VastDeck rented earlier (" + (pickOne.status || "starting") + "). Following it.", "step");
     }
   }
+  const here = new Set(account.map(i => String(i.id)).concat(conn.id ? [String(conn.id)] : []));
+  Object.keys(reservedAll()).forEach(k => { if(!here.has(k)) reservedSet(k, null); });
   saveConn(); renderAccount();
   return account;
 }
@@ -1518,7 +1549,8 @@ function clearOffers(){ $("offers").innerHTML = ""; $("txt-offers").hidden = tru
 function offerFilter(p, relaxed){
   const f = {gpuNames: p.g.vast, numGpus: p.n, disk: p.disk, maxDph: opt.maxDph > 0 ? Number(opt.maxDph) : null,
              minDown: relaxed ? 0 : Number(opt.minDown) || 0, minReliability: relaxed ? 0 : Number(opt.minRel) || 0,
-             countries: (REGIONS[opt.region] || REGIONS.any).codes, datacenter: !!opt.dc, direct: !relaxed, sort: opt.sort};
+             countries: (REGIONS[opt.region] || REGIONS.any).codes, datacenter: !!opt.dc, direct: !relaxed, sort: opt.sort,
+             rent: opt.rent, bid: opt.bid, term: opt.term};
   Object.keys(opt.more).forEach(k => { if(opt.more[k]) f[k] = opt.more[k]; });
   return f;
 }
@@ -1526,22 +1558,31 @@ function renderOffers(list, relaxed, p){
   const box = $("offers"); box.innerHTML = "";
   list.forEach((o, n) => {
     const row = el("div", "offer"), info = el("div", "grow");
-    const b = el("b", null, (o.num_gpus > 1 ? o.num_gpus + "× " : "") + (o.gpu_name || "GPU") + " · $" + Number(o.dph_total || 0).toFixed(3) + "/hr");
+    // What is billed per hour with the rental type chosen (a bid, or the reserved price).
+    const kind = o.rent || "ondemand", pay = Number(o.rent_dph != null ? o.rent_dph : o.dph_total || 0);
+    const b = el("b", null, (o.num_gpus > 1 ? o.num_gpus + "× " : "") + (o.gpu_name || "GPU") + " · " +
+      (kind === "bid" ? "bid $" + pay.toFixed(3) + "/hr" : "$" + pay.toFixed(3) + "/hr" + (kind === "reserved" ? " reserved" : "")));
     if(n === 0 && !relaxed && opt.sort === "price") b.appendChild(el("span", "pill", "Best match"));
+    if(kind === "bid") b.appendChild(el("span", "pill", "Interruptible"));
+    if(kind === "reserved") b.appendChild(el("span", "pill", "about " + Math.round(o.off * 100) + "% off"));
     if(o.datacenter) b.appendChild(el("span", "pill", "Secure Cloud"));
     if(o.verification === "unverified") b.appendChild(el("span", "pill", "Unverified"));
     // Rough time to download the model at the host's speed (with a third added for
     // overhead), and what the host charges for that much data.
     const mins = o.inet_down > 0 ? Math.max(1, Math.round(p.need * 8000 / o.inet_down / 60 * 1.3)) : 0;
     const dl = o.down_cost > 0 ? p.need * o.down_cost : 0;
-    const sm = el("small", null, [o.geolocation,
+    const sm = el("small", null, [
+      kind === "bid" ? "lowest bid now $" + Number(o.dph_total || 0).toFixed(3) + "/hr" : "",
+      kind === "reserved" ? "on demand $" + Number(o.ondemand_dph || 0).toFixed(3) + "/hr, prepay about $" + Number(o.prepay || 0).toFixed(2) + " for " + monthsText(o.months) : "",
+      o.geolocation,
       o.inet_down ? Math.round(o.inet_down) + " Mbps down" + (mins ? " (model in about " + mins + " min" + (dl >= 0.1 ? ", $" + dl.toFixed(2) + " for the data" : "") + ")" : "") : "",
       o.reliability ? "reliability " + (o.reliability * 100).toFixed(1) + "%" : "",
       o.dlperf ? "DLPerf " + Math.round(o.dlperf) + (o.dlperf_per_dph ? " (" + Math.round(o.dlperf_per_dph) + " per $/hr)" : "") : "",
       o.vram_gb ? (o.vram_gb * (o.num_gpus || 1)) + " GB GPU memory" : ""].filter(Boolean).join(" · "));
     info.appendChild(b); info.appendChild(sm);
     const btn = el("button", "btn sm", "Rent"); btn.type = "button";
-    confirmClick(btn, "Click again: billing starts", () => guarded("Renting", () => rentAndLaunch(o)));
+    confirmClick(btn, kind === "bid" ? "Click again: bid $" + pay.toFixed(3) + "/hr" : kind === "reserved" ? "Click again: prepays $" + Number(o.prepay).toFixed(2) : "Click again: billing starts",
+      () => guarded("Renting", () => rentAndLaunch(o)));
     row.appendChild(info); row.appendChild(btn); box.appendChild(row);
   });
 }
@@ -1568,6 +1609,7 @@ async function findOffers(){
     n.textContent = defaults && !(opt.maxDph > 0) && opt.region === "any" && !opt.dc && !moreCount()
       ? "No matching offers right now. Try another GPU above, or rent in the Vast console and paste the SSH line below."
       : "No offers match these options right now. Loosen them (price, region, download speed, reliability" + (moreCount() ? " or More filters" : "") + ") and search again.";
+    if(opt.rent === "reserved") n.textContent += " Few machines give a reserved discount for " + monthsText(opt.term) + ": a shorter time, or On-demand, finds more.";
     act("No offers found.", "err"); return;
   }
   offerPlan = p; renderOffers(offers, relaxed, p);
@@ -1594,6 +1636,12 @@ async function attachKey(){
 async function rentAndLaunch(offer){
   const p = offerPlan;
   if(!p) throw "Your model, GPU or options changed. Press Find offers again.";
+  const kind = offer.rent || "ondemand";
+  if(kind === "reserved"){
+    const c = await refreshCredit();
+    if(c != null && c < offer.prepay) throw "Your Vast credit ($" + c.toFixed(2) + ") does not cover the prepayment for " + monthsText(offer.months) +
+      " (about $" + Number(offer.prepay).toFixed(2) + "). Add credit in the Vast console (Billing), choose a shorter time, or rent on demand.";
+  }
   const pk = await ensurePc();
   act("Adding this " + dev() + "'s public key to your Vast account…", "step");
   await inv("vast_add_key", {pubkey: pk});
@@ -1601,13 +1649,15 @@ async function rentAndLaunch(offer){
   // The instances there now: if Vast's answer below gets lost, the new one is the one not among them.
   try{ account = (await inv("vast_instances")) || account; }catch(e){}
   checkCancel();
-  act("Renting " + (offer.num_gpus > 1 ? offer.num_gpus + "× " : "") + (offer.gpu_name || "the GPU") + " at $" + Number(offer.dph_total || 0).toFixed(3) + "/hr…", "step");
+  const what = (offer.num_gpus > 1 ? offer.num_gpus + "× " : "") + (offer.gpu_name || "the GPU");
+  act(kind === "bid" ? "Renting " + what + " with a bid of $" + Number(offer.bid).toFixed(3) + "/hr (interruptible)…"
+    : "Renting " + what + " at $" + Number(offer.dph_total || 0).toFixed(3) + "/hr" + (kind === "reserved" ? " on demand, to reserve it for " + monthsText(offer.months) : "") + "…", "step");
   let id = null;
   try{
     id = await inv("vast_create", {
       // The image and the model server's settings come from the rental template in use.
       offerId: offer.id, disk: p.disk, image: rentalImage(), onstart: onstartScript(), label: CAT.label,
-      env: rentalEnv(p)
+      env: rentalEnv(p), price: kind === "bid" ? Number(offer.bid) : null
     });
   }catch(e){
     // The answer can get lost on a bad connection even though Vast did rent the
@@ -1624,13 +1674,34 @@ async function rentAndLaunch(offer){
   const prev = conn.id ? {id: conn.id, bills: billing()} : null;
   keepInAccount();
   try{ await inv("tunnel_stop"); }catch(e){}
-  Object.assign(conn, CONN0, {id, addrs:[], status:"created", intended:"running", dph: offer.dph_total, gpu: offer.gpu_name || "", label: CAT.label, ollamaPort:11434, chatPort:8080});
+  Object.assign(conn, CONN0, {id, addrs:[], status:"created", intended:"running", dph: kind === "bid" ? Number(offer.bid) : offer.dph_total, gpu: offer.gpu_name || "",
+    label: CAT.label, bid: kind === "bid", ollamaPort:11434, chatPort:8080});
   saveConn(); clearOffers(); renderAccount();
   act("Instance #" + id + " created. Waiting for it to start (this usually takes a few minutes)…", "good");
   if(prev) act("Instance #" + prev.id + (prev.bills ? " keeps running and billing" : " stays on your account") + ". It is listed under Also on your Vast account, with Use to switch back to it.", "dim");
+  if(kind === "reserved") await reserveInstance(id, offer);
   await waitRunning({});
   await attachKey();
   await launchChain(p);
+}
+// Prepays the reserved term to a new instance: the amount confirmed on the Rent
+// button, sent once. When it does not go through, the instance stays on demand.
+async function reserveInstance(id, offer){
+  const amount = Number(offer.prepay);
+  act("Prepaying $" + amount.toFixed(2) + " to instance #" + id + " for about " + monthsText(offer.months) + " at the host's discount…", "step");
+  try{
+    const r = await inv("vast_prepay", {id, amount}) || {};
+    const months = r.months != null ? Number(r.months) : null, off = r.discount != null ? Number(r.discount) : null;
+    reservedSet(id, {paid: amount, months, off});
+    act("Instance #" + id + " is reserved: $" + amount.toFixed(2) + " prepaid" + (months != null ? ", for " + months.toFixed(2) + " months" : "") +
+      (off != null ? " at " + (Math.round(off * 1000) / 10) + "% off" : "") + " (Vast's figures).", "good");
+    renderConn();
+  }catch(e){
+    const m = msg(e);
+    if(/^Could not reach/.test(m)) act("VastDeck could not tell whether the prepayment to instance #" + id + " went through (" + m + "). Check the instance on vast.ai before trying again: it may be reserved already.", "err");
+    else act("The prepayment did not go through (" + m + "). Instance #" + id + " runs on demand at $" + Number(offer.dph_total || 0).toFixed(3) +
+      "/hr: reserve it later with the discount badge on vast.ai's Instances page, or destroy it.", "err");
+  }
 }
 // Waits until Vast reports the instance as running with an SSH address.
 // `resume`: the instance was stopped and is being started again.
@@ -1638,6 +1709,8 @@ async function rentAndLaunch(offer){
 // stopped instance only starts when its GPU is free (Vast: "scheduling" for more
 // than 30 seconds means the GPU is taken), so it gets 10 minutes to get past that.
 const RENT_MIN = 25, RESUME_MIN = 10;
+// An interruptible instance waits while others bid more.
+const bidHint = () => conn.bid ? " It is interruptible: while others bid more it waits, so a higher bid (Options) or On-demand starts sooner." : "";
 const clock = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 async function waitRunning(opts){
   const t0 = Date.now(), limit = RENT_MIN * 60000, gpuLimit = RESUME_MIN * 60000;
@@ -1671,7 +1744,7 @@ async function waitRunning(opts){
     }else errSeen = 0;
     if(st === "offline") throw "The machine went offline. Destroy the instance and try another offer.";
     const waited = Date.now() - t0, gpuWait = !["loading", "running"].includes(st);
-    if(!opts.resume && st === "exited" && waited > 180000) throw "The instance has shown 'exited' for 3 minutes instead of starting. Destroy it and try another offer (or press Provision & launch to keep waiting).";
+    if(!opts.resume && st === "exited" && waited > 180000) throw "The instance has shown 'exited' for 3 minutes instead of starting." + bidHint() + " Destroy it and try another offer (or press Provision & launch to keep waiting).";
     if(opts.resume && gpuWait){
       if(waited > 60000 && !told){ told = true;
         act("Still waiting for its GPU. A stopped instance starts again only when its GPU is free, and someone else may be renting it now. VastDeck waits " + RESUME_MIN + " minutes in all; Cancel stops waiting.", "dim"); }
@@ -1681,7 +1754,7 @@ async function waitRunning(opts){
     tick("status " + (st || "unknown"));
     await nap(8000);
   }
-  throw "The instance was not ready after " + RENT_MIN + " minutes. Check it in the Vast console.";
+  throw "The instance was not ready after " + RENT_MIN + " minutes." + bidHint() + " Check it in the Vast console.";
 }
 // Finds an SSH address that works: the direct one first, Vast's relay as a fallback.
 async function waitSsh(){
@@ -2006,7 +2079,7 @@ async function destroyInstance(){
   const id = conn.id;
   conn.wantTunnel = false; await inv("tunnel_stop");
   await inv("vast_destroy", {id});
-  account = account.filter(i => i.id !== id);
+  account = account.filter(i => i.id !== id); reservedSet(id, null);
   clearConn(); renderAccount(); pollTunnel();
   const left = othersBilling();
   act("Instance #" + id + " destroyed. Its billing has stopped." + (left.length ? " Still billing: " + idsText(left) + "." : ""), "good");
@@ -2028,7 +2101,7 @@ async function setOther(i, state){
 }
 async function destroyOther(i){
   await inv("vast_destroy", {id: i.id});
-  account = account.filter(x => x.id !== i.id); renderAccount(); renderConn();
+  account = account.filter(x => x.id !== i.id); reservedSet(i.id, null); renderAccount(); renderConn();
   act("Instance #" + i.id + " destroyed. Its billing has stopped.", "good");
 }
 // ---------------------------------------------------------------- Deck: the chat on the web (Cloudflare)
@@ -2313,6 +2386,9 @@ function showQuit(){
   $("quit-txt").textContent = one
     ? "Instance #" + list[0].id + " is still running" + (rate ? " and costs $" + rate.toFixed(3) + " an hour" : "") + ". It keeps billing after VastDeck closes. What should happen to it?"
     : "Instances " + idsText(list) + " are still running" + (rate ? " and cost $" + rate.toFixed(3) + " an hour together" : "") + ". They keep billing after VastDeck closes. What should happen to them?";
+  const rv = list.filter(i => reservedOf(i.id));
+  if(rv.length) $("quit-txt").textContent += " " + (rv.length === 1 ? "Instance " + idsText(rv) + " is" : "Instances " + idsText(rv) + " are") +
+    " reserved: destroying early takes back the discount plus a 5% fee, and stopping frees the GPU for others.";
   $("quit-destroy").textContent = one ? "Destroy it and quit" : "Destroy them and quit";
   $("quit-stop").textContent = one ? "Stop it and quit" : "Stop them and quit";
   $("quit-leave").textContent = one ? "Quit, leave it running" : "Quit, leave them running";
@@ -2347,15 +2423,21 @@ function wireOptions(){
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
   fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["reliability", "Most reliable"],
                      ["dlperf", "Fastest GPU (DLPerf)"], ["value", "Best value (DLPerf per $)"]]);
+  fillSel("o-rent", [["ondemand", "On-demand"], ["bid", "Interruptible (bid)"], ["reserved", "Reserved (prepaid)"]]);
+  fillSel("o-bid", [["0", "Lowest that wins"], ["10", "+10%"], ["25", "+25%"], ["50", "+50%"], ["100", "+100%"]]);
+  fillSel("o-term", TERMS.map(n => [String(n), monthsText(n)]));
   const read = () => {
     opt.count = parseInt($("o-count").value, 10) || 1;
     opt.ctx = parseInt($("o-ctx").value, 10) || 0;
     if(!$("o-build").disabled) opt.build = $("o-build").value;
     opt.region = REGIONS[$("o-region").value] ? $("o-region").value : "any";
     opt.sort = $("o-sort").value; opt.dc = $("o-dc").checked;
+    opt.rent = RENTS.includes($("o-rent").value) ? $("o-rent").value : "ondemand";
+    opt.bid = Math.max(0, parseInt($("o-bid").value, 10) || 0);
+    const tm = parseInt($("o-term").value, 10); opt.term = TERMS.includes(tm) ? tm : 1;
     store.set("vd.opt", opt); clearOffers(); render();
   };
-  ["o-count","o-ctx","o-build","o-region","o-sort","o-dc"].forEach(id => $(id).addEventListener("change", read));
+  ["o-count","o-ctx","o-build","o-region","o-sort","o-dc","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
   // The sliders: the basic ones, then the "More filters" by group.
   R_BASIC.forEach(s => $("o-ranges").appendChild(rangeCtl(s)));
   // Each group folds on its own, so a phone shows four short lines until one is opened.
@@ -2461,11 +2543,11 @@ function wire(){
     else { await openTunnel(); }
   });
   $("btn-i-chat").onclick = () => guarded("Open chat", async () => { if(!(await inv("tunnel_status"))) await openTunnel(); await openChat(); });
-  confirmClick($("btn-i-stop"), () => stoppedLike() ? "Click again: billing resumes" : "Click again to stop", () => {
+  confirmClick($("btn-i-stop"), () => stoppedLike() ? "Click again: billing resumes" : reservedOf(conn.id) ? "Click again: frees its GPU" : "Click again to stop", () => {
     if(stoppedLike()) guarded("Start", () => resumeInstance(Object.assign({}, plan)));
     else preempt("Stop", stopInstance);
   });
-  confirmClick($("btn-i-destroy"), "Click again: deletes it", () => preempt("Destroy", destroyInstance));
+  confirmClick($("btn-i-destroy"), () => reservedOf(conn.id) ? "Click again: fee for ending early" : "Click again: deletes it", () => preempt("Destroy", destroyInstance));
   const runCmd = () => { if(tookSecret($("in-cmd"), "txt-cmd")) return; note("txt-cmd", ""); guarded("Command", async () => {
     const c = $("in-cmd").value.trim(); if(!c) return;
     act("$ " + c, "step");

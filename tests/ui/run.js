@@ -1736,6 +1736,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   {
     const t = await open(browser, {ow: owSeed()}), {waitText, out} = psTools(t);
     await t.page.click('.tabs button[data-tab="presets"]');
+    // The keys card is filled once the program has answered.
+    await t.page.waitForFunction(() => document.querySelectorAll('#sel-sk option').length > 0 && document.getElementById('txt-sk').textContent, null, {timeout: 4000}).catch(() => {});
     const engines = await t.page.evaluate(() => [...document.querySelectorAll('#sel-sk option')].map(o => o.value));
     ok(JSON.stringify(engines) === '["brave","tavily","kagi","serper","serpapi","exa","searxng"]' && await t.page.inputValue('#sel-sk') === 'brave',
        'the engines that need a key; Brave Search first (Chat settings use DuckDuckGo): ' + engines.join(','));
@@ -1949,6 +1951,71 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#quit-stop');
     await t.page.waitForFunction(() => window.__FAKE.quit === 1, null, {timeout: 5000});
     ok(calls(await t.fake(), 'vast_set_state').some(c => c[1].id === 9001 && c[1].state === 'stopped'), 'and quits after stopping #9001');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('AC. rental types: on demand, interruptible with a bid, reserved with a prepayment');
+  {
+    const rentOffer = Object.assign({}, offer, {dph_total: 0.5, discount_max: 0.4});
+    let t = await open(browser, { offersStrict: [rentOffer], statusSeq: {9001: [{status: "running", msg: "ok", addrs}]} });
+    ok(await t.page.locator('#o-bid-w').isHidden() && await t.page.locator('#o-term-w').isHidden() && await t.page.locator('#txt-rent').isHidden(), 'on demand by default, no bid or term shown');
+    // Interruptible, 25% over the lowest bid.
+    await t.page.selectOption('#o-rent', 'bid'); await t.page.selectOption('#o-bid', '25');
+    ok(await t.page.locator('#o-bid-w').isVisible() && /^Interruptible: you bid for the machine/.test(await t.text('txt-rent')), 'the bid choice and what interruptible means');
+    ok(/Interruptible, bidding 25% over the lowest bid\./.test(await t.text('txt-want')), 'card 4 says what is looked for: ' + await t.text('txt-want'));
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    let f = calls(await t.fake(), 'vast_search')[0][1].filter;
+    ok(f.rent === 'bid' && f.bid === 25, 'the search asks for bid offers');
+    let row = await t.page.locator('#offers .offer').first().innerText();
+    ok(/RTX PRO 6000 · bid \$0\.625\/hr/.test(row) && /Interruptible/.test(row) && /lowest bid now \$0\.500\/hr/.test(row), 'the offer shows the bid and the lowest bid: ' + row.replace(/\s+/g, ' '));
+    let armed = await dbl(t.page, '#offers .offer button');
+    ok(armed === 'Click again: bid $0.625/hr', 'the Rent button names the bid: ' + armed);
+    await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    ok(calls(await t.fake(), 'vast_create')[0][1].price === 0.625, 'rented with that bid');
+    ok((await t.conn()).bid === true && /^\$0\.6\d\d\/hr · interruptible/.test(await t.text('i-cost')), 'shown as interruptible: ' + await t.text('i-cost'));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // Reserved for 3 months: rented on demand, then the prepayment.
+    t = await open(browser, { offersStrict: [rentOffer, Object.assign({}, offer, {id: 557, dph_total: 0.45, discount_max: 0})], credit: 1000,
+      statusSeq: {9001: [{status: "running", msg: "ok", addrs}]} });
+    await t.page.selectOption('#o-rent', 'reserved'); await t.page.selectOption('#o-term', '3');
+    ok(await t.page.locator('#o-term-w').isVisible() && /^Reserved: VastDeck rents on demand, then prepays 3 months/.test(await t.text('txt-rent')), 'the term choice and what reserved means');
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    f = calls(await t.fake(), 'vast_search')[0][1].filter;
+    ok(f.rent === 'reserved' && f.term === 3, 'the search asks for a 3-month reservation');
+    ok((await t.page.locator('#offers .offer').count()) === 1, 'a machine without a reserved discount is left out');
+    row = (await t.page.locator('#offers .offer').first().innerText()).replace(/\s+/g, ' ');
+    ok(/RTX PRO 6000 · \$0\.350\/hr reserved/.test(row) && /about 30% off/.test(row) && /on demand \$0\.500\/hr, prepay about \$766\.50 for 3 months/.test(row), 'the reserved price, the discount and the prepayment: ' + row);
+    armed = await dbl(t.page, '#offers .offer button');
+    ok(armed === 'Click again: prepays $766.50', 'the Rent button names the prepayment: ' + armed);
+    await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    let fk = await t.fake();
+    ok(calls(fk, 'vast_create')[0][1].price == null, 'rented on demand');
+    ok(JSON.stringify(calls(fk, 'vast_prepay').map(c => c[1])) === '[{"id":9001,"amount":766.5}]', 'then prepaid once: ' + JSON.stringify(calls(fk, 'vast_prepay')));
+    ok(has(await t.activity(), /^Instance #9001 is reserved: \$766\.50 prepaid, for 2\.98 months at 30% off \(Vast's figures\)\./), 'Vast\'s figures reported');
+    ok(/· reserved at 30% off/.test(await t.text('i-cost')), 'shown as reserved: ' + await t.text('i-cost'));
+    ok(await t.page.evaluate(() => { const b = document.getElementById('btn-i-destroy'); b.click(); const a = b.textContent; b.click(); return a; }) === 'Click again: fee for ending early',
+       'Destroy warns of the early-end fee');
+    await t.page.waitForTimeout(300); await t.idle();
+    ok(calls(await t.fake(), 'vast_destroy').length === 1 && !(await t.page.evaluate(() => localStorage.getItem('vd.reserved') || '')).includes('9001'), 'destroyed, and the reservation record dropped');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // Not enough credit: nothing is rented. A prepayment refused: the instance stays on demand.
+    t = await open(browser, { offersStrict: [rentOffer], credit: 100 }, {'vd.opt': {rent: 'reserved', term: 1}});
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    await dbl(t.page, '#offers .offer button'); await t.page.waitForTimeout(300); await t.idle();
+    ok(has(await t.activity(), /Your Vast credit \(\$100\.00\) does not cover the prepayment for 1 month \(about \$292\.00\)/) && calls(await t.fake(), 'vast_create').length === 0, 'too little credit: nothing rented');
+    await t.ctx.close();
+    t = await open(browser, { offersStrict: [rentOffer], credit: 500, prepayError: 'Vast.ai did not take the prepayment: no discount available', statusSeq: {9001: [{status: "running", msg: "ok", addrs}]} },
+      {'vd.opt': {rent: 'reserved', term: 1}});
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    ok(has(await t.activity(), /^The prepayment did not go through \(Vast\.ai did not take the prepayment: no discount available\)\. Instance #9001 runs on demand at \$0\.500\/hr/), 'a refused prepayment is explained, and the launch goes on');
+    ok(!/reserved/.test(await t.text('i-cost')) && !(await t.page.evaluate(() => localStorage.getItem('vd.reserved') || '')).includes('9001'), 'not shown as reserved');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

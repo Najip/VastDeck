@@ -17,6 +17,18 @@
     filters: [], searches: [], firewall: [], fwRule: 0, modelHits: [], modelFiles: {}, ollamaLib: {}, gpuNames: [], gpuInfo: {}
   }, S);
   const summary = i => JSON.parse(JSON.stringify(i));
+  // What util.rs rental_price adds to an offer for the rental type asked for (the same
+  // sums, so the page shows what the real program would).
+  const rentPrice = (o, f) => {
+    const rent = f.rent || "ondemand", dph = o.dph_total;
+    if(rent === "bid"){ const bid = Math.ceil(dph * (1 + (f.bid || 0) / 100) * 1000) / 1000; return Object.assign(o, {rent, bid, rent_dph: bid}); }
+    if(rent === "reserved"){
+      const m = f.term || 1; if(!(o.discount_max > 0)) return null;
+      const off = Math.min(o.discount_max, 0.9) * ({1: 0.5, 3: 0.75, 6: 1})[m], ph = dph * (1 - off);
+      return Object.assign(o, {rent, ondemand_dph: dph, off: Math.round(off * 1000) / 1000, months: m, prepay: Math.round(ph * 730 * m * 100) / 100, rent_dph: Math.round(ph * 1e4) / 1e4});
+    }
+    return Object.assign(o, {rent: "ondemand", rent_dph: dph});
+  };
   // Cloudflare: st.cf holds what is saved (token, web) and what runs (run);
   // st.chatCheck is what the chat says about its login (stop / note lists).
   const CF_ZONES = [{id: "bbbb0000000000000000000000000001", name: "example.com", account: "aaaa0000000000000000000000000001", status: "active"},
@@ -347,7 +359,7 @@
     },
     // "strict" = the search still carries a speed or reliability wish
     vast_search: a => { st.filters.push(a.filter); if(st.searchError){ throw st.searchError; }
-      return ((a.filter.minDown > 0 || a.filter.minReliability > 0) ? st.offersStrict : st.offersLoose).map(summary); },
+      return ((a.filter.minDown > 0 || a.filter.minReliability > 0) ? st.offersStrict : st.offersLoose).map(summary).map(o => rentPrice(o, a.filter)).filter(Boolean); },
     vast_gpu_names: () => st.gpuNames.slice(),
     vast_gpu_speeds: a => { st.speedAsked = (st.speedAsked || []).concat([a.names.length]); return summary(st.gpuSpeeds || {}); },
     vast_gpu_infos: a => { st.infoAsked = (st.infoAsked || []).concat([a.names]); return a.names.map(n => st.gpuInfo[n]).filter(Boolean); },
@@ -373,6 +385,8 @@
       // statuses reported after a start request (background polls before it must not use them up)
       if(a.state === "running" && st.startSeq && st.startSeq[a.id]){ st.statusSeq[a.id] = st.startSeq[a.id]; delete st.startSeq[a.id]; } } return null; },
     vast_destroy: a => { st.instances = st.instances.filter(x => x.id !== a.id); return null; },
+    // A reserved rental's prepayment: st.prepayError fails it, else Vast's figures.
+    vast_prepay: a => { if(st.prepayError) throw st.prepayError; st.credit -= a.amount; return {months: 2.98, discount: 0.3}; },
     vast_add_key: () => "added", vast_attach_key: () => null,
     ssh_forget: () => null,
     ssh_test: a => { const k = a.host + ":" + a.port, f = st.sshFail[k];

@@ -49,7 +49,14 @@ bills, and closing the window asks about every instance VastDeck rented that sti
 runs (instances you rented for other work on the same account are left alone).
 
 **Options** under the chooser set the number of GPUs, disk size, context length,
-price limit, region and more; left alone, they use recommended values. Each range has
+price limit, region, how the machine is rented and more; left alone, they use
+recommended values. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
+bid, choosing how far over the lowest bid that wins now: cheaper, but Vast pauses the
+instance when someone bids more, and it starts again by itself with its disk kept) or
+*Reserved* (VastDeck rents on demand and prepays 1, 3 or 6 months to the instance for
+the host's discount; the offers show VastDeck's estimate of the price and the deposit,
+and the Rent button names the amount. Destroying a reserved instance early takes back
+the discount plus a 5% fee, and stopping it frees its GPU for others). Each range has
 a slider and a box for the exact value. **More filters** opens the rest of Vast's
 search filters: CUDA, driver and Ubuntu versions, open ports, rental time, bandwidth
 costs, TFLOPS and DLPerf (also per dollar), GPU memory and bandwidth, PCIe and NVLink,
