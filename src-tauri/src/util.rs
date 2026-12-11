@@ -619,8 +619,10 @@ fn is_split_part(lower: &str) -> bool {
 /// as "IQ2" is refused by Hugging Face for labels it does not know, and is
 /// ambiguous when two files share it). Only a file name too long for Ollama falls
 /// back to its quantization label, and only when no other file has the same one.
-/// Left out: projector files (mmproj), split files, files in sub-folders and names
-/// Ollama would refuse.
+/// Left out: files that are not the model (a vision projector, mmproj; importance
+/// matrix data, imatrix; and any file without a size label that is under a quarter of
+/// the smallest labelled one), split files, files in sub-folders and names Ollama
+/// would refuse.
 pub fn gguf_choices(tree: &Value) -> Vec<Value> {
     let mut files: Vec<(String, Option<String>, u64)> = Vec::new();
     for e in tree.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
@@ -629,7 +631,7 @@ pub fn gguf_choices(tree: &Value) -> Vec<Value> {
         if e["type"].as_str() != Some("file") || !lower.ends_with(".gguf") || path.contains('/') {
             continue;
         }
-        if lower.contains("mmproj") || is_split_part(&lower) {
+        if lower.contains("mmproj") || lower.contains("imatrix") || lower.contains("projector") || is_split_part(&lower) {
             continue;
         }
         let size = num(&e["size"]).or_else(|| num(&e["lfs"]["size"])).unwrap_or(0);
@@ -639,6 +641,9 @@ pub fn gguf_choices(tree: &Value) -> Vec<Value> {
         files.push((path.to_string(), quant_label(path), size));
     }
     files.sort_by_key(|f| f.2);
+    if let Some(least) = files.iter().filter(|f| f.1.is_some()).map(|f| f.2).min() {
+        files.retain(|f| f.1.is_some() || f.2 >= least / 4);
+    }
     let mut out = Vec::new();
     for (path, label, size) in &files {
         let unique = label.as_ref().map(|l| files.iter().filter(|f| f.1.as_ref() == Some(l)).count() == 1).unwrap_or(false);
@@ -1580,6 +1585,24 @@ mod tests {
         let c = gguf_choices(&tree);
         let tags: Vec<&str> = c.iter().map(|x| x["tag"].as_str().unwrap()).collect();
         assert_eq!(tags, vec!["Model-V6-Q4_K_M.gguf", "Model-V5-Q8_0.gguf", "Model-V6-Q8_0.gguf", "no-label.gguf"]);
+    }
+
+    #[test]
+    fn files_that_are_not_the_model_are_left_out() {
+        let tree = json!([
+            { "type": "file", "size": 900000000u64, "path": "Qwen4-35B-A3B-Uncensored.imatrix.gguf" },
+            { "type": "file", "size": 880000000u64, "path": "Qwen4-35B-A3B-Uncensored-vision.gguf" },
+            { "type": "file", "size": 870000000u64, "path": "mmproj-Qwen4-35B-F16.gguf" },
+            { "type": "file", "size": 21000000000u64, "path": "Qwen4-35B-A3B-Uncensored.Q4_K_M.gguf" },
+            { "type": "file", "size": 37000000000u64, "path": "Qwen4-35B-A3B-Uncensored.Q8_0.gguf" },
+            { "type": "file", "size": 70000000000u64, "path": "Qwen4-35B-A3B-Uncensored.gguf" }
+        ]);
+        let c = gguf_choices(&tree);
+        let files: Vec<&str> = c.iter().map(|x| x["file"].as_str().unwrap().rsplit('.').nth(1).unwrap()).collect();
+        // The importance matrix, the projector and the small unlabelled side file are gone; the big unlabelled model stays.
+        assert_eq!(files, vec!["Q4_K_M", "Q8_0", "Qwen4-35B-A3B-Uncensored"]);
+        // A repository of one unlabelled file keeps it.
+        assert_eq!(gguf_choices(&json!([{ "type": "file", "size": 900000000u64, "path": "tiny.gguf" }])).len(), 1);
     }
 
     #[test]

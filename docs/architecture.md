@@ -140,6 +140,15 @@ rented, by label) asks whether to destroy them, stop them or leave them running.
 Two models and five GPUs are built in, with tuned settings. Anything else is added
 through two searches, both against public catalogs and without any login:
 
+- **Auto context** (`computePlan`, `ctxFit`): the largest context that fits the chosen
+  GPU's memory beside the model (Best fit's estimate), up to the GPU tuning's limit and
+  the model's own. A built-in model keeps its catalog context as the most. A model found
+  by search goes up to its own limit when Hugging Face tells it, and stays at 32K when
+  it does not; a GPU with less room gets less.
+- **Files that are not the model** are left out of a repository's size list
+  (`gguf_choices`): vision projectors (mmproj), importance matrix data (imatrix), and an
+  unlabelled file under a quarter of the smallest labelled one. The page also refuses a
+  file under 0.15 GB per billion weights in the model's name (below 1.2 bits a weight).
 - **Models** (`src-tauri/src/models.rs`): Hugging Face is searched for GGUF uploads.
   An Abliterated / Regular switch chooses between two built-in keyword filters (the
   words are in `util.rs`). Before a file is added, VastDeck asks Hugging Face's own

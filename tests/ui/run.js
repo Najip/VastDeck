@@ -334,10 +334,13 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const files = {"huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF": {repo: "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", ctx: 262144, files: [
       {file: "Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", quant: "Q4_K_M", tag: "Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", size_gb: 16.6},
       {file: "Huihui-Qwen3.8-27B-abliterated-IQ2.gguf", quant: "IQ2", tag: "Huihui-Qwen3.8-27B-abliterated-IQ2.gguf", size_gb: 7.9},
-      {file: "Huihui-Qwen3.8-27B-abliterated-BF16.gguf", quant: "BF16", tag: "Huihui-Qwen3.8-27B-abliterated-BF16.gguf", size_gb: 120.5}]}};
+      {file: "Huihui-Qwen3.8-27B-abliterated-BF16.gguf", quant: "BF16", tag: "Huihui-Qwen3.8-27B-abliterated-BF16.gguf", size_gb: 120.5},
+      {file: "Huihui-Qwen3.8-27B-abliterated-extra.gguf", quant: "", tag: "Huihui-Qwen3.8-27B-abliterated-extra.gguf", size_gb: 0.9}]}};
     // what Hugging Face confirms Ollama would get: the model plus its image projector
     const checks = {"huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf":
-      {ollama: "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", size_gb: 17.5}};
+      {ollama: "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", size_gb: 17.5},
+      "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-extra.gguf":
+      {ollama: "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:Huihui-Qwen3.8-27B-abliterated-extra.gguf", size_gb: 0.9}};
     const t = await open(browser, { modelHits: hits, modelFiles: files, modelChecks: checks, ollamaLib: {"llama3.3:70b": 42.5}, offersStrict: [offer],
       statusSeq: {9001: [{status: "running", addrs: [addrs[1]]}]} });
     ok((await t.page.locator('#seg-kind button[aria-pressed="true"]').innerText()) === 'Abliterated', 'search starts on Abliterated');
@@ -364,17 +367,27 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#model-results .offer', {hasText: 'IQ2 ·'}).locator('button').click();
     await t.page.waitForFunction(() => /Ollama cannot pull this file/.test(document.getElementById('txt-model').textContent));
     ok((await t.page.locator('#seg-model button').count()) === 2, 'a file Ollama cannot pull is not added');
+    // a file far too small for a 27B model is a side file: refused, nothing added
+    await t.page.locator('#model-results .offer', {hasText: 'extra.gguf'}).locator('button').click();
+    await t.page.waitForFunction(() => /too small to be a 27B model/.test(document.getElementById('txt-model').textContent), null, {timeout: 4000}).catch(() => {});
+    ok(await t.text('txt-model') === 'Huihui-Qwen3.8-27B-abliterated-extra.gguf is 0.9 GB, too small to be a 27B model: it is a side file, not the model. Pick another size.' &&
+       (await t.page.locator('#seg-model button').count()) === 2, 'a 0.9 GB file of a 27B model is refused: ' + await t.text('txt-model'));
     await t.page.locator('#model-results .offer', {hasText: 'Q4_K_M'}).locator('button').click();
     await t.page.waitForFunction(() => document.querySelectorAll('#seg-model button').length === 3);
     ok((await t.page.locator('#seg-model button[aria-pressed="true"]').innerText()).includes('Huihui-Qwen3.8-27B-abliterated · Q4_K_M'), 'chosen model became a selected chip');
-    ok((await t.text('sum')).includes('17.5 GB') && (await t.text('sum')).includes('65,536'), 'summary uses the confirmed size and a capped context: ' + await t.text('sum'));
+    ok((await t.text('sum')).includes('17.5 GB') && (await t.text('sum')).includes('131,072') && await t.page.locator('#o-ctx option').first().innerText() === 'Auto (128K)',
+       'summary uses the confirmed size, and Auto takes the context this GPU holds (128K of the model\'s 256K on 96 GB): ' + await t.text('sum'));
+    // Auto follows the GPU: a 32 GB card gets less.
+    await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).first().click();
+    ok(await t.page.locator('#o-ctx option').first().innerText() === 'Auto (64K)', 'on an RTX 5090, Auto is 64K');
+    await t.page.locator('#seg-gpu button', {hasText: 'RTX PRO 6000'}).first().click();
     // rent with it
     await t.page.click('#btn-launch'); await t.page.waitForSelector('#offers .offer'); await t.idle();
     await dbl(t.page, '#offers .offer button');
     await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
     let f = await t.fake();
     ok(/^\{\nMODEL="hf\.co\/huihui-ai\/Huihui-Qwen3\.8-27B-abliterated-GGUF:Huihui-Qwen3\.8-27B-abliterated-Q4_K_M\.gguf"; NEED=18;/.test(f.scripts.prep), 'instance script pulls exactly that Hugging Face file');
-    ok(calls(f, 'vast_create')[0][1].env.OLLAMA_CONTEXT_LENGTH === '65536' && calls(f, 'vast_create')[0][1].disk === 40, 'rented with its context and disk');
+    ok(calls(f, 'vast_create')[0][1].env.OLLAMA_CONTEXT_LENGTH === '131072' && calls(f, 'vast_create')[0][1].disk === 40, 'rented with its context and disk');
     fs.writeFileSync(path.join(OUT, 'prep-hf.sh'), f.scripts.prep);
     await dbl(t.page, '#btn-i-destroy'); await t.page.waitForFunction(() => window.__FAKE.instances.length === 0); await t.idle();
     // typed Ollama name

@@ -360,7 +360,16 @@ function computePlan(){
   const m = curModel(), g = curGpu(), n = Math.max(1, parseInt(opt.count, 10) || 1);
   const prec = g.opt.prec, b = modelBuild(m, g, n);
   const need = b.size;   // GB to download
-  const autoCtx = Math.min(m.defaultCtx || 32768, g.opt.maxCtx);
+  // Auto context: the largest that fits this GPU's memory beside the model (the same
+  // estimate as Best fit), up to the GPU tuning's limit and the model's own. A built-in
+  // model keeps its catalog context as the most; one found by search goes up to its
+  // own limit when Hugging Face tells it, and stays at the usual 32K when it does not
+  // (a context beyond what a model was made for only wastes memory). When nothing is
+  // known to fit, the model's usual context.
+  const usual = Math.min(m.defaultCtx || 32768, g.opt.maxCtx);
+  const most = Math.min(g.opt.maxCtx, m.custom && m.maxCtx > 0 ? m.maxCtx : (m.defaultCtx || 32768));
+  const fit = ctxFit(m, b, g, n);
+  const autoCtx = fit > 0 ? Math.min(fit, most) : usual;
   let ctx = opt.ctx > 0 ? opt.ctx : autoCtx;
   if(m.maxCtx > 0) ctx = Math.min(ctx, m.maxCtx);
   const autoDisk = Math.max(40, roundUp10(need + 15));
@@ -621,6 +630,10 @@ async function showModelFiles(repo){
         try{
           const c = await inv("model_check", {repo: r.repo, tag: f.tag});
           const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
+          // A file far too small for the size in the model's name is not the model (a
+          // side file such as a vision part): under 1.2 bits per weight.
+          const named = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short) || [])[1]);
+          if(named > 0 && c.size_gb < named * 0.15) throw f.file + " is " + c.size_gb + " GB, too small to be a " + named + "B model: it is a side file, not the model. Pick another size.";
           addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
                     custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
                     defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0});
@@ -765,6 +778,14 @@ function modelShape(p){
   // A size in the name that does not match the file (8x7B, say) is not used.
   const total = named && Math.abs(Math.log(named / fromSize)) < Math.log(2) ? named : fromSize;
   return {total, active: moe ? Math.min(total, parseFloat(moe[2])) : total, moe: !!moe};
+}
+// The largest context (a step of CTX_STEPS) that fits beside model build `b` on `n`
+// cards of GPU `g`; 0 when the model itself does not fit or the memory is not known.
+function ctxFit(m, b, g, n){
+  if(!(g.vram > 0) || !(b.size > 0)) return 0;
+  const sh = modelShape({m, id: b.id, build: b.label, need: b.size});
+  const perTok = 45 * Math.sqrt(sh.active) / 1e6 * (KVF[g.opt.kv] || 0.53), room = n * g.vram * 0.95 - 1.2 * n - b.size;
+  return room > 0 ? CTX_STEPS.find(c => c <= room / perTok) || 0 : 0;
 }
 function modelFit(name, s){
   // The build Auto would take on this card (Q8 where it fits with room, as modelBuild).
