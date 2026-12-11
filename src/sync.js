@@ -6,7 +6,10 @@
 // the cloud's version and a fingerprint of the settings at the last sync, so a sync
 // tells who changed since: this device (its settings go to the cloud), the cloud
 // (its settings are taken, and the page starts again, as after a restore), or both
-// (the person chooses). Keys and tokens never go to the cloud.
+// (the person chooses). Keys and tokens go only with "Sync keys too": locked with the
+// sync code before they leave the device (cloud.rs). The code is typed on the other
+// device, or scanned there: its QR code holds a link to VastDeck on that device
+// itself (127.0.0.1), which waits for it, so no server is involved.
 //
 // Loaded before app.js; nothing here runs until init() calls syncInit().
 
@@ -14,6 +17,7 @@ const SYNC_KEY = "vd.sync";
 const SYNC_EVERY = 60 * 1000;   // how often this device's settings are compared
 const SYNC_PEEK = 10;           // every 10th time (10 minutes) the cloud is asked too
 let syncSt = null, syncBusy = false, syncTicks = 0, syncConflict = null, syncNewer = null;
+let syncAsking = false, syncCodeShown = false;   // asking for a code; the code shown
 
 const syncMem = () => Object.assign({auto: true, base: "", hash: "", adopt: false, at: "", dir: ""}, store.get(SYNC_KEY, {}));
 function syncRemember(patch){ store.set(SYNC_KEY, Object.assign(syncMem(), patch)); }
@@ -43,7 +47,9 @@ function syncHash(settings){
   for(let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, "0") + "-" + s.length;
 }
-const syncLocal = () => syncHash(pageSettings());
+// The keys count too when they sync: a fingerprint of them comes from the program.
+const syncKeysPart = () => syncSt && syncSt.keys && syncSt.keysHash ? "+" + syncSt.keysHash : "";
+const syncLocal = () => syncHash(pageSettings()) + syncKeysPart();
 const syncWhen = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}); };
 
 function syncRender(){
@@ -53,8 +59,15 @@ function syncRender(){
   $("sync-csec").placeholder = st && st.hasClient ? "Client secret (saved; paste to change it)" : "Client secret";
   $("sync-auto").checked = m.auto !== false;
   dot("dot-sync", !on ? "" : syncConflict || syncNewer ? "wait" : "ok");
-  $("txt-sync").textContent = !on ? "" : "Google Drive" + (st.account ? " · " + st.account : "") +
+  $("txt-sync").textContent = !on ? "" : "Google Drive" + (st.account ? " · " + st.account : "") + (st.keys ? " · keys too" : "") +
     (m.at ? " · last sync " + syncWhen(m.at) + (m.dir ? ", " + m.dir : "") : " · not synced yet");
+  $("sync-keys").checked = !!(st && st.keys) || syncAsking;
+  $("sync-code").hidden = !(on && st.keys);
+  $("sync-code-in").hidden = !(on && syncAsking);
+  $("btn-sync-scan").hidden = dev() !== "phone";
+  $("sync-code-why").textContent = "The cloud holds keys locked with a sync code. Type the code from your other device (Show there)" +
+    (dev() === "phone" ? ", or press Scan with this phone and point its camera at the QR code there." : ".");
+  if(!(on && st.keys)){ syncCodeShown = false; $("sync-qr").hidden = true; $("sync-qr").innerHTML = ""; $("sync-code-txt").textContent = "•••••-•••••-•••••-•••••-•••••"; $("btn-sync-code-show").textContent = "Show"; }
   $("sync-conflict").hidden = !syncConflict;
   if(syncConflict) $("sync-conflict-txt").textContent = "This PC and the cloud both have changes since the last sync. The cloud's settings were " +
     bkMade(syncConflict.info || {}) + ". Which do you keep? The other ones are replaced.";
@@ -83,7 +96,7 @@ function syncTake(r){
   for(const k of BK_KEYS){
     try{ if(k in settings) localStorage.setItem(k, JSON.stringify(settings[k])); else localStorage.removeItem(k); }catch(e){}
   }
-  const pay = {settings, report: {sync: true, line: bkMade(r.info || {})}};
+  const pay = {settings, report: {sync: true, line: bkMade(r.info || {}), keys: r.keys || null}};
   try{ history.replaceState(null, "", location.href.split("#")[0] + "#vd-restore=" + encodeURIComponent(JSON.stringify(pay))); }catch(e){}
   location.reload();
   return true;
@@ -104,7 +117,9 @@ async function syncNow(mode){
     // an empty instance): looked at before the page's own settings are written below.
     const fresh = syncHash(Object.assign(pageSettings(), {"vd.log": null})) === syncHash({});
     savePick(); store.set("vd.conn", conn);
-    const m = syncMem(), settings = pageSettings(), hash = syncHash(settings);
+    try{ syncSt = await inv("cloud_status"); }catch(e){}
+    if(!syncSt || !syncSt.connected) return;
+    const m = syncMem(), settings = pageSettings(), hash = syncHash(settings) + syncKeysPart();
     if(m.adopt){ syncRemember({hash, adopt: false}); m.hash = hash; }
     const changed = hash !== m.hash;
     if(!m.base || changed){
@@ -129,7 +144,11 @@ async function syncNow(mode){
       syncPut(r, hash); syncNote("");
       return;
     }
-    if(String(p.version) === m.base){ syncNote(mode === "manual" ? "Everything is in step with the cloud." : ""); syncNewer = null; return; }
+    if(String(p.version) === m.base){
+      // The timer clears what an earlier sync said, but not why a code is being asked for.
+      if(mode === "manual") syncNote("Everything is in step with the cloud."); else if(!syncAsking) syncNote("");
+      syncNewer = null; return;
+    }
     // Only the cloud changed.
     if(mode === "auto"){ syncNewer = p; syncNote("Newer settings are in the cloud (" + bkMade(p.info || {}) + ").", ""); return; }
     const r = await inv("cloud_pull");
@@ -147,7 +166,7 @@ async function syncKeep(mine){
   try{
     if(mine){
       const settings = pageSettings(), r = await inv("cloud_push", {settings, base: "", force: true});
-      syncPut(r, syncHash(settings)); syncNote("This " + dev() + "'s settings are in the cloud now.");
+      syncPut(r, syncHash(settings) + syncKeysPart()); syncNote("This " + dev() + "'s settings are in the cloud now.");
     }else{
       const r = await inv("cloud_pull");
       syncBusy = false;
@@ -190,6 +209,101 @@ async function syncDisconnect(){
   syncRender();
 }
 
+// ---------------------------------------------------------------- the keys and the sync code
+// Turning keys on: with keys already in the cloud and no code here, the code is asked
+// for (typed, or scanned on a phone); otherwise this device's code is used, or a new
+// one is made, and the keys go up at the next sync.
+// A device that turns keys on (or gets the code) takes the keys in the cloud first,
+// opened with its code, so its own do not go over them. When its settings had not
+// changed since the last sync, the keys it took do not count as a change of its own.
+async function syncJoinKeys(){
+  const m = syncMem(), before = syncHash(pageSettings());
+  const r = await inv("cloud_take_keys");
+  if(r.wrong){
+    // The program turned keys sync off again and forgot the code (cloud.rs), leaving
+    // the cloud's keys as they are.
+    syncSt = await inv("cloud_status");
+    syncAsking = true;
+    syncNote("That code does not open the keys in the cloud: they were locked with another code. Check it on your other device (Show), then type or scan it again.", "warn");
+    return false;
+  }
+  syncSt = await inv("cloud_status");
+  if(r.restored && r.restored.length){
+    act("Took the keys from the cloud: " + r.restored.join(", ") + ".", "good");
+    if(m.base && before === m.hash.split("+")[0]) syncRemember({hash: before + syncKeysPart()});
+  }
+  return true;
+}
+// Syncs, then says `text` unless the sync had something to say itself.
+async function syncThenSay(text){
+  await syncNow("manual");
+  if(!syncConflict && !$("sync-msg").textContent) syncNote(text);
+}
+async function syncKeysToggle(){
+  const want = $("sync-keys").checked;
+  if(syncBusy){ syncRender(); return; }
+  try{
+    if(!want && syncAsking && !syncSt.keys){ syncAsking = false; syncNote(""); syncRender(); return; }   // stopped asking: nothing changes
+    if(!want){
+      syncAsking = false;
+      syncSt = await inv("cloud_keys", {on: false, code: ""});
+      syncNote(""); syncRender();
+      await syncThenSay("Keys sync is off on this " + dev() + ": the keys are out of the cloud. Turn it off on your other devices too, or their next change puts theirs back.");
+      return;
+    }
+    if(!syncSt.hasCode){
+      const p = await inv("cloud_peek");
+      if(p.exists && p.info && p.info.secrets){ syncAsking = true; syncNote(""); syncRender(); $("in-sync-code").focus(); return; }
+    }
+    syncSt = await inv("cloud_keys", {on: true, code: ""});
+    syncAsking = false;
+    if(!(await syncJoinKeys())){ syncRender(); return; }
+    syncNote(""); syncRender();
+    await syncThenSay("Keys sync is on: the keys are in the cloud, locked with this " + dev() + "'s sync code. Show the code to set up your other devices.");
+  }catch(e){ syncNote(msg(e), "warn"); syncRender(); }
+}
+async function syncCodeUse(code){
+  try{
+    syncSt = await inv("cloud_keys", {on: true, code});
+    syncAsking = false; $("in-sync-code").value = "";
+    if(code !== "new" && !(await syncJoinKeys())){ syncRender(); return; }
+    syncNote(""); syncRender();
+    await syncThenSay(code === "new" ? "The keys are locked with a new sync code now: your other devices need it (Show)." : "This " + dev() + " has the sync code.");
+  }catch(e){ syncNote(msg(e), "warn"); }
+}
+async function syncScan(){
+  const b = $("btn-sync-scan");
+  if(b.disabled) return;
+  b.disabled = true;
+  syncNote("Point this phone's camera at the QR code on your other device, and open the link it shows. VastDeck waits for it up to 3 minutes…");
+  try{
+    syncSt = await inv("cloud_pair_wait");
+    syncAsking = false;
+    act("Sync code taken from the scan: keys sync is on.", "good");
+    if(!(await syncJoinKeys())){ syncRender(); return; }
+    syncRender(); await syncNow("manual");
+  }catch(e){ syncNote(msg(e), "warn"); }
+  finally{ b.disabled = false; }
+}
+async function syncCodeShow(){
+  if(syncCodeShown){
+    syncCodeShown = false; $("sync-qr").hidden = true; $("sync-qr").innerHTML = "";
+    $("sync-code-txt").textContent = "•••••-•••••-•••••-•••••-•••••"; $("btn-sync-code-show").textContent = "Show"; return;
+  }
+  try{
+    const c = await inv("cloud_code");
+    $("sync-code-txt").textContent = c.code;
+    const box = $("sync-qr"); box.innerHTML = "";
+    if(typeof qrcode === "function"){
+      // The link for a phone's camera: it opens VastDeck on that phone (127.0.0.1).
+      const q = qrcode(0, "M"); q.addData(c.link); q.make();
+      box.innerHTML = q.createSvgTag({cellSize: 4, margin: 3, scalable: true});
+      box.hidden = false;
+    }
+    syncCodeShown = true; $("btn-sync-code-show").textContent = "Hide";
+  }catch(e){ syncNote(msg(e), "warn"); }
+}
+
 // Wires the card; syncStart() (at the end of init) then talks to the program.
 function syncInit(){
   $("btn-sync-connect").onclick = syncConnect;
@@ -200,6 +314,16 @@ function syncInit(){
   $("btn-sync-take").onclick = () => { if(syncNewer){ syncNewer = null; syncNow("manual"); } };
   $("sync-auto").onchange = () => { syncRemember({auto: $("sync-auto").checked}); syncRender(); };
   $("sync-cid").addEventListener("input", () => tookSecret($("sync-cid"), "sync-msg"));
+  $("sync-keys").onchange = syncKeysToggle;
+  $("btn-sync-code-show").onclick = syncCodeShow;
+  $("btn-sync-code-copy").onclick = async () => { try{ const c = await inv("cloud_code"); copy(c.code); toast("Sync code copied."); }catch(e){ syncNote(msg(e), "warn"); } };
+  $("btn-sync-code-use").onclick = () => syncCodeUse($("in-sync-code").value);
+  $("in-sync-code").addEventListener("keydown", e => { if(e.key === "Enter") syncCodeUse($("in-sync-code").value); });
+  $("btn-sync-scan").onclick = syncScan;
+  // A new code locks the keys anew: other devices then need the new code. Lost, the
+  // cloud's keys are replaced with this device's, locked with a new code.
+  confirmClick($("btn-sync-code-new"), "Click again: your other devices then need the new code", () => syncCodeUse("new"));
+  confirmClick($("btn-sync-code-lost"), () => "Click again: the keys in the cloud are replaced with this " + dev() + "'s", () => syncCodeUse("new"));
   syncRender();
 }
 async function syncStart(){

@@ -119,10 +119,20 @@ and left out when a file is loaded.
 
 **Sync with the cloud** in card 2 keeps your settings the same on all your devices
 through Google Drive (OneDrive, Dropbox and WebDAV/Nextcloud are coming). What syncs is
-what a backup without a passphrase holds: your choices, options, presets, the guide and
-the instance you follow. It lives in VastDeck's own hidden folder in your Drive, which
-VastDeck alone can see; it cannot see your other files. Keys and tokens never go to the
-cloud: each device keeps its own (or move them with a backup).
+what a backup holds: your choices, options, presets, the guide and the instance you
+follow. It lives in VastDeck's own hidden folder in your Drive, which VastDeck alone can
+see; it cannot see your other files.
+
+**Sync keys too** sends the keys as well (the Vast API key, the SSH key, Cloudflare and
+GitHub), locked on the device with a **sync code** before they leave it. The code is
+made on the first device and never goes to the cloud. To set up another device, turn on
+Sync keys too there and either type the code (**Show** it on the first device), or, on a
+phone, press **Scan with this phone** and point the camera at the code's QR code on the
+first device: the QR code holds a link to VastDeck on the phone itself (`127.0.0.1`), so
+no server is involved. **New code** locks the keys again with a new one (your other
+devices then need it). Turning Sync keys too off takes the keys out of the cloud at the
+next sync; your other devices put theirs back at their next change unless you turn it
+off there too.
 
 VastDeck syncs at start and after changes (**Sync by itself**), or when you press
 **Sync now**. When only this device changed, its settings go to the cloud; when only

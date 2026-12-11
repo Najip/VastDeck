@@ -85,7 +85,16 @@
     return st.cloud;
   };
   const clSave = x => { try{ sessionStorage.setItem("fakeCloud", JSON.stringify(st.cloud)); }catch(e){} return x; };
-  const clStatus = () => ({provider: "gdrive", hasClient: !!cl().clientId, clientId: cl().clientId || null, connected: !!cl().connected, account: cl().connected ? (cl().account || "me@gmail.com") : null});
+  // Keys sync: cl().keys and cl().code are this device's; the cloud file's "secrets" here
+  // just names the code they were locked with (the real program encrypts them).
+  // cl().keysVersion stands for this device's keys: a test raises it when they change.
+  const clStatus = () => ({provider: "gdrive", hasClient: !!cl().clientId, clientId: cl().clientId || null, connected: !!cl().connected, account: cl().connected ? (cl().account || "me@gmail.com") : null,
+                           keys: !!(cl().keys && cl().code), hasCode: !!cl().code, keysHash: cl().keys && cl().code ? "k" + (cl().keysVersion || 1) + "." + clHash(cl().code) : null});
+  const clHash = s => { let x = 7; for(const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x.toString(16); };
+  const CODE_ABC = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const codeNorm = c => { const raw = String(c).toUpperCase().replace(/[-\s]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+    return raw.length === 25 && [...raw].every(x => CODE_ABC.includes(x)) ? raw.match(/.{5}/g).join("-") : null; };
+  const codeNew = () => { cl().made = (cl().made || 0) + 1; return codeNorm(("ABCDEFGHJKMNPQRSTVWXYZ01" + cl().made).slice(-25).padStart(25, "0")); };
   const clNeed = () => { if(!cl().connected) throw "Google Drive is not connected."; if(st.cloudError) throw st.cloudError; };
   const H = {
     cloud_status: () => clSave(clStatus()),
@@ -97,18 +106,41 @@
       cl().connected = true; return clSave(clStatus());
     },
     gdrive_disconnect: () => { cl().connected = false; return clSave(clStatus()); },
+    cloud_keys: a => {
+      if(a.on){
+        const c = a.code === "new" ? codeNew() : a.code ? codeNorm(a.code) : (cl().code || codeNew());
+        if(!c) throw "That is not a sync code: it has 25 letters and digits, in five groups.";
+        cl().code = c;
+      }
+      cl().keys = !!a.on; cl().drop = !a.on; return clSave(clStatus());
+    },
+    cloud_take_keys: () => { clNeed(); const f = cl().file; const d = f && JSON.parse(f.text);
+      if(!d || !d.secrets) return {none: true};
+      if(d.secrets.lockedWith !== cl().code){ cl().keys = false; cl().drop = false; delete cl().code; clSave(); return {wrong: true}; }
+      cl().keysVersion = d.secrets.keysVersion; cl().takes = (cl().takes || 0) + 1; clSave(); return {restored: ["Vast API key", "SSH key"]}; },
+    cloud_code: () => { if(!cl().code) throw "This device has no sync code yet."; return {code: cl().code, link: "http://127.0.0.1:47213/vastdeck-pair?code=" + cl().code}; },
+    cloud_pair_wait: () => new Promise((res, rej) => realST(() => {
+      if(!st.scanned){ rej("No scan came within 3 minutes. Press Scan to try again, or type the code."); return; }
+      cl().code = codeNorm(st.scanned); cl().keys = true; cl().drop = false; res(clSave(clStatus()));
+    }, 30)),
     cloud_peek: () => { clNeed(); const f = cl().file; cl().peeks = (cl().peeks || 0) + 1; clSave();
       return f ? {exists: true, version: f.version, modified: f.modified, info: bkInfo(JSON.parse(f.text))} : {exists: false}; },
     cloud_push: a => { clNeed(); const f = cl().file;
       if(f && !a.force && f.version !== a.base) return {exists: true, conflict: true, version: f.version, modified: f.modified, info: bkInfo(JSON.parse(f.text))};
       const n = cl().pushes = (cl().pushes || 0) + 1, made = new Date(Date.UTC(2026, 11, 11, 9, n)).toISOString().replace(/\.\d+Z$/, "Z");
       const doc = {format: "vastdeck-backup", version: 1, made, app: "0.1.0", from: {os: st.os || "windows", arch: "x86_64", edition: st.edition || "Full"}, settings: a.settings};
+      if(cl().keys && cl().code) doc.secrets = {lockedWith: cl().code, keysVersion: cl().keysVersion || 1};
+      else if(!cl().drop && f && JSON.parse(f.text).secrets) doc.secrets = JSON.parse(f.text).secrets;   // another device's, kept
+      cl().drop = false;
       const v = String((f ? +f.version : 0) + 1);
       cl().file = {version: v, modified: made, text: JSON.stringify(doc)}; clSave();
       return {conflict: false, version: v, modified: made}; },
     cloud_pull: () => { clNeed(); const f = cl().file; if(!f) throw "There is nothing in the cloud yet. Sync from a device first.";
       cl().pulls = (cl().pulls || 0) + 1; clSave(); const d = JSON.parse(f.text);
-      return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d)}; },
+      const keys = !d.secrets ? null : !(cl().keys && cl().code) ? {locked: true} : d.secrets.lockedWith === cl().code ? {restored: ["Vast API key", "SSH key"]} : {wrong: true};
+      if(keys && keys.wrong){ cl().keys = false; cl().drop = false; delete cl().code; clSave(); }
+      if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
+      return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
     // Presets files: st.presetFiles is the Downloads folder.
     presets_save: a => {

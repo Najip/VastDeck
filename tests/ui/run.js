@@ -1470,6 +1470,146 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  // Keys sync: locked with a sync code, typed or scanned on the other device.
+  const PC_CODE = 'ABCDE-FGHJK-MNPQR-STVWX-YZ010', DOTS = '•••••-•••••-•••••-•••••-•••••';
+  const cloudWithKeys = (lockedWith, extra) => Object.assign({clientId: '123-abc.apps.googleusercontent.com', connected: true, account: 'me@gmail.com',
+    file: {version: '40', modified: '2026-12-11T10:00:00Z', text: JSON.stringify({format: 'vastdeck-backup', version: 1, made: '2026-12-11T10:00:00Z', app: '0.1.0', from: {os: 'windows', arch: 'x86_64', edition: 'Full'},
+           settings: {'vd.pick': {model: 'q8', gpu: 'b200', stack: 'ollama', kind: 'abl', sort: 'downloads'}}, secrets: {lockedWith, keysVersion: 5}})}}, extra || {});
+  const activityHas = (t, re) => t.page.waitForFunction(r => [...document.querySelectorAll('#activity > div')].some(d => new RegExp(r).test(d.textContent)), re.source, {timeout: 6000}).then(() => true, () => false);
+  {
+    // The PC turns keys sync on: a code is made, and the keys go up locked with it.
+    const cloud = {clientId: '123-abc.apps.googleusercontent.com', connected: true, account: 'me@gmail.com'};
+    const t = await open(browser, {cloud}, {'vd.pick': {model: 'q4', gpu: 'pro6000', stack: 'ollama', kind: 'abl', sort: 'downloads'}}, {permissions: ['clipboard-read', 'clipboard-write']}), {C, waitFor} = syncTools(t);
+    const ver = v => waitFor(x => JSON.parse(sessionStorage.getItem('fakeCloud')).file.version === x, v, 8000);
+    ok(await ver('1'), 'the first sync put this PC\'s settings in the cloud');
+    await t.page.click('#sync summary');
+    ok(!(await t.page.isChecked('#sync-keys')) && await t.page.locator('#sync-code').isHidden() && !JSON.parse((await C()).file.text).secrets, 'keys sync is off at first: no keys in the cloud');
+    await t.page.check('#sync-keys');
+    ok(await ver('2'), 'turned on: they went up at once');
+    let c = await C();
+    ok(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){4}$/.test(c.code || '') && JSON.parse(c.file.text).secrets.lockedWith === c.code, 'a sync code was made, and the keys are in the cloud locked with it');
+    ok(/ · keys too · /.test(await t.text('txt-sync')) && !(await t.page.locator('#sync-code').isHidden()) && await t.text('sync-code-txt') === DOTS, 'the card says so; the code stays hidden until asked for');
+    await t.page.click('#btn-sync-code-show');
+    await t.page.waitForTimeout(100);
+    ok(await t.text('sync-code-txt') === c.code && await t.page.locator('#sync-qr svg').count() === 1 && await t.text('btn-sync-code-show') === 'Hide',
+       'Show: the code and its QR code: ' + [await t.text('sync-code-txt'), c.code, await t.page.locator('#sync-qr svg').count(), await t.text('btn-sync-code-show')].join(' / '));
+    ok(await t.page.evaluate(code => { const q = qrcode(0, 'M'); q.addData('http://127.0.0.1:47213/vastdeck-pair?code=' + code); q.make();
+         const d = document.createElement('div'); d.innerHTML = q.createSvgTag({cellSize: 4, margin: 3, scalable: true}); return document.getElementById('sync-qr').innerHTML === d.innerHTML; }, c.code),
+       'the QR code holds the link to VastDeck on the phone itself, with the code');
+    ok(await t.page.evaluate(() => getComputedStyle(document.getElementById('sync-qr')).backgroundColor) === 'rgb(255, 255, 255)', 'dark on white whatever the theme, for cameras');
+    await t.page.click('#btn-sync-code-show');
+    ok(await t.text('sync-code-txt') === DOTS && await t.page.locator('#sync-qr').isHidden(), 'Hide');
+    await t.page.click('#btn-sync-code-copy');
+    await t.page.waitForTimeout(150);
+    ok(await t.page.evaluate(() => navigator.clipboard.readText()) === c.code && /Sync code copied/.test(await t.text('toast')), 'Copy');
+    ok(!(await t.page.evaluate(() => Object.keys(localStorage).map(k => localStorage.getItem(k)).join('\n'))).includes(c.code.slice(0, 11)), 'the code is never in the page\'s storage');
+    // A key changed here (a new Vast API key, say): it goes up by itself.
+    await t.page.evaluate(() => { const F = window.__FAKE; F.cloud.keysVersion = 2; sessionStorage.setItem('fakeCloud', JSON.stringify(F.cloud)); });
+    ok(await ver('3') && JSON.parse((await C()).file.text).secrets.keysVersion === 2, 'a key changed here: it went up by itself');
+    // A new code: the keys are locked again with it.
+    const was = c.code;
+    ok(await dbl(t.page, '#btn-sync-code-new') === 'Click again: your other devices then need the new code', 'New code asks for a second click');
+    ok(await ver('4'), 'and the keys went up again');
+    c = await C();
+    ok(c.code !== was && JSON.parse(c.file.text).secrets.lockedWith === c.code, 'locked with the new code');
+    // Off: the next sync takes them out of the cloud; the code stays for the next time.
+    await t.page.uncheck('#sync-keys');
+    ok(await ver('5'), 'turned off: synced at once');
+    c = await C();
+    ok(!JSON.parse(c.file.text).secrets && !!c.code && !c.keys && /other devices too/.test(await t.text('sync-msg')), 'the keys are out of the cloud, the code stays here, and it says other devices put theirs back');
+    ok(await t.page.locator('#sync-code').isHidden() && !/keys too/.test(await t.text('txt-sync')), 'the card says keys sync is off');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // A phone joins: the cloud holds keys locked with the PC's code; the code is typed.
+    const t = await open(browser, {cloud: cloudWithKeys(PC_CODE), os: 'android', edition: 'Android module'}), {C, waitText, waitFor} = syncTools(t);
+    await t.page.waitForFunction(() => typeof pick !== 'undefined' && pick.gpu === 'b200', null, {timeout: 5000}).catch(() => {});
+    ok(await activityHas(t, /The cloud also holds keys, locked with a sync code\. Turn on Sync keys too/), 'a new phone takes the settings; the keys stay locked, and it says how to take them');
+    await t.page.click('#sync summary');
+    await t.page.check('#sync-keys');
+    ok(await waitFor(() => !document.getElementById('sync-code-in').hidden) && await t.page.isChecked('#sync-keys') && !(await t.page.locator('#btn-sync-scan').isHidden()), 'turned on: it asks for the code; on a phone, Scan is offered');
+    ok(await t.page.evaluate(() => { const b = document.getElementById('btn-sync-code-lost'); b.click(); return b.textContent; }) === 'Click again: the keys in the cloud are replaced with this phone\'s', 'on a phone, the words say phone');
+    await t.page.waitForTimeout(150);
+    let c = await C();
+    ok(!c.keys && !c.code, 'nothing changed yet');
+    // Unchecked while asking: it stops asking, and nothing changes in the cloud.
+    await t.page.uncheck('#sync-keys');
+    c = await C();
+    ok(await t.page.locator('#sync-code-in').isHidden() && !c.drop && !!JSON.parse(c.file.text).secrets, 'unchecked while asking: back as it was, the cloud\'s keys untouched');
+    await t.page.check('#sync-keys');
+    await waitFor(() => !document.getElementById('sync-code-in').hidden);
+    await t.page.fill('#in-sync-code', 'ABCDE-FGHJK');
+    await t.page.click('#btn-sync-code-use');
+    ok(await waitText('sync-msg', /That is not a sync code/), 'a short code is refused');
+    await t.page.fill('#in-sync-code', 'ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ');
+    await t.page.click('#btn-sync-code-use');
+    ok(await waitText('sync-msg', /does not open the keys in the cloud/), 'another code: said');
+    await t.page.waitForTimeout(1000);
+    ok(/does not open the keys in the cloud/.test(await t.text('sync-msg')), 'and it stays said while the code is asked for (the timer does not clear it)');
+    c = await C();
+    ok(!c.keys && !c.code && JSON.parse(c.file.text).secrets.lockedWith === PC_CODE && c.file.version === '40' && !(await t.page.locator('#sync-code-in').isHidden()), 'that code forgotten, the cloud\'s keys untouched, still asking');
+    // Typed any way: lower case, spaces, l for 1 and o for 0.
+    await t.page.fill('#in-sync-code', 'abcde fghjk mnpqr stvwx yz0lo');
+    await t.page.press('#in-sync-code', 'Enter');
+    ok(await activityHas(t, /Took the keys from the cloud: Vast API key, SSH key\./), 'the code typed any way: the keys taken from the cloud');
+    c = await C();
+    ok(c.keys && c.code === PC_CODE && c.keysVersion === 5 && await t.page.inputValue('#in-sync-code') === '', 'keys sync on with the PC\'s code; the field emptied');
+    ok(await waitFor(() => document.getElementById('sync-code-in').hidden && !document.getElementById('sync-code').hidden), 'the code is offered here now, to set up more devices');
+    ok(await waitText('sync-msg', /Everything is in step with the cloud/), 'in step: ' + await t.text('sync-msg'));
+    await t.page.waitForTimeout(1500);
+    ok((await C()).file.version === '40', 'nothing went back up: the phone\'s keys are the cloud\'s now');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // A phone scans the PC's QR code instead: VastDeck on the phone takes the code.
+    const t = await open(browser, {cloud: cloudWithKeys(PC_CODE), os: 'android', edition: 'Android module'}), {C, waitText, waitFor} = syncTools(t);
+    await t.page.waitForFunction(() => typeof pick !== 'undefined' && pick.gpu === 'b200', null, {timeout: 5000}).catch(() => {});
+    await t.page.click('#sync summary');
+    await t.page.check('#sync-keys');
+    await waitFor(() => !document.getElementById('sync-code-in').hidden);
+    await t.page.click('#btn-sync-scan');
+    ok(await waitText('sync-msg', /No scan came within 3 minutes/), 'no scan: said');
+    await t.page.evaluate(c => { window.__FAKE.scanned = c; }, PC_CODE);
+    await t.page.click('#btn-sync-scan');
+    ok(await activityHas(t, /Sync code taken from the scan/) && await activityHas(t, /Took the keys from the cloud/), 'scanned: the code taken, and the keys with it');
+    const c = await C();
+    ok(c.keys && c.code === PC_CODE && (await C()).file.version === '40', 'keys sync on with the PC\'s code, nothing went back up');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // Lost the code: this device's keys replace the cloud's, locked with a new code.
+    const t = await open(browser, {cloud: cloudWithKeys('QQQQQ-QQQQQ-QQQQQ-QQQQQ-QQQQQ')}), {C, waitFor} = syncTools(t);
+    await t.page.waitForFunction(() => typeof pick !== 'undefined' && pick.gpu === 'b200', null, {timeout: 5000}).catch(() => {});
+    await t.page.click('#sync summary');
+    await t.page.check('#sync-keys');
+    await waitFor(() => !document.getElementById('sync-code-in').hidden);
+    ok(await t.page.locator('#btn-sync-scan').isHidden(), 'on a PC, no Scan: the phone scans the PC');
+    ok(await dbl(t.page, '#btn-sync-code-lost') === 'Click again: the keys in the cloud are replaced with this PC\'s', 'Lost the code asks for a second click');
+    ok(await waitFor(() => JSON.parse(sessionStorage.getItem('fakeCloud')).file.version === '41'), 'and this PC\'s keys went up');
+    const c = await C();
+    ok(c.keys && /^[0-9A-Z]{5}(-[0-9A-Z]{5}){4}$/.test(c.code || '') && c.code !== 'QQQQQ-QQQQQ-QQQQQ-QQQQQ-QQQQQ' && JSON.parse(c.file.text).secrets.lockedWith === c.code, 'locked with a new code');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // This device's code no longer opens the cloud's keys (the PC made a new code):
+    // its keys stay, keys sync goes off, and its next push leaves the cloud's keys be.
+    const t = await open(browser, {cloud: cloudWithKeys('QQQQQ-QQQQQ-QQQQQ-QQQQQ-QQQQQ', {keys: true, code: PC_CODE})}), {C, waitFor} = syncTools(t);
+    await t.page.waitForFunction(() => typeof pick !== 'undefined' && pick.gpu === 'b200', null, {timeout: 5000}).catch(() => {});
+    ok(await activityHas(t, /locked with another sync code, so this PC's keys stayed as they were, and keys sync is off here/), 'said, as an error');
+    let c = await C();
+    ok(!c.keys && !c.code, 'keys sync is off here, the old code forgotten');
+    await t.page.evaluate(() => { opt.count = 2; savePick(); render(); });
+    ok(await waitFor(() => JSON.parse(sessionStorage.getItem('fakeCloud')).file.version === '41'), 'a change here still goes up');
+    c = await C();
+    ok(JSON.parse(c.file.text).settings['vd.opt'].count === 2 && JSON.parse(c.file.text).secrets.lockedWith === 'QQQQQ-QQQQQ-QQQQQ-QQQQQ-QQQQQ', 'and the keys in the cloud stay as the PC locked them');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('V. the GPU recommended for the model; prompts that fit the model and its GPU');
   {
     // With Vast's measurements: any type Vast offers; one not in the list is suggested.

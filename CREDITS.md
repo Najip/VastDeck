@@ -46,6 +46,8 @@ VastDeck claims no affiliation with or endorsement by any of them.
   `src-tauri/Cargo.lock`.
 - **RustCrypto** (aes-gcm, pbkdf2, sha2) — the encryption of a backup's keys. MIT / Apache-2.0.
   https://github.com/RustCrypto
+- **QR Code Generator** (Kazuhiko Arase) — the sync code's QR code; bundled unchanged as
+  `src/vendor/qrcode.js`. MIT. https://github.com/kazuhikoarase/qrcode-generator
 
 If your project is listed here and you'd like the wording, link, or attribution changed,
 please open an issue.

@@ -1409,7 +1409,13 @@ async function bkRestore(){
 // After the reload: what the restore brought, in Activity.
 function bkReport(){
   const r = restoredReport; restoredReport = null;
-  if(r && r.sync){ act("Using the settings from the cloud, " + r.line + ".", "good"); return; }
+  if(r && r.sync){
+    const k = r.keys || {};
+    act("Using the settings from the cloud, " + r.line + (Array.isArray(k.restored) && k.restored.length ? ", and its keys (" + k.restored.join(", ") + ")" : "") + ".", "good");
+    if(k.locked) act("The cloud also holds keys, locked with a sync code. Turn on Sync keys too (card 2) and type or scan the code to take them.", "dim");
+    if(k.wrong) act("The keys in the cloud are locked with another sync code, so this " + dev() + "'s keys stayed as they were, and keys sync is off here. Turn Sync keys too on again (card 2) and type or scan the new code.", "err");
+    return;
+  }
   if(!r || !Array.isArray(r.restored)) return;
   act("Restored the backup " + r.line + ": " + r.restored.join(", ") + ".", "good");
   if(r.keysLeft) act("Its keys and tokens stayed out (no passphrase given). Restore it again with the passphrase to bring them too.", "dim");

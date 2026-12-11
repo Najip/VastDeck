@@ -308,9 +308,10 @@ Open WebUI's own `{{CURRENT_DATE}}`, which Open WebUI fills in for each chat; it
 
 `src-tauri/src/cloud.rs` keeps one file, `vastdeck-sync.json`, in VastDeck's hidden
 app folder on Google Drive (scope `drive.appdata`, which Google classes as
-non-sensitive, so no app review). The file is a backup document made without a
-passphrase (`backup::make`), so it holds the page's settings and never the keys or
-tokens.
+non-sensitive, so no app review). The file is a backup document (`backup::make`):
+the page's settings, and with "Sync keys too" the keys and tokens (`gather_secrets`)
+sealed with the device's sync code as the passphrase (PBKDF2-SHA256, AES-256-GCM, as a
+backup's).
 
 - **Sign-in:** Google's OAuth flow for desktop apps. VastDeck binds
   `127.0.0.1:<random port>`, opens the consent page in the device's browser (`am start`
@@ -335,6 +336,24 @@ tokens.
   starts again with them); the fingerprint is then taken at the next sync, after the
   new page has written its own defaults. A device with nothing set yet takes the
   cloud's settings without asking.
+- **Sync code:** 16 random bytes as 25 Crockford base32 characters in five groups
+  (`code_new`); typed codes are read in any case, with spaces, `O` as `0` and `I`/`L`
+  as `1` (`code_norm`). It is kept in `cloud.json` and never sent anywhere. The page
+  counts the keys in its fingerprint through `keysHash` (SHA-256 of the keys and the
+  code, 8 bytes), so a new key or a new code goes up like a changed setting.
+- **Scan:** the QR code (made in the page by qrcode-generator, `src/vendor`) holds
+  `http://127.0.0.1:47213/vastdeck-pair?code=…`. The phone's camera opens it in the
+  phone's browser; `cloud_pair_wait` there has bound that port (for up to 3 minutes),
+  takes a valid code, answers with a page that drops the code from the address
+  (`history.replaceState`, `no-store`), and turns keys sync on.
+- **Joining:** a device that gets the code (`cloud_keys` with a typed code, or the scan)
+  first takes the cloud's keys with `cloud_take_keys`, so its own do not go over them;
+  when its settings had not changed, the keys taken do not count as a change of its
+  own. A code that does not open the cloud's keys (on joining, or on a pull after
+  another device made a new code) is forgotten and keys sync turned off
+  (`forget_code`), so the device never puts its keys back locked with the old code.
+- **Keys off:** a device without keys sync carries the cloud's locked keys over into
+  what it pushes. Turning keys sync off sets `drop`, and only that push leaves them out.
 
 ## Logging
 

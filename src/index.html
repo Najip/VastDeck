@@ -141,6 +141,20 @@
             <div id="sync-on" hidden>
               <div class="line" style="margin-top:8px"><span class="dot" id="dot-sync"></span><span class="grow" id="txt-sync"></span></div>
               <label class="chk"><input type="checkbox" id="sync-auto" checked /> Sync by itself (at start, and after changes)</label>
+              <label class="chk"><input type="checkbox" id="sync-keys" /> Sync keys too, locked with a sync code (Vast API key, SSH key, Cloudflare, GitHub)</label>
+              <div id="sync-code" hidden>
+                <div class="inrow" style="margin-top:6px"><span class="grow mono" id="sync-code-txt">•••••-•••••-•••••-•••••-•••••</span>
+                  <button class="btn sm" id="btn-sync-code-show">Show</button><button class="btn sm" id="btn-sync-code-copy">Copy</button><button class="btn sm" id="btn-sync-code-new">New code</button></div>
+                <div class="qrbox" id="sync-qr" hidden></div>
+                <p class="hint">On your other device, turn on Sync keys too and type this code. Or, on a phone, press Scan there and point its camera at this QR code.</p>
+              </div>
+              <div id="sync-code-in" hidden>
+                <p class="hint" id="sync-code-why">The cloud holds keys locked with a sync code. Type the code from your other device (Show there).</p>
+                <div class="inrow"><input type="text" id="in-sync-code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" />
+                  <button class="btn sm" id="btn-sync-code-use">Use this code</button></div>
+                <div class="btns"><button class="btn sm" id="btn-sync-scan" hidden>Scan with this phone</button>
+                  <button class="btn sm" id="btn-sync-code-lost">Lost the code? Make a new one</button></div>
+              </div>
               <div class="btns">
                 <button class="btn sm" id="btn-sync-now">Sync now</button>
                 <button class="btn sm" id="btn-sync-take" hidden>Use the cloud's settings</button>
@@ -152,7 +166,7 @@
               </div>
             </div>
             <p class="hint" id="sync-msg"></p>
-            <p class="hint">What syncs: the same settings as a backup without a passphrase (your choices, options, presets, the guide and the instance you follow), kept in VastDeck's own hidden folder in your Drive. Keys and tokens never go to the cloud: each device keeps its own, or move them with a backup.</p>
+            <p class="hint">What syncs: the settings a backup holds (your choices, options, presets, the guide and the instance you follow), kept in VastDeck's own hidden folder in your Drive. Keys go too only with Sync keys too, locked with the sync code on this device before they leave it; the code itself never goes to the cloud.</p>
           </details>
         </section>
 
@@ -435,6 +449,7 @@
 <script src="bridge-ksu.js"></script>
 <script src="manual.js"></script>
 <script src="presets.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
