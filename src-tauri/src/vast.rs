@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{gpu_speeds, gpu_types, instance_summary, offer_query, offer_summary, rank_offers, rental_price};
+use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -450,6 +450,72 @@ pub async fn vast_prepay(app: AppHandle, id: u64, amount: f64) -> Result<Value, 
         let r = json!({ "months": v["timescale"].as_f64(), "discount": v["discount_rate"].as_f64() });
         log(&app, false, format!("instance {id}: prepaid ${amount:.2}, {r}"));
         Ok(r)
+    })
+    .await
+}
+
+/// A reserved instance's deposit (util::deposit_summary), or null when it has none.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_deposit(app: AppHandle, id: u64) -> Result<Value, String> {
+    blocking(move || match call(&app, "GET", &format!("/instances/balance/{id}/"), &[], None, true) {
+        Ok(v) => Ok(deposit_summary(&v)),
+        Err(e) if is_status(&e, 404) => Ok(Value::Null),
+        Err(e) => Err(e),
+    })
+    .await
+}
+
+/// Restarts an instance's container ("reboot") or makes it again from a freshly
+/// pulled image ("recycle", which deletes what was on its disk). Either way the
+/// instance keeps its machine and its place on the GPU, so a reserved one stays
+/// reserved. Sent once.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_restart(app: AppHandle, id: u64, fresh: bool) -> Result<(), String> {
+    blocking(move || {
+        let what = if fresh { "recycle" } else { "reboot" };
+        let v = call(&app, "PUT", &format!("/instances/{what}/{id}/"), &[], Some(json!({})), false)?;
+        if v["success"].as_bool() == Some(false) {
+            return Err(format!("Vast.ai did not {what} it: {}", v["msg"].as_str().or(v["error"].as_str()).unwrap_or("no reason given")));
+        }
+        log(&app, false, format!("instance {id}: {what} asked"));
+        Ok(())
+    })
+    .await
+}
+
+/// The last lines of an instance's log (the container's output, or with `daemon`
+/// Vast's own log for it on the machine), read without SSH. Vast prepares the log
+/// and answers an address to fetch it from; it can take a few seconds to appear.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_logs(app: AppHandle, id: u64, tail: u32, daemon: bool) -> Result<String, String> {
+    blocking(move || {
+        let mut body = json!({ "tail": tail.clamp(10, 2000).to_string() });
+        if daemon {
+            body["daemon_logs"] = json!("true");
+        }
+        let v = call(&app, "PUT", &format!("/instances/request_logs/{id}/"), &[], Some(body), true)?;
+        let url = v["result_url"].as_str().filter(|u| logs_url_ok(u)).ok_or_else(|| {
+            format!("Vast.ai did not give the log: {}", v["msg"].as_str().unwrap_or("no address in its answer"))
+        })?;
+        let c = client()?;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(500));
+            let Ok(r) = c.get(url).send() else { continue };
+            if r.status().is_success() {
+                let mut t = r.text().map_err(|e| format!("Could not read the log: {e}"))?;
+                // At most the last 200 KB, without colour codes and empty lines.
+                if t.len() > 200_000 {
+                    let mut cut = t.len() - 200_000;
+                    while !t.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    t = t[cut..].to_string();
+                }
+                let lines: Vec<String> = t.lines().map(strip_ansi).filter(|l| !l.trim().is_empty()).collect();
+                return Ok(lines.join("\n"));
+            }
+        }
+        Err("The log was not ready after 10 seconds. Try again in a moment.".into())
     })
     .await
 }

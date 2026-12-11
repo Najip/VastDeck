@@ -73,6 +73,18 @@ disk, upload speed, costs and the parts of the price) for each offer's Details.
   billed (the bid, or the reserved price). Reservations VastDeck made are remembered
   (`vd.reserved`), so Stop, Destroy and the close question can warn that destroying
   early takes back the discount plus a 5% fee and that stopping frees the GPU.
+- *Reserving later*: card 5 prepays the followed instance (`vast_prepay`) for 1, 3
+  or 6 months; a first reservation is estimated with the host's discount
+  (`credit_discount_max` on the instance), more is counted at the price now. The
+  deposit is read with `GET /instances/balance/{id}/` (`vast_deposit`: refundable now,
+  discount so far, term), at most once a minute; one found there marks the instance as
+  reserved. A reserved instance is left out of the credit runway.
+- *Fixing in place*: `vast_restart` asks Vast to reboot the container
+  (`/instances/reboot/{id}/`) or recycle it from a freshly pulled image
+  (`/instances/recycle/{id}/`); both keep the machine and the GPU's priority, then
+  VastDeck resumes as Provision & launch does. `vast_logs` asks for the last lines
+  (`/instances/request_logs/{id}/`) and fetches them from the https address Vast
+  answers, so a start that never reaches SSH can still be read.
 
 ## Workflow
 

@@ -355,6 +355,14 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
                 a["price"].as_f64(),
             )))
         }
+        "vast_deposit" => to_json(block_on(vast::vast_deposit(h(), arg_u64(a, "id")?))),
+        "vast_restart" => to_json(block_on(vast::vast_restart(h(), arg_u64(a, "id")?, a["fresh"].as_bool().unwrap_or(false)))),
+        "vast_logs" => to_json(block_on(vast::vast_logs(
+            h(),
+            arg_u64(a, "id")?,
+            u32::try_from(a["tail"].as_u64().unwrap_or(200)).unwrap_or(200),
+            a["daemon"].as_bool().unwrap_or(false),
+        ))),
         "vast_prepay" => to_json(block_on(vast::vast_prepay(h(), arg_u64(a, "id")?, a["amount"].as_f64().ok_or("amount is missing")?))),
         "vast_set_state" => to_json(block_on(vast::vast_set_state(h(), arg_u64(a, "id")?, arg_str(a, "state")?))),
         "vast_destroy" => to_json(block_on(vast::vast_destroy(h(), arg_u64(a, "id")?))),

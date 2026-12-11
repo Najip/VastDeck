@@ -216,6 +216,8 @@ pub fn instance_summary(v: &Value) -> Value {
         "image": text(&v["image_uuid"]),
         // Rented with a bid (interruptible).
         "bid": v["is_bid"].as_bool().unwrap_or(false),
+        // The host's largest discount for reserving (prepaying) this instance.
+        "discount_max": v["credit_discount_max"].as_f64(),
         "addrs": addrs,
     })
 }
@@ -1200,6 +1202,22 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
     Ok(q)
 }
 
+/// A reserved instance's deposit as Vast reports it (show deposit): what would come
+/// back if it were destroyed now, the discount received so far, and the months the
+/// discount was given for. Null when Vast reports nothing.
+pub fn deposit_summary(v: &Value) -> Value {
+    if v.is_null() || v["success"].as_bool() == Some(false) {
+        return Value::Null;
+    }
+    let f = |k: &str| v[k].as_f64().or_else(|| v[k].as_str().and_then(|s| s.trim().parse().ok()));
+    json!({ "refundable": f("refundable_deposit"), "discount": f("total_discount"), "months": f("discount_months") })
+}
+
+/// Where Vast puts an instance's log for VastDeck to read: only an https address.
+pub fn logs_url_ok(u: &str) -> bool {
+    u.starts_with("https://") && u.len() < 4096 && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Days in a month, as VastDeck counts a reserved term (730 hours).
 pub const MONTH_DAYS: f64 = 730.0 / 24.0;
 
@@ -1605,6 +1623,16 @@ mod tests {
         assert_eq!(q["datacenter"], json!({ "eq": true }));
         assert!(q.get("direct_port_count").is_none());
         assert_eq!(q["order"][0], json!(["inet_down", "desc"]));
+    }
+
+    #[test]
+    fn a_deposit_and_a_log_address_are_read_safely() {
+        assert_eq!(deposit_summary(&json!({ "success": true, "refundable_deposit": 41.5, "total_discount": 3.2, "discount_months": "3" })),
+                   json!({ "refundable": 41.5, "discount": 3.2, "months": 3.0 }));
+        assert!(deposit_summary(&json!({ "success": false, "msg": "not found" })).is_null());
+        assert_eq!(deposit_summary(&json!({}))["refundable"], Value::Null);
+        assert!(logs_url_ok("https://s3.amazonaws.com/vast-logs/abc?X-Amz-Signature=1"));
+        assert!(!logs_url_ok("http://example.com/log") && !logs_url_ok("https://a b") && !logs_url_ok("file:///etc/passwd"));
     }
 
     #[test]
