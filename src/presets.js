@@ -33,8 +33,13 @@ const PS_MAX_FILE = 64 * 1024;
 // that, and the rest is left for the other settings.
 const PS_BUDGET = 40 * 1024;
 const PS_FULL = "your presets would go over 40 KB, the most a backup can carry. Shorten or delete some first";
-const PS_ENGINES = [["duckduckgo", "DuckDuckGo (no key)"], ["brave", "Brave Search"], ["tavily", "Tavily"],
-                    ["google_pse", "Google PSE"], ["searxng", "SearXNG (your own)"]];
+// Web search engines (search.rs ENGINES, plus DuckDuckGo). Google PSE is left out:
+// Google ends its Custom Search JSON API on 1 January 2027.
+const PS_ENGINES = [["duckduckgo", "DuckDuckGo (no key)"], ["brave", "Brave Search"], ["tavily", "Tavily"], ["kagi", "Kagi"],
+                    ["serper", "Serper"], ["serpapi", "SerpApi"], ["exa", "Exa"], ["searxng", "SearXNG (your own)"]];
+// Where each engine gives its key (SearXNG: its documentation, for running one).
+const SK_GET = {brave: "https://api-dashboard.search.brave.com/app/keys", tavily: "https://app.tavily.com", kagi: "https://kagi.com/settings/api",
+                serper: "https://serper.dev", serpapi: "https://serpapi.com/manage-api-key", exa: "https://dashboard.exa.ai", searxng: "https://docs.searxng.org"};
 // Settings VastDeck sets itself on every rental; "More model-server settings" may not.
 const PS_ENV_MANAGED = {OLLAMA_KV_CACHE_TYPE: "GPU tuning", OLLAMA_CONTEXT_LENGTH: "the plan's context",
                         OLLAMA_FLASH_ATTENTION: "the Flash attention box", OLLAMA_KEEP_ALIVE: "the Keep the model loaded field"};
@@ -301,7 +306,7 @@ const PS_UI = {
     help: "What the chat model is told before every conversation. The Chat model preset chooses which one it uses.",
     fields: [{k: "text", type: "area", label: "Prompt", rows: 9}]},
   admin: {title: "Chat settings", use: true, item: "chat settings preset",
-    help: "Settings for the whole chat on this PC. Keys, such as a search engine's, are typed into Open WebUI itself, never here.",
+    help: "Settings for the whole chat on this PC. A search engine's key is kept under Keys for the chat, never in a preset.",
     fields: [{k: "signup", type: "check", label: "Let other people sign up"},
              {k: "memories", type: "check", label: "Memories on"},
              {k: "openai", type: "check", label: "Keep the OpenAI connection on"},
@@ -532,7 +537,7 @@ function psRenderGpu(){
   const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
   note.id = "ps-gpu-note"; box.appendChild(note);
 }
-function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); }
+function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); }
 
 // ---------------------------------------------------------------- save and load presets
 function psIoNote(text, warn){ const n = $("ps-io-note"); n.textContent = text; n.className = "hint" + (warn ? " warn" : ""); }
@@ -653,8 +658,13 @@ async function psApply(){
       say("Chat settings “" + a.name + "”: sign-ups " + (a.signup ? "open" : "closed") + ", memories " + (a.memories ? "on" : "off") +
           ", web search " + (a.web ? "on" : "off") + ", OpenAI connection " + (a.openai ? "on" : "off") +
           (a.ollama ? ", the model at " + want : "") + ".", "good");
-      if(a.web && a.engine !== "duckduckgo")
-        say("Type the " + (PS_ENGINES.find(e => e[0] === a.engine) || [, a.engine])[1] + " key into Open WebUI yourself (Admin Panel → Settings → Web Search). VastDeck never keeps keys.", "dim");
+      // The engine's key goes from the program to Open WebUI, never through the page.
+      if(a.web && a.engine !== "duckduckgo"){
+        const name = (PS_ENGINES.find(e => e[0] === a.engine) || [, a.engine])[1];
+        const k = await inv("webui_search", {port, token: tok, engine: a.engine});
+        say(k.set ? "Web search with " + name + ": its key went from VastDeck to Open WebUI." :
+            "Web search uses " + name + ", but VastDeck has no key for it: add it under Keys for the chat, then apply again.", k.set ? "good" : "dim");
+      }
     });
 
     // 2. Memories: only the ones the chat does not have yet.
@@ -843,6 +853,53 @@ async function ghCheck(){
   finally{ b.disabled = false; ghLoad(); }
 }
 
+// Search engines' keys (search.rs): kept by the program; the page sees which engines
+// have one and its last 4 characters (a SearXNG's host).
+let skSt = {}, skShown = null;
+const SK_KEYED = () => PS_ENGINES.filter(e => e[0] !== "duckduckgo");
+const skName = id => (PS_ENGINES.find(e => e[0] === id) || [, id])[1];
+function skNote(text, warn){ const n = $("sk-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
+function skRender(){
+  const sel = $("sel-sk");
+  if(!sel.options.length) SK_KEYED().forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sel.appendChild(o); });
+  // The engine of the Chat settings in use, the first time.
+  if(!skShown){ const e = psUsed("admin").engine; skShown = SK_KEYED().some(x => x[0] === e) ? e : "brave"; }
+  sel.value = skShown;
+  const id = skShown, has = skSt[id], url = id === "searxng";
+  $("in-sk-key").type = url ? "text" : "password";
+  $("in-sk-key").placeholder = url ? "https://search.example.com/search" : has ? "Paste a new key to replace it" : skName(id) + " API key";
+  $("txt-sk").textContent = (has ? (url ? "Saved: your SearXNG at " + has.hint + "." : "Saved: a " + skName(id) + " key ending in " + has.hint + ".") :
+    url ? "No SearXNG address saved." : "No " + skName(id) + " key saved.") +
+    (Object.keys(skSt).length ? " Keys here: " + SK_KEYED().filter(e => skSt[e[0]]).map(e => e[1]).join(", ") + "." : "");
+  $("btn-sk-check").disabled = $("btn-sk-remove").disabled = !has;
+  $("btn-sk-get").textContent = url ? "How to run one" : "Get a key";
+}
+async function skLoad(){ if(inApp){ try{ skSt = await inv("search_status"); }catch(e){} } skRender(); }
+async function skSave(){
+  if(!inApp){ skNote("Keys work inside the VastDeck app.", true); return; }
+  const v = $("in-sk-key").value.trim();
+  if(!v){ skNote(skShown === "searxng" ? "Type the address first." : "Paste the key first.", true); return; }
+  try{
+    skSt = await inv("search_set_key", {engine: skShown, key: v});
+    $("in-sk-key").value = ""; skRender();
+    skNote("Saved. Check tries one search with it; Apply presets gives it to the chat when " + skName(skShown) + " is the engine in Chat settings.");
+  }catch(e){ skNote(msg(e), true); }
+}
+async function skRemove(){
+  try{ skSt = await inv("search_set_key", {engine: skShown, key: ""}); skRender(); skNote("Removed from VastDeck. Open WebUI keeps its copy until you change it there or apply another engine's key."); }
+  catch(e){ skNote(msg(e), true); }
+}
+async function skCheck(){
+  const b = $("btn-sk-check");
+  if(b.disabled) return;
+  b.disabled = true; skNote("Asking " + skName(skShown) + "…");
+  try{
+    const r = await inv("search_check", {engine: skShown});
+    skNote(skName(skShown) + " takes it" + (r.results != null ? ": " + r.results + " result" + (r.results === 1 ? "" : "s") + " for a test search" : "") + ".");
+  }catch(e){ skNote(msg(e), true); }
+  finally{ skRender(); }
+}
+
 // ---------------------------------------------------------------- start
 function psInit(){
   psState();
@@ -866,4 +923,10 @@ function psInit(){
   $("btn-gh-code-cancel").onclick = () => inv("github_signin_cancel").catch(() => {});
   $("btn-gh-renew").onclick = ghRenew;
   confirmClick($("btn-gh-signout"), "Click again to sign out", ghSignout);
+  $("sel-sk").onchange = () => { skShown = $("sel-sk").value; $("in-sk-key").value = ""; skNote(""); skRender(); };
+  $("btn-sk-save").onclick = skSave;
+  $("in-sk-key").addEventListener("keydown", e => { if(e.key === "Enter") skSave(); });
+  $("btn-sk-check").onclick = skCheck;
+  confirmClick($("btn-sk-remove"), "Click again to remove it", skRemove);
+  $("btn-sk-get").onclick = () => { const u = SK_GET[skShown]; if(u) inv("open_url", {url: u}).catch(() => window.open(u, "_blank")); };
 }

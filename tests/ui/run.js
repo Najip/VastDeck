@@ -1867,6 +1867,62 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('X. web search keys: kept by the program, checked, and sent to the chat from there');
+  {
+    const t = await open(browser, {ow: owSeed()}), {waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    const engines = await t.page.evaluate(() => [...document.querySelectorAll('#sel-sk option')].map(o => o.value));
+    ok(JSON.stringify(engines) === '["brave","tavily","kagi","serper","serpapi","exa","searxng"]' && await t.page.inputValue('#sel-sk') === 'brave',
+       'the engines that need a key; Brave Search first (Chat settings use DuckDuckGo): ' + engines.join(','));
+    ok(await t.text('txt-sk') === 'No Brave Search key saved.' && await t.page.isDisabled('#btn-sk-check') && await t.page.getAttribute('#in-sk-key', 'type') === 'password', 'nothing saved yet');
+    await t.page.click('#btn-sk-get');
+    await t.page.waitForTimeout(100);
+    ok((await t.fake()).opened.includes('https://api-dashboard.search.brave.com/app/keys'), 'Get a key opens Brave\'s API keys page');
+    await t.page.fill('#in-sk-key', 'short'); await t.page.click('#btn-sk-save');
+    ok(await waitText('sk-note', /That is not a Brave Search key/), 'a key that is not one is refused');
+    const key = 'BSAxk29dKq8mZpLwR7tYvN3hJ6cVfG1sW9q';
+    await t.page.fill('#in-sk-key', key); await t.page.press('#in-sk-key', 'Enter');
+    ok(await waitText('txt-sk', /^Saved: a Brave Search key ending in sW9q\. Keys here: Brave Search\.$/) && await t.page.inputValue('#in-sk-key') === '', 'saved; only its last 4 shown: ' + await t.text('txt-sk'));
+    ok(!(await t.page.evaluate(() => Object.keys(localStorage).map(k => localStorage.getItem(k)).join('\n'))).includes('BSAxk29'), 'the key is never in the page\'s storage');
+    await t.page.click('#btn-sk-check');
+    ok(await waitText('sk-note', /^Brave Search takes it: 1 result for a test search\.$/), 'Check: one test search');
+    await t.page.evaluate(() => { window.__FAKE.skBad = true; });
+    await t.page.click('#btn-sk-check');
+    ok(await waitText('sk-note', /does not take this key \(401\)/), 'a key the engine refuses: said');
+    await t.page.evaluate(() => { window.__FAKE.skBad = false; });
+    // SearXNG: an address, shown by its host only.
+    await t.page.selectOption('#sel-sk', 'searxng');
+    ok(await t.page.getAttribute('#in-sk-key', 'type') === 'text' && await t.text('btn-sk-get') === 'How to run one', 'SearXNG takes an address');
+    await t.page.fill('#in-sk-key', 'search.example.com'); await t.page.click('#btn-sk-save');
+    ok(await waitText('sk-note', /not the address of a SearXNG/), 'an address without http is refused');
+    await t.page.fill('#in-sk-key', 'https://me:pw@search.example.com/search'); await t.page.click('#btn-sk-save');
+    ok(await waitText('txt-sk', /^Saved: your SearXNG at search\.example\.com\. Keys here: Brave Search, SearXNG \(your own\)\.$/), 'shown by its host only: ' + await t.text('txt-sk'));
+    // Apply with Brave Search in Chat settings: the key goes from the program to Open WebUI.
+    await t.page.selectOption('#ps-admin-sel', 'private');
+    await t.page.check('#ps-admin-f-web');
+    await t.page.selectOption('#ps-admin-f-engine', 'brave');
+    const want = await t.page.evaluate(() => plan.id);
+    await t.page.evaluate(w => { window.__FAKE.ow.list = [w.includes(':') ? w : w + ':latest']; }, want);
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\. The chat on this PC uses these presets now\./), 'applied: ' + (await out()).join(' | '));
+    let f = await t.fake();
+    ok(f.ow.web.WEB_SEARCH_ENGINE === 'brave' && f.ow.web.BRAVE_SEARCH_API_KEY === key && (await out()).includes('Web search with Brave Search: its key went from VastDeck to Open WebUI.'),
+       'Open WebUI searches with Brave Search, with the key from VastDeck');
+    ok(JSON.stringify(calls(f, 'webui_search').map(c => Object.keys(c[1]).sort())) === '[["engine","port","token"]]' && !JSON.stringify(calls(f, 'webui_call')).includes('BSAxk29'),
+       'the page sent only the engine: the key never went through it');
+    // An engine with no key here.
+    await t.page.selectOption('#ps-admin-f-engine', 'tavily');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && (await out()).includes('Web search uses Tavily, but VastDeck has no key for it: add it under Keys for the chat, then apply again.'), 'no key for the engine: said');
+    // Removed.
+    await t.page.selectOption('#sel-sk', 'brave');
+    ok(await dbl(t.page, '#btn-sk-remove') === 'Click again to remove it', 'Remove asks for a second click');
+    ok(await waitText('txt-sk', /^No Brave Search key saved\. Keys here: SearXNG \(your own\)\.$/), 'removed');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

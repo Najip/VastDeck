@@ -75,8 +75,8 @@ comes with the Android module; it runs on your device, never on the rented machi
 **Backup and restore** in card 2 saves VastDeck's settings as one file in your
 Downloads folder: the model and GPU choice, the options, your presets, the guide's
 progress and the instance you follow. With a passphrase (8 characters or more) the Vast API key,
-VastDeck's SSH key, the Cloudflare settings and the GitHub token go along too, locked
-with that passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
+VastDeck's SSH key, the Cloudflare settings, the GitHub token and the search keys go
+along too, locked with that passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
 can unlock them without it.
 
 The file restores in VastDeck on any system and processor (Windows, macOS, Linux or
@@ -134,6 +134,14 @@ VastDeck on this PC (`http://127.0.0.1:47216/mcp`, with a key of VastDeck's own)
 adds your sign-in or token: Open WebUI never holds a GitHub token, and GitHub's tools
 work while VastDeck is open. With GitHub tools off, or no sign-in or token, the next
 apply takes them out again.
+
+**Web search** in the same card keeps the key of a search engine: Brave Search, Tavily,
+Kagi, Serper, SerpApi or Exa (**Get a key** opens the engine's page for one), or the
+address of your own SearXNG. **Check** tries one small search with it. When the Chat
+settings preset uses that engine, Apply presets puts the key into Open WebUI's web
+search settings from VastDeck itself (the page never holds it), since Open WebUI does
+the searching. Google PSE is not offered: Google ends its Custom Search JSON API on
+1 January 2027. Search keys are in backups and keys sync, locked.
 
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed

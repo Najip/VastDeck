@@ -387,7 +387,7 @@
         </section>
         <section class="card" id="ps-keys">
           <h2>Keys for the chat</h2>
-          <p class="hint top">Kept by VastDeck on this PC, never in presets. They go only to GitHub, never to the rented machine or to Open WebUI: the chat reaches GitHub through VastDeck. A pasted token goes to the cloud only with Sync keys too, locked; a sign-in stays on this PC.</p>
+          <p class="hint top">Kept by VastDeck on this PC, never in presets and never on the rented machine. A GitHub sign-in or token goes only to GitHub: the chat reaches GitHub through VastDeck. A search key goes to Open WebUI on this PC, which does the searching. Keys go to the cloud only with Sync keys too, locked; a GitHub sign-in stays on this PC.</p>
           <h3>GitHub</h3>
           <p class="hint" id="txt-gh">Not signed in to GitHub.</p>
           <div class="btns">
@@ -419,6 +419,15 @@
               <li><b>Generate token</b>, copy it, paste it above and press <b>Save</b>, then <b>Check</b>.</li>
             </ol>
           </details>
+          <h3>Web search</h3>
+          <p class="hint">The key of the search engine chosen in Chat settings goes to Open WebUI on this PC when you apply: Open WebUI does the searching.</p>
+          <div class="psgrid"><div class="psf"><label class="lbl" for="sel-sk">Engine</label><select id="sel-sk"></select></div></div>
+          <div class="inrow"><input type="password" id="in-sk-key" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-sk-save">Save</button></div>
+          <p class="hint" id="txt-sk"></p>
+          <div class="btns"><button class="btn sm" id="btn-sk-check" disabled>Check</button><button class="btn sm" id="btn-sk-remove" disabled>Remove</button>
+            <button class="btn sm" id="btn-sk-get">Get a key</button></div>
+          <p class="hint" id="sk-note"></p>
         </section>
         <section class="card ps" id="ps-gpu"></section>
         <section class="card ps" id="ps-rental"></section>

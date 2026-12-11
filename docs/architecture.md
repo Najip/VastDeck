@@ -331,6 +331,16 @@ to `https://api.githubcopilot.com/mcp/` with the current token and the read-only
 toolset headers, renews a signed-in token once when GitHub answers 401, and streams the
 answer back (events as they come). It logs the method and GitHub's status only.
 
+**Web search keys** (`search.rs`): kept in settings.json (`search`, per engine) for Brave
+Search, Tavily, Kagi, Serper, SerpApi, Exa, and a SearXNG address. `search_status`
+gives the page each key's last 4 characters (a SearXNG's host). `search_check` makes
+one small search ("VastDeck", one result; SerpApi's account page instead, which costs
+no search) and puts refusals in words. In Apply's chat settings step, after the engine
+is set, `webui_search` posts only that engine's field (`BRAVE_SEARCH_API_KEY` and so on)
+to `/api/v1/retrieval/config/update`: Open WebUI updates only the fields sent
+(`exclude_unset`). Errors name the engine and status, never the key or its URL. The
+keys are in backups and keys sync (`searchKeys`, locked).
+
 **GitHub token:** **Make a token on GitHub** opens
 `https://github.com/settings/personal-access-tokens/new` with GitHub's template
 parameters (`name`, `description`, `expires_in=90`, and `contents`, `issues`,

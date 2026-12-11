@@ -89,6 +89,11 @@
     if(a.method === "POST" && p === "/api/v1/models/model/update"){ if(!o.models[b.id]) return r(401, missing); o.models[b.id] = b; return r(200, b); }
     return r(404, {detail: "Not Found"});
   };
+  const SK_FIELD = {brave: "BRAVE_SEARCH_API_KEY", tavily: "TAVILY_API_KEY", kagi: "KAGI_SEARCH_API_KEY", serper: "SERPER_API_KEY",
+                    serpapi: "SERPAPI_API_KEY", exa: "EXA_API_KEY", searxng: "SEARXNG_QUERY_URL"};
+  const SK_NAME = {brave: "Brave Search", tavily: "Tavily", kagi: "Kagi", serper: "Serper", serpapi: "SerpApi", exa: "Exa", searxng: "SearXNG (your own)"};
+  const skStatus = () => { const o = {}; Object.entries(st.sk || {}).forEach(([e, v]) => {
+    o[e] = {hint: e === "searxng" ? v.key.split("://")[1].split(/[\/?]/)[0].split("@").pop() : v.key.slice(-4)}; }); return o; };
   const ghKind = t => t.startsWith("github_pat_") ? "fine-grained" : t.startsWith("ghp_") ? "classic" : "app";
   const ghStatus = () => { const g = st.gh || {}, t = g.token, si = g.signin;
     const v = t ? {hasToken: true, hint: t.slice(-4), kind: ghKind(t)} : {hasToken: false};
@@ -158,6 +163,27 @@
       if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
       return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
+    // Search keys (search.rs): st.sk = {engine: {key}}; st.skBad makes the check fail.
+    search_status: () => skStatus(),
+    search_set_key: a => {
+      const k = String(a.key || "").trim(), sk = st.sk = st.sk || {};
+      if(!SK_FIELD[a.engine]) throw "VastDeck does not know the search engine “" + a.engine + "”.";
+      if(k && a.engine === "searxng" && !/^https?:\/\/\S{4,}$/.test(k)) throw "That is not the address of a SearXNG: it starts with http:// or https://, like https://search.example.com/search.";
+      if(k && a.engine !== "searxng" && !/^\S{8,300}$/.test(k)) throw "That is not a " + SK_NAME[a.engine] + " key: paste it whole, without spaces.";
+      if(k) sk[a.engine] = {key: k}; else delete sk[a.engine];
+      return skStatus();
+    },
+    search_check: a => {
+      if(!((st.sk || {})[a.engine] || {}).key) throw "Save a " + SK_NAME[a.engine] + " key first.";
+      if(st.skBad) throw SK_NAME[a.engine] + " does not take this key (401): check it, and that it is still active.";
+      return {ok: true, results: 1};
+    },
+    webui_search: a => {
+      const k = ((st.sk || {})[a.engine] || {}).key; if(!k) return {set: false};
+      const w = owCall({port: a.port, method: "POST", path: "/api/v1/retrieval/config/update", token: a.token, body: {web: {[SK_FIELD[a.engine]]: k}}});
+      if(w.status === 401 || w.status === 403) throw "Setting the search key needs an admin account in Open WebUI.";
+      return {set: true};
+    },
     // GitHub (github.rs): st.gh = {token}; st.ghCheck replaces the check's answer.
     github_status: () => ghStatus(),
     github_set_token: a => {
