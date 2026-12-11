@@ -37,7 +37,7 @@ const CAT = {
       {id:"careful", name:"Careful helper, small context", text:"You are a careful technical assistant with a limited context window.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."}
     ],
     chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false}],
-    admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, web:false, engine:"duckduckgo", results:3, concurrent:1}],
+    admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
     memories:[{id:"none", name:"No memories", text:""}],
     rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/open-webui/open-webui:ollama", keep:"-1", flash:true, env:"", deck:null}]
   }

@@ -1109,7 +1109,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     users: {'me@example.com': {password: 'pw-123456', role: 'admin', name: 'Me'}, 'kid@example.com': {password: 'kid-pass-1', role: 'user', name: 'Kid'}},
     admin: {ENABLE_SIGNUP: true, ENABLE_MEMORIES: false, ENABLE_API_KEYS: true, DEFAULT_USER_ROLE: 'pending', JWT_EXPIRES_IN: '4w'},
     web: {ENABLE_WEB_SEARCH: false, WEB_SEARCH_ENGINE: ''},
-    openai: {ENABLE_OPENAI_API: true, OPENAI_API_BASE_URLS: ['https://api.openai.com/v1'], OPENAI_API_KEYS: [''], OPENAI_API_CONFIGS: {}}});
+    openai: {ENABLE_OPENAI_API: true, OPENAI_API_BASE_URLS: ['https://api.openai.com/v1'], OPENAI_API_KEYS: [''], OPENAI_API_CONFIGS: {}},
+    ollama: {ENABLE_OLLAMA_API: true, OLLAMA_BASE_URLS: ['http://192.168.1.50:11434', 'http://localhost:11434/'], OLLAMA_API_CONFIGS: {'0': {enable: true}, '1': {enable: false, key: 'old-key', prefix_id: ''}}}});
   const psTools = t => ({
     P: () => t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.presets') || 'null')),
     note: k => t.text('ps-' + k + '-note'),
@@ -1260,12 +1261,16 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await waitText('ps-ow-out', /Done\. The chat on this PC uses these presets now\./), 'applied: ' + (await out()).join(' | '));
     let f = await t.fake(), o = f.ow;
     ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
-      'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add',
+      'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /ollama/config', 'POST /ollama/config/update',
+      'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add',
       'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create']), 'the calls, in order: ' + f.owLog.join(', '));
     ok(calls(f, 'webui_call').every(c => c[1].port === 8080) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 8080, signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
     ok(o.web.ENABLE_WEB_SEARCH === true && o.web.WEB_SEARCH_ENGINE === 'duckduckgo' && o.web.WEB_SEARCH_RESULT_COUNT === 5 && o.web.WEB_SEARCH_CONCURRENT_REQUESTS === 1, 'web search set from the preset');
     ok(o.openai.ENABLE_OPENAI_API === false && o.openai.OPENAI_API_BASE_URLS[0] === 'https://api.openai.com/v1', 'the OpenAI connection off, its addresses kept');
+    ok(JSON.stringify(o.ollama.OLLAMA_BASE_URLS) === JSON.stringify(['http://192.168.1.50:11434', 'http://127.0.0.1:11434']) && o.ollama.ENABLE_OLLAMA_API === true &&
+       JSON.stringify(o.ollama.OLLAMA_API_CONFIGS) === JSON.stringify({'0': {enable: true}, '1': {enable: true, prefix_id: '', auth_type: 'none'}}),
+       'the model through the tunnel: the same connection, on, with no key; the other kept: ' + JSON.stringify(o.ollama));
     ok(o.memories.map(m => m.content).join('|') === 'I use Windows 10.|I prefer short answers.', 'memories added once each, comments skipped');
     const m1 = o.models['vd-vastdeck-chat'];
     ok(m1 && m1.base_model_id === o.list[1] && m1.name === 'VastDeck chat' && m1.params.num_ctx === 32768 && m1.params.think === true && m1.params.function_calling === 'native' &&
@@ -1283,7 +1288,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(f.ow.memories.length === 2 && (await out()).some(l => /0 added, 2 already there/.test(l)), 'memories are not added twice');
     ok(f.owLog.includes('POST /api/v1/models/model/update') && !f.owLog.includes('POST /api/v1/models/create') && f.ow.models['vd-vastdeck-chat'].params.temperature === 0.6 &&
        f.ow.models['vd-vastdeck-chat'].params.think === true, 'the chat model is updated; a setting changed by hand in Open WebUI is kept');
-    ok(!f.owLog.includes('POST /openai/config/update'), 'the OpenAI connection is left alone when it is already as wanted');
+    ok(!f.owLog.includes('POST /openai/config/update') && !f.owLog.includes('POST /ollama/config/update'), 'the OpenAI and Ollama connections are left alone when already as wanted');
     // A wrong password stops before anything changes.
     await t.page.evaluate(() => { window.__FAKE.owLog = []; });
     await t.page.fill('#ps-ow-pass', 'wrong');

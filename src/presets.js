@@ -95,7 +95,7 @@ const PS_SPEC = {
   prompt:   {text: v => psStr(v, 20000, true)},
   chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), ctx: v => psInt(v, 2048, 1048576, true),
              calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool},
-  admin:    {signup: psBool, memories: psBool, openai: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
+  admin:    {signup: psBool, memories: psBool, openai: psBool, ollama: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
              results: v => psInt(v, 1, 10), concurrent: v => psInt(v, 1, 5)},
   memories: {text: v => psStr(v, 20000, true)},
   rental:   {image: v => { const r = psStr(v, 200, false); return !r.ok ? r : /^[A-Za-z0-9][A-Za-z0-9._\-\/:@]*$/.test(v.trim()) ? psOk(v.trim()) : psNo("is not a container image name (like ollama/ollama:latest)"); },
@@ -269,6 +269,7 @@ const PS_UI = {
     fields: [{k: "signup", type: "check", label: "Let other people sign up"},
              {k: "memories", type: "check", label: "Memories on"},
              {k: "openai", type: "check", label: "Keep the OpenAI connection on"},
+             {k: "ollama", type: "check", label: "Reach the model through VastDeck's tunnel (no key)"},
              {k: "web", type: "check", label: "Web search on"},
              {k: "engine", type: "select", label: "Search engine", options: () => PS_ENGINES},
              {k: "results", type: "num", label: "Results per search", min: 1, max: 10},
@@ -561,8 +562,29 @@ async function psApply(){
         const u = await call("POST", "/openai/config/update", Object.assign({}, o.body, {ENABLE_OPENAI_API: !!a.openai}), tok);
         if(u.status !== 200) throw "the OpenAI connection was not changed (" + why(u) + ")";
       }
+      // The model reached through the tunnel: the port the tunnel gives this PC for
+      // the model API, with no key (the tunnel is the access control). Other Ollama
+      // connections stay as they are; "localhost" for the same port is the same one.
+      const want = "http://127.0.0.1:" + (conn.liveApi || 11434);
+      if(a.ollama){
+        const g = await call("GET", "/ollama/config", undefined, tok);
+        if(g.status !== 200 || !g.body || typeof g.body !== "object") throw "could not read the Ollama connection (" + why(g) + ")";
+        const urls = Array.isArray(g.body.OLLAMA_BASE_URLS) ? g.body.OLLAMA_BASE_URLS.slice() : [];
+        const cfgs = Object.assign({}, g.body.OLLAMA_API_CONFIGS || {});
+        const same = u => String(u).trim().replace(/\/+$/, "").replace("://localhost:", "://127.0.0.1:") === want;
+        let i = urls.findIndex(same);
+        if(i < 0){ urls.push(want); i = urls.length - 1; }
+        const old = cfgs[String(i)] || {}, now = Object.assign({}, old, {enable: true, auth_type: "none"});
+        delete now.key;
+        if(urls[i] !== want || g.body.ENABLE_OLLAMA_API !== true || JSON.stringify(old) !== JSON.stringify(now)){
+          urls[i] = want; cfgs[String(i)] = now;
+          const u = await call("POST", "/ollama/config/update", {ENABLE_OLLAMA_API: true, OLLAMA_BASE_URLS: urls, OLLAMA_API_CONFIGS: cfgs}, tok);
+          if(u.status !== 200) throw "the Ollama connection was not changed (" + why(u) + ")";
+        }
+      }
       say("Chat settings “" + a.name + "”: sign-ups " + (a.signup ? "open" : "closed") + ", memories " + (a.memories ? "on" : "off") +
-          ", web search " + (a.web ? "on" : "off") + ", OpenAI connection " + (a.openai ? "on" : "off") + ".", "good");
+          ", web search " + (a.web ? "on" : "off") + ", OpenAI connection " + (a.openai ? "on" : "off") +
+          (a.ollama ? ", the model at " + want : "") + ".", "good");
       if(a.web && a.engine !== "duckduckgo")
         say("Type the " + (PS_ENGINES.find(e => e[0] === a.engine) || [, a.engine])[1] + " key into Open WebUI yourself (Admin Panel → Settings → Web Search). VastDeck never keeps keys.", "dim");
     });

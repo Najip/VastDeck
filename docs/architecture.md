@@ -275,7 +275,10 @@ logs only the method and path. The page:
 3. for an admin: reads the admin config and writes it back whole with `ENABLE_SIGNUP`
    and `ENABLE_MEMORIES` changed, sets web search with
    `/api/v1/retrieval/config/update`, and switches the OpenAI connection only when it
-   differs (also read, changed and written back whole);
+   differs (also read, changed and written back whole). It points an Ollama
+   connection at the model port the tunnel gives this PC (`http://127.0.0.1:<port>`,
+   on, with no key: the tunnel is the access control), reusing the entry for that
+   address (also when written with `localhost`) and keeping the others;
 4. reads the account's memories and adds only the lines not there yet (blank lines and
    `#` comments skipped);
 5. creates or updates the model `vd-<name>` on the model the Deck loads, with the

@@ -90,8 +90,8 @@ delete and reset:
   tool calling, and whether the model may search the web and use memory and tools.
 - **System prompts**: what the model is told before every conversation. The built-in
   ones are neutral; write your own beside them.
-- **Chat settings**: sign-ups, memories, web search (engine, results, searches at once)
-  and the OpenAI connection.
+- **Chat settings**: sign-ups, memories, web search (engine, results, searches at once),
+  the OpenAI connection, and reaching the model through VastDeck's tunnel.
 - **Memories**: facts the chat keeps about you, one per line.
 - **GPU tuning**: per GPU type, the KV cache, precision, memory use and largest
   context. The Deck's plan uses it at once.

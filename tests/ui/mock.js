@@ -60,6 +60,10 @@
     if(a.method === "POST" && p === "/openai/config/update"){ if(!admin) return refuse;
       if(!("OPENAI_API_BASE_URLS" in b) || !("OPENAI_API_KEYS" in b)) return r(422, {detail: "Field required"});
       o.openai = b; return r(200, o.openai); }
+    if(a.method === "GET" && p === "/ollama/config"){ if(!admin) return refuse; return r(200, o.ollama); }
+    if(a.method === "POST" && p === "/ollama/config/update"){ if(!admin) return refuse;
+      if(!Array.isArray(b.OLLAMA_BASE_URLS) || typeof b.OLLAMA_API_CONFIGS !== "object") return r(422, {detail: "Field required"});
+      o.ollama = b; return r(200, o.ollama); }
     if(p === "/api/v1/memories/" || p === "/api/v1/memories/add"){
       if(!o.admin.ENABLE_MEMORIES) return r(404, missing);
       if(a.method === "GET") return r(200, o.memories.filter(m => m.user === who).map(m => ({id: m.id, content: m.content})));

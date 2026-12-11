@@ -146,7 +146,7 @@
       { "id": "default", "name": "VastDeck default", "shown": "VastDeck chat", "prompt": "neutral", "ctx": 0, "calling": "native", "think": false, "web": true, "memory": true, "tools": true, "webOn": false }
     ],
     "admin": [
-      { "id": "private", "name": "Private (recommended)", "signup": false, "memories": true, "openai": false, "web": false, "engine": "duckduckgo", "results": 3, "concurrent": 1 }
+      { "id": "private", "name": "Private (recommended)", "signup": false, "memories": true, "openai": false, "ollama": true, "web": false, "engine": "duckduckgo", "results": 3, "concurrent": 1 }
     ],
     "memories": [
       { "id": "none", "name": "No memories", "text": "" }
