@@ -244,6 +244,62 @@ pub async fn terminal_install(app: AppHandle) -> Result<Value, String> {
     Ok(json!({ "version": version, "out": last, "status": status(&app) }))
 }
 
+/// Tools for programming and reverse engineering in the distribution (devtools.rs), with
+/// its apt: "list" (from the last check), "check" or "install". Termux does the work.
+pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) -> Result<Value, String> {
+    use crate::devtools::{self, Kind};
+    let listed = |app: &AppHandle| json!({ "packs": devtools::list(Kind::Apt, &saved(app)["tools"]["termux"]), "manager": "apt", "place": "termux" });
+    if action == "list" {
+        return Ok(listed(&app));
+    }
+    let install = action == "install";
+    if install && ids.is_empty() {
+        return Err("Tick at least one pack.".into());
+    }
+    devtools::select(&ids)?;
+    need_termux()?;
+    let distro = distro_of(&saved(&app), &distros());
+    if !rootfs(&distro).exists() {
+        return Err("Press Set up first: the Linux distribution is not installed in Termux yet.".into());
+    }
+    allow(&app)?;
+    let (p, h, w) = (prefix(), home(), work());
+    put(&w.join("tools-in.sh"), &if install { devtools::unix_script(Kind::Apt, &ids)? } else { devtools::check_script() }, 0o700)?;
+    put(&w.join("tools.sh"), &termux_tools(&p.to_string_lossy(), &h.to_string_lossy(), &distro), 0o700)?;
+    let done = w.join("tools.exit");
+    let _ = std::fs::remove_file(&done);
+    if install {
+        log(&app, false, format!("terminal: installing tools in {distro} (Termux): {}", ids.join(", ")));
+    }
+    ask_termux(&app, "tools.sh")?;
+    let t0 = Instant::now();
+    while exit_of(&done).is_none() {
+        if t0.elapsed() > Duration::from_secs(60 * 60) {
+            return Err("It took longer than an hour. It may still run in Termux: see ~/.vastdeck/tools.log there.".into());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let out = std::fs::read_to_string(w.join("tools.log")).unwrap_or_default();
+    let a = devtools::answer(&out);
+    if !a.need.is_empty() {
+        return Err(format!("The tools are installed with apt, which is not there: it needs {}. Choose Ubuntu or Debian.", a.need));
+    }
+    let mut t = saved(&app);
+    let before = t["tools"]["termux"].clone();
+    t["tools"]["termux"] = devtools::have_json(&a);
+    let changed = before != t["tools"]["termux"];
+    let runs = running(&t).is_some();
+    save(&app, t)?;
+    let restarted = changed && runs && start(&app).is_ok();
+    let mut v = listed(&app);
+    v["ok"] = json!(a.ok);
+    v["missing"] = json!(a.missing);
+    v["notes"] = json!(a.notes);
+    v["restarted"] = json!(restarted);
+    v["status"] = status(&app);
+    Ok(v)
+}
+
 /// Starts Open Terminal (again, if it runs) and waits until it answers.
 fn start(app: &AppHandle) -> Result<u16, String> {
     need_termux()?;
@@ -262,7 +318,7 @@ fn start(app: &AppHandle) -> Result<u16, String> {
     let port = free_port(t["port"].as_u64().and_then(|p| u16::try_from(p).ok()))?;
     let (p, h, w) = (prefix(), home(), work());
     put(&w.join("key"), &key, 0o600)?;
-    put(&w.join("server.sh"), &server_script(port, &start_dir), 0o700)?;
+    put(&w.join("server.sh"), &server_script(port, &start_dir, &crate::devtools::note(&t["tools"]["termux"], false)), 0o700)?;
     put(&w.join("start.sh"), &termux_start(&p.to_string_lossy(), &h.to_string_lossy(), &distro), 0o700)?;
     let (ended, logf) = (w.join("server.exit"), w.join("server.log"));
     let _ = std::fs::remove_file(&ended);

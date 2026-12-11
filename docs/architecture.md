@@ -531,6 +531,34 @@ within 20 seconds gets an answer saying to restart Termux.
 `tests/android/cli-e2e.py` runs all of it against a stand-in Termux (its bash, a
 proot-distro, an `am` and a uv).
 
+**Tools for the terminal** (`devtools.rs`, command `terminal_tools` with `list`, `check`
+or `install`): packs of packages for programming and reverse engineering, a fixed list
+in `PACKS` (id, group, recommended or large, and the package names for apt, Homebrew,
+casks, winget and pip, plus the programs that tell the pack is there). `devtools.rs`
+only makes scripts and reads their answers; `terminal.rs` and `termux.rs` run them:
+
+- **apt** (WSL2, Linux, Termux's distribution): `apt-get install -y
+  --no-install-recommends` per pack, with stdin closed and `--force-confdef
+  --force-confold`, since dpkg asks about changed config files on stdin whatever the
+  frontend. When a pack fails as a whole it goes on package by package and names the
+  ones that fail (`VD_MISSING=`). In WSL2 this part runs through `wsl.exe -u root`, so no
+  password is needed; on Linux it uses `sudo -n` and, when that needs a password,
+  answers `VD_SUDO=1` and the page shows the `sudo apt-get install` line to run.
+- **Homebrew** (macOS): `brew install`, casks apart; a missing brew is `VD_NEED=`.
+- **winget** (Windows): `winget install -e --id … --silent` per package; "already
+  installed" and "no upgrade" count as done. Packs without winget packages are not listed.
+- **Python reversing libraries** go into a venv of the person's own user
+  (`~/.vastdeck/re-venv`), never the system's Python.
+- **The check** prints `VD_HAVE=<pack>` when all of a pack's programs are found. What
+  it found is kept in settings.json (`terminal.tools.<place>`), so `list` asks nothing
+  of WSL2 or PowerShell.
+- **The model is told**: at each start Open Terminal gets
+  `OPEN_TERMINAL_EXECUTE_DESCRIPTION` with the packs found (`devtools::note`), which
+  it appends to the description of its run-a-command tool. After a change, a running
+  terminal is started again.
+- On the phone, Termux runs `tools-in.sh` in the distribution (`tools.sh`, output in
+  `~/.vastdeck/tools.log`), asked through RUN_COMMAND like Set up.
+
 **Apply's terminal step** (`webui_terminal`, admins only) runs when the terminal is
 turned on, or was added before. It reads `GET /api/v1/configs/machines` (Open WebUI 0.13
 and later); 0.12 called them terminal servers, `/api/v1/configs/terminal_servers` with

@@ -671,6 +671,19 @@ try:
     subprocess.run([CLI, "boot"], env=ENV, timeout=120)
     s = call("terminal_status")["ok"]
     ok(s["running"] and "OPEN_TERMINAL_START_DIR='~/work'" in open(os.path.join(W, "server.sh")).read(), "at boot it starts again when chosen, in the folder set")
+    # Tools for the terminal: Termux runs apt in the distribution (a stand-in apt-get that
+    # has no ghidra), then the check; the model is told what is there at the next start.
+    script(os.path.join(FAKE, "apt-get"), '#!/bin/bash\nfor a in "$@"; do [ "$a" = ghidra ] && exit 100; done\nexit 0\n')
+    r = call("terminal_tools", {"action": "list", "ids": []})["ok"]
+    ok(r["manager"] == "apt" and r["place"] == "termux" and len(r["packs"]) == 12 and not any(p["have"] for p in r["packs"]), "tools: the list, nothing there yet")
+    ok(call("terminal_tools", {"action": "install", "ids": ["nope"]}).get("err") == "There is no tool pack called nope.", "tools: an unknown pack is refused")
+    r = call("terminal_tools", {"action": "install", "ids": ["cli", "ghidra"]})
+    have = {p["id"]: p["have"] for p in r.get("ok", {}).get("packs", [])}
+    ok(r.get("ok", {}).get("missing") == ["ghidra"] and have.get("cli") is True and have.get("ghidra") is False and r["ok"]["restarted"] is True, "tools: installed in the distribution, what failed is told: " + json.dumps(r)[:300])
+    ins = open(os.path.join(W, "tools-in.sh")).read()
+    ok("inst cli curl wget" in ins and "</dev/null" in ins and "--force-confold" in ins, "tools: apt is not left waiting for an answer")
+    ok("OPEN_TERMINAL_EXECUTE_DESCRIPTION='Installed here and ready to use" in open(os.path.join(W, "server.sh")).read() and call("terminal_status")["ok"]["running"],
+       "tools: the terminal started again and the model is told what is there")
     call("terminal_stop")
     open(os.path.join(ROOT, "deaf"), "w").close()
     r = call("terminal_start")

@@ -45,8 +45,12 @@ pub(crate) fn start_dir_ok(d: &str) -> bool {
 /// the chat's terminal too). It starts in the home, which Open Terminal takes as its
 /// home (wsl.exe would start in VastDeck's own folder, under /mnt/c), notes its process
 /// id, then becomes Open Terminal.
-pub(crate) fn server_script(port: u16, start_dir: &str) -> String {
-    let start = if start_dir.is_empty() { String::new() } else { format!("export OPEN_TERMINAL_START_DIR='{start_dir}'\n") };
+pub(crate) fn server_script(port: u16, start_dir: &str, note: &str) -> String {
+    let mut start = if start_dir.is_empty() { String::new() } else { format!("export OPEN_TERMINAL_START_DIR='{start_dir}'\n") };
+    // What the model is told with each command: the tools VastDeck found installed.
+    if !note.is_empty() {
+        start.push_str(&format!("export OPEN_TERMINAL_EXECUTE_DESCRIPTION='{}'\n", note.replace('\'', "")));
+    }
     format!(
         "export PATH=\"$HOME/.local/bin:$PATH\"\n\
          cd \"$HOME\" || exit 1\n\
@@ -247,6 +251,15 @@ echo $? > "$W/server.exit"
 "#
     }
 
+    /// Run by Termux: runs tools-in.sh (devtools.rs) in the distribution. Output to
+    /// tools.log, exit code to tools.exit.
+    pub(crate) fn termux_tools(prefix: &str, home: &str, distro: &str) -> String {
+        termux_head(prefix, home, distro) + r#"exec > "$W/tools.log" 2>&1
+proot-distro login "$D" -- bash -l -s < "$W/tools-in.sh"
+echo $? > "$W/tools.exit"
+"#
+    }
+
     /// What `am` gets to have Termux run a script in the background (its RUN_COMMAND).
     pub(crate) fn termux_am(script: &str) -> Vec<String> {
         ["start-foreground-service", "--user", "0", "-n", "com.termux/com.termux.app.RunCommandService", "-a", "com.termux.RUN_COMMAND",
@@ -270,7 +283,7 @@ mod tests {
 
     #[test]
     fn the_server_runs_on_localhost_with_its_key_file() {
-        let s = server_script(47218, "~/projects");
+        let s = server_script(47218, "~/projects", "");
         assert!(s.contains("exec open-terminal run --host 127.0.0.1 --port 47218"));
         assert!(s.contains("OPEN_TERMINAL_API_KEY_FILE=\"$HOME/.config/vastdeck/open-terminal.key\""));
         assert!(s.contains("export OPEN_TERMINAL_START_DIR='~/projects'"));
@@ -278,7 +291,8 @@ mod tests {
         assert!(s.contains("--cors-allowed-origins http://127.0.0.1:47218") && s.contains("unset OPEN_TERMINAL_API_KEY\n"));
         assert!(s.find("cd \"$HOME\" || exit 1\n").unwrap() < s.find("exec open-terminal").unwrap());
         assert!(s.find("echo $$ > \"$HOME/.config/vastdeck/open-terminal.pid\"").unwrap() < s.find("exec open-terminal").unwrap());
-        assert!(!server_script(47218, "").contains("START_DIR"));
+        assert!(!server_script(47218, "", "").contains("START_DIR") && !s.contains("EXECUTE_DESCRIPTION"));
+        assert!(server_script(47218, "", "git is here").contains("export OPEN_TERMINAL_EXECUTE_DESCRIPTION='git is here'\n"));
     }
 
     #[test]
@@ -314,6 +328,8 @@ mod tests {
 
     #[test]
     fn termux_runs_it_as_its_own_user_in_the_distribution() {
+        let t = termux_tools("/p", "/h", "ubuntu");
+        assert!(t.contains("proot-distro login \"$D\" -- bash -l -s < \"$W/tools-in.sh\"") && t.contains("echo $? > \"$W/tools.exit\""));
         let (p, h) = ("/data/data/com.termux/files/usr", "/data/data/com.termux/files/home");
         let s = termux_start(p, h, "ubuntu");
         assert!(s.starts_with("#!/data/data/com.termux/files/usr/bin/bash\n") && s.contains("D='ubuntu'") && s.contains(": > \"$W/ack\""));

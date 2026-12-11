@@ -340,6 +340,33 @@
       res({version: "0.19.1", out: "== Installing Open Terminal ==\nResolved 41 packages in 1.2s\nInstalled 2 executables: open-terminal, owui", status: termStatus()});
     }, 30)),
     terminal_start: () => termStart(),
+    // Tools for the terminal (devtools.rs): st.tools = {<place>: {<pack>: true}} is what is
+    // there. st.toolsMissing = packages that will not install (their pack stays absent),
+    // st.toolsSudo makes apt ask for a password, st.toolsNeed says the manager is missing.
+    terminal_tools: a => new Promise((res, rej) => realST(() => {
+      const s = termStatus(), mgr = s.place === "windows" ? "winget" : st.os === "macos" ? "Homebrew" : "apt";
+      const all = [["build", "Compilers and build tools", "build", 1, 0, "git, make, cmake, pkg-config and a C/C++ compiler", ["cmake"]],
+                   ["python", "Python", "build", 1, 0, "python3, pip, venv and pipx", ["python3"]], ["node", "Node.js", "build", 1, 0, "node and npm", ["nodejs"]],
+                   ["cli", "Everyday tools", "build", 1, 0, "curl, wget, unzip, jq, ripgrep, tree", ["jq"]], ["java", "Java (JDK)", "build", 0, 0, "a JDK", ["default-jdk-headless"]],
+                   ["rust", "Rust", "build", 0, 0, "rustc and cargo (Windows: rustup)", ["rustc"]], ["go", "Go", "build", 0, 0, "the Go compiler and tools", ["golang-go"]],
+                   ["re-core", "Disassemble and debug", "re", 1, 0, "radare2, binutils, gdb", ["radare2"]], ["re-firmware", "Firmware and packers", "re", 1, 0, "binwalk and UPX", ["binwalk"]],
+                   ["re-android", "Android apps", "re", 1, 0, "apktool, jadx and adb", ["apktool", "jadx"]], ["re-python", "Python reversing libraries", "re", 1, 0, "capstone, pwntools and more", ["pwntools"]],
+                   ["ghidra", "Ghidra", "re", 0, 1, "the NSA's reverse engineering suite", ["ghidra"]]]
+        .filter(p => mgr === "winget" ? !["re-core", "re-firmware", "re-android", "ghidra"].includes(p[0]) : mgr === "Homebrew" ? p[0] !== "java" : true);
+      const tl = (st.tools = st.tools || {}), have = (tl[s.place] = tl[s.place] || {});
+      const listed = () => ({packs: all.map(p => ({id: p[0], name: p[1], group: p[2], rec: !!p[3], big: !!p[4], about: p[5], have: !!have[p[0]]})), manager: mgr, place: s.place});
+      st.toolCalls = (st.toolCalls || []).concat([[a.action, (a.ids || []).slice()]]);
+      if(a.action === "list") return res(listed());
+      if(a.action === "install" && !(a.ids || []).length) return rej("Tick at least one pack.");
+      if(st.toolsNeed) return rej("The tools are installed with " + mgr + ", which is not there: it needs " + st.toolsNeed + ".");
+      let missing = [], ok = [], restarted = false;
+      if(a.action === "install"){
+        if(st.toolsSudo) return rej("Installing needs your password for sudo, which VastDeck cannot type. Run this in your own terminal, then press Check:\nsudo apt-get install -y " + a.ids.map(i => all.find(p => p[0] === i)[6].join(" ")).join(" "));
+        a.ids.forEach(i => { const p = all.find(x => x[0] === i), bad = p[6].filter(x => (st.toolsMissing || []).includes(x)); missing = missing.concat(bad); ok.push(i); if(!bad.length){ if(!have[i] && tm().running) restarted = true; have[i] = true; } });
+        if(restarted) tm().starts = (tm().starts || 0) + 1;
+      }
+      res(Object.assign(listed(), {ok, missing, notes: [], restarted, status: termStatus()}));
+    }, 30)),
     terminal_stop: () => { delete tm().running; return termStatus(); },
     webui_terminal: a => {
       const t = tm(), place = termStatus().place;

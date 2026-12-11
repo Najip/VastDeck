@@ -12,6 +12,7 @@
 //! This is the desktop's part (the phone's is termux.rs). Open WebUI's server talks to it, so it must run on the same PC as
 //! that Open WebUI: never for the Open WebUI on a rented machine.
 
+use crate::devtools::{self, Kind};
 use crate::host::AppHandle;
 use crate::ssh::quiet;
 use crate::terminal_core::*;
@@ -336,6 +337,96 @@ pub async fn terminal_install(app: AppHandle) -> Result<Value, String> {
     .await
 }
 
+/// The package manager where the terminal runs.
+fn kind(place: Place) -> Kind {
+    match place {
+        Place::Windows => Kind::Winget,
+        Place::Local if cfg!(target_os = "macos") => Kind::Brew,
+        _ => Kind::Apt,
+    }
+}
+
+/// A script run as root in WSL2's default distribution: apt needs root, and WSL2 gives
+/// it without a password (the person's own sudo would ask for one, which nothing here
+/// can type).
+fn shell_root(script: &str) -> Command {
+    let mut c = Command::new("wsl.exe");
+    c.args(["-u", "root", "-e", "bash", "-lc", script]);
+    quiet(&mut c);
+    c
+}
+
+/// Tools for programming and reverse engineering, where the terminal runs (devtools.rs).
+/// `action` is "list" (what the page shows, from the last check, asking nothing of WSL2
+/// or PowerShell), "check" (looks which packs are there) or "install" (installs the
+/// packs in `ids`, then checks). A terminal that runs is started again after a change,
+/// so the chat's model is told what is there.
+#[tauri::command]
+pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) -> Result<Value, String> {
+    blocking(move || {
+        let place = Place::here(&saved(&app));
+        let k = kind(place);
+        let listed = |app: &AppHandle| json!({ "packs": devtools::list(k, &saved(app)["tools"][place.key()]), "manager": k.name(), "place": place.key() });
+        if action == "list" {
+            return Ok(listed(&app));
+        }
+        let install = action == "install";
+        if install && ids.is_empty() {
+            return Err("Tick at least one pack.".into());
+        }
+        devtools::select(&ids)?;
+        let limit = Duration::from_secs(60 * 60);
+        if install {
+            log(&app, false, format!("terminal: installing tools ({}) with {}: {}", place.key(), k.name(), ids.join(", ")));
+        }
+        let out = match (place, install) {
+            (Place::Windows, true) => run_ps(&devtools::windows_script(&ids)?, limit)?.1,
+            (Place::Windows, false) => run_ps(&devtools::windows_check(), limit)?.1,
+            (Place::Wsl, true) => {
+                let (code, first) = run_cmd(shell_root(&devtools::system_script(k, &ids)?), None, limit)?;
+                if code == 3 {
+                    first
+                } else {
+                    first + &run(&(devtools::user_script(&ids)? + &devtools::check_script()), None, limit)?.1
+                }
+            }
+            (_, true) => run(&devtools::unix_script(k, &ids)?, None, limit)?.1,
+            (_, false) => run(&devtools::check_script(), None, Duration::from_secs(120))?.1,
+        };
+        let a = devtools::answer(&out);
+        if out.lines().any(|l| l.trim() == "VD_SUDO=1") {
+            return Err(format!(
+                "Installing needs your password for sudo, which VastDeck cannot type. Run this in your own terminal, then press Check:\nsudo apt-get install -y {}",
+                devtools::package_line(k, &ids)?
+            ));
+        }
+        if !a.need.is_empty() {
+            return Err(format!("The tools are installed with {}, which is not there: it needs {}.", k.name(), a.need));
+        }
+        let mut t = saved(&app);
+        let before = t["tools"][place.key()].clone();
+        t["tools"][place.key()] = devtools::have_json(&a);
+        let changed = before != t["tools"][place.key()];
+        save(&app, t)?;
+        if install {
+            log(&app, false, format!("terminal: tools installed: {}; could not install: {}", a.ok.join(", "), if a.missing.is_empty() { "none".into() } else { a.missing.join(", ") }));
+        }
+        // The model learns what is installed when Open Terminal starts.
+        let mut restarted = false;
+        if changed && running().is_some() {
+            restarted = start(&app).is_ok();
+        }
+        let mut v = listed(&app);
+        v["ok"] = json!(a.ok);
+        v["missing"] = json!(a.missing);
+        v["notes"] = json!(a.notes);
+        v["restarted"] = json!(restarted);
+        v["status"] = status(&app);
+        Ok(v)
+    })
+    .await
+}
+
 fn home() -> Result<PathBuf, String> {
     dirs::home_dir().ok_or_else(|| "Could not find your home folder.".to_string())
 }
@@ -365,7 +456,7 @@ fn kill_left_windows(pid_file: &std::path::Path) {
 
 /// Starts it in Windows itself: open-terminal.exe with the key file in the home, which
 /// only this Windows user can read.
-fn spawn_windows(key: &str, port: u16, start_dir: &str) -> Result<Child, String> {
+fn spawn_windows(key: &str, port: u16, start_dir: &str, note: &str) -> Result<Child, String> {
     let home = home()?;
     // Where uv put it, else uv's usual folder (a path PowerShell could not print whole).
     let exe = Some(find_windows()?)
@@ -385,7 +476,7 @@ fn spawn_windows(key: &str, port: u16, start_dir: &str) -> Result<Child, String>
         .env("OPEN_TERMINAL_API_KEY_FILE", &key_file)
         .env("OPEN_TERMINAL_ENABLE_DESKTOP", "false")
         .env("OPEN_TERMINAL_ENABLE_BROWSER", "false")
-        .env("OPEN_TERMINAL_EXECUTE_DESCRIPTION", WINDOWS_NOTE)
+        .env("OPEN_TERMINAL_EXECUTE_DESCRIPTION", if note.is_empty() { WINDOWS_NOTE.to_string() } else { format!("{WINDOWS_NOTE}\n{note}") })
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -410,13 +501,13 @@ fn spawn_windows(key: &str, port: u16, start_dir: &str) -> Result<Child, String>
 /// Starts it in WSL2 or here: the key file first (readable by its user only; the key
 /// travels on stdin, not in a command line), and a server left running by an earlier
 /// VastDeck ends before a port is chosen.
-fn spawn_shell(key: &str, start_dir: &str, before: Option<u16>) -> Result<(Child, u16), String> {
+fn spawn_shell(key: &str, start_dir: &str, note: &str, before: Option<u16>) -> Result<(Child, u16), String> {
     let (code, out) = run(&format!("umask 077; mkdir -p \"$HOME/.config/vastdeck\" && cat > \"{KEY_FILE}\" || exit 1\n{KILL}"), Some(key), Duration::from_secs(60))?;
     if code != 0 {
         return Err(format!("Could not write Open Terminal's key: {}", out.trim()));
     }
     let port = free_port(before)?;
-    let child = shell(&server_script(port, start_dir)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+    let child = shell(&server_script(port, start_dir, note)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         .map_err(|e| format!("Could not start Open Terminal: {e}"))?;
     Ok((child, port))
 }
@@ -433,10 +524,12 @@ fn start(app: &AppHandle) -> Result<u16, String> {
         return Err("The folder to start in is ~ or a folder in it, like ~/projects.".into());
     }
     let before = t["port"].as_u64().and_then(|p| u16::try_from(p).ok());
+    // The model is told which tools VastDeck found installed here.
+    let note = devtools::note(&t["tools"][place.key()], place == Place::Windows);
     let (mut child, port) = match place {
         Place::Windows => {
             let port = free_port(before)?;
-            match spawn_windows(&key, port, &start_dir) {
+            match spawn_windows(&key, port, &start_dir, &note) {
                 Ok(c) => (c, port),
                 Err(e) => {
                     if e.starts_with("Open Terminal is not installed") {
@@ -447,7 +540,7 @@ fn start(app: &AppHandle) -> Result<u16, String> {
                 }
             }
         }
-        _ => spawn_shell(&key, &start_dir, before)?,
+        _ => spawn_shell(&key, &start_dir, &note, before)?,
     };
     // What it prints goes to the diagnostic log (never the key: it is not printed, and is taken out if it were).
     for s in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {

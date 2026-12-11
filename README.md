@@ -222,6 +222,29 @@ machine menu. The model then works as your user there: it can read, change and d
 what you can, so a start folder sets only where it begins. Turned off, the next Apply
 takes it out of Open WebUI.
 
+**Tools for programming and reverse engineering** (folded, in the same card) installs
+what the chat's model needs to build programs and take them apart, where the terminal
+runs, with that system's own package manager:
+
+| Pack | What it brings |
+|---|---|
+| Compilers and build tools | git, make, cmake, pkg-config, a C/C++ compiler |
+| Python · Node.js · Everyday tools | python3 with pip, venv and pipx · node and npm · curl, wget, unzip, jq, ripgrep, tree |
+| Java · Rust · Go | a JDK · rustc and cargo · the Go tools (not ticked at first) |
+| Disassemble and debug | radare2, binutils (objdump, readelf, strings), gdb, strace, ltrace, nasm, patchelf |
+| Firmware and packers · Android apps | binwalk, UPX · apktool, jadx, adb |
+| Python reversing libraries | capstone, keystone, unicorn, pwntools, lief, pefile and frida-tools, in their own environment (`~/.vastdeck/re-venv`) |
+| Ghidra | the reverse engineering suite, a large download (not ticked at first) |
+
+The recommended packs are ticked; **Install ticked** installs them, **Check what is
+installed** looks without installing. In WSL2 and in Termux's distribution VastDeck uses
+apt (in WSL2 as its root, so no password is asked), on a Mac Homebrew, in Windows
+winget. Windows itself gets the programming packs and the Python libraries; the other
+reverse engineering packs are offered in WSL2. On Linux, apt needs `sudo` without a
+password; when it asks for one, VastDeck shows the command to run yourself. A package
+your system does not have is named, and the rest still installs. Open Terminal then
+tells the chat's model which packs are there, so it uses them without looking first.
+
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed
 and left out when a file is loaded.
@@ -324,7 +347,8 @@ For that, **Set up** turns on `allow-external-apps` in Termux's settings
 (`~/.termux/termux.properties`); Termux reads that setting when it starts, so close
 and open Termux once if it does not react. Set up also installs proot-distro and the
 distribution when they are missing. **Start it when the phone starts** brings it back
-after a restart. Removing the module removes its folder in Termux (`~/.vastdeck`); the
+after a restart. **Tools for programming and reverse engineering** installs the same
+packs there with the distribution's apt. Removing the module removes its folder in Termux (`~/.vastdeck`); the
 Termux setting stays as it is.
 
 Release builds support phones with a **GKI kernel from 5.10 to 6.18** (arm64,

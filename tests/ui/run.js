@@ -2376,6 +2376,74 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AK. tools for the terminal: recommended packs, installed where it runs, what failed is told');
+  {
+    // WSL2: the list comes without starting anything; the recommended packs are ticked.
+    let t = await open(browser, {term: {versions: {wsl: "0.19.1"}, distro: "Ubuntu", running: {port: 47218, place: "wsl"}}, toolsMissing: ["jadx"]});
+    const toolsOut = () => t.page.evaluate(() => [...document.querySelectorAll('#tools-out > div')].map(d => d.textContent));
+    const ticked = () => t.page.evaluate(() => [...document.querySelectorAll('#tools-list input:checked')].map(c => c.dataset.pack));
+    const stOf = id => t.page.evaluate(i => document.querySelector('#tools-list input[data-pack="' + i + '"]').closest('.tool').querySelector('.tl-st').textContent, id);
+    const done = () => t.page.waitForFunction(() => /^Install ticked/.test(document.getElementById('btn-tools-install').textContent) && !document.getElementById('btn-tools-check').disabled, null, {timeout: 5000});
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(await t.page.evaluate(() => !document.getElementById('term-tools').open) && !((await t.fake()).toolCalls || []).length, 'folded at first, nothing asked');
+    await t.page.click('#term-tools > summary');
+    await t.page.waitForSelector('#tools-list .tool');
+    ok(JSON.stringify(await ticked()) === JSON.stringify(["build", "python", "node", "cli", "re-core", "re-firmware", "re-android", "re-python"]), 'the recommended packs are ticked: ' + (await ticked()).join(' '));
+    ok(await t.page.locator('#tools-list .tools-g').allInnerTexts().then(a => a.join('|').toUpperCase() === 'PROGRAMMING|REVERSE ENGINEERING') && await t.page.locator('#tools-list .tool').count() === 12 &&
+       await stOf('ghidra') === 'large' && await stOf('build') === 'recommended' && await stOf('go') === '', 'two groups, twelve packs, large and recommended marked');
+    ok(/^Installed in WSL2 \(Ubuntu\) with apt, .*VastDeck runs apt as WSL2's root, so no password is asked\. The model is told which packs are there\.$/.test(await t.text('tools-how')) &&
+       await t.text('btn-tools-install') === 'Install ticked (8)', 'says where and how: ' + await t.text('tools-how'));
+    // Untick all but two, install: one is complete, one misses a package and stays ticked.
+    for(const id of ["python", "node", "cli", "re-core", "re-firmware", "re-python"]) await t.page.click('#tools-list input[data-pack="' + id + '"]');
+    ok(await t.text('btn-tools-install') === 'Install ticked (2)', 'the button counts the ticks');
+    await t.page.click('#btn-tools-install'); await done();
+    let o = await toolsOut();
+    ok(/^Installing in WSL2 \(Ubuntu\): Compilers and build tools, Android apps\./.test(o[0]) && o.includes('Installed: Compilers and build tools.') && o.includes('Not complete: Android apps.') &&
+       o.includes('Could not be installed with apt: jadx.') && o.includes('There now: Compilers and build tools.') &&
+       o.includes("Open Terminal was started again, so the chat's model is told what is there."), 'what was installed and what was not: ' + o.join(' / '));
+    ok(await stOf('build') === 'installed' && JSON.stringify(await ticked()) === '["re-android"]' && (await t.fake()).term.starts === 1, 'installed is marked, the failed one stays ticked, the terminal started again');
+    // Tick recommended again: what is there is left out. Check alone installs nothing.
+    await t.page.click('#btn-tools-rec');
+    ok(!(await ticked()).includes('build') && (await ticked()).length === 7, 'recommended ticks leave out what is there');
+    await t.page.click('#btn-tools-check'); await done();
+    o = await toolsOut();
+    ok(o[0] === 'Looking in WSL2 (Ubuntu)…' && o[o.length - 1] === 'There now: Compilers and build tools.' && (await t.fake()).toolCalls.slice(-1)[0][0] === 'check', 'a check only looks: ' + o.join(' / '));
+    // Windows: fewer packs, winget, and the note about WSL2.
+    await t.page.selectOption('#sel-term-where', 'windows');
+    await t.page.waitForFunction(() => /with winget/.test(document.getElementById('tools-how').textContent));
+    ok(await t.page.locator('#tools-list .tool').count() === 8 && /More reverse engineering tools are offered in WSL2/.test(await t.text('tools-how')) &&
+       await stOf('build') === 'recommended', 'Windows: its own list (8 packs), nothing there yet');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+    // Linux where sudo asks for a password: the command to run is shown.
+    t = await open(browser, {os: "linux", term: {versions: {local: "0.19.1"}}, toolsSudo: true});
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
+    await t.page.click('#btn-tools-install'); await done();
+    o = await toolsOut();
+    ok(/^Installing needs your password for sudo/.test(o[1]) && /^sudo apt-get install -y cmake python3 /.test(o[2]) && (await ticked()).length === 8, 'sudo with a password: the command is given, the ticks stay: ' + o.slice(1).join(' / '));
+    await t.ctx.close();
+    // A Mac: Homebrew, and when it is missing that is said.
+    t = await open(browser, {os: "macos", term: {versions: {local: "0.19.1"}}, toolsNeed: "Homebrew (brew.sh)"});
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
+    ok(/^Installed in your account with Homebrew/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 11, 'a Mac: Homebrew, eleven packs');
+    await t.page.click('#btn-tools-check'); await done();
+    o = await toolsOut();
+    ok(o[1] === 'The tools are installed with Homebrew, which is not there: it needs Homebrew (brew.sh).', 'no Homebrew: ' + o[1]);
+    await t.ctx.close();
+    // The phone: in Termux's distribution.
+    t = await open(browser, {os: "android", term: {versions: {termux: {ubuntu: "0.19.1"}}, termux: {installed: true, distros: ["ubuntu"], allowed: true}}});
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
+    ok(/^Installed in Ubuntu in Termux with apt/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 12, 'the phone: apt in Ubuntu in Termux');
+    await t.page.click('#btn-tools-rec'); await t.page.click('#btn-tools-install'); await done();
+    o = await toolsOut();
+    ok(/^Installed: Compilers and build tools, Python, /.test(o[1]) && (await ticked()).length === 0, 'installed there: ' + o[1]);
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('AH. the terminal for the chat: set up in WSL2 or Windows, given to the chat on this PC, taken out');
   {
     const t = await open(browser, {ow: owSeed()}), {waitText, out} = psTools(t);

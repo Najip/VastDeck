@@ -21,6 +21,7 @@ mod cloudflared;
 mod desktop;
 #[cfg(feature = "desktop")]
 mod drawing;
+mod devtools;
 #[cfg(feature = "desktop")]
 mod terminal;
 mod terminal_core;

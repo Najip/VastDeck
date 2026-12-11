@@ -346,6 +346,11 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "terminal_install" => to_json(block_on(crate::termux::terminal_install(h()))),
         "terminal_start" => to_json(block_on(crate::termux::terminal_start(h()))),
         "terminal_stop" => to_json(block_on(crate::termux::terminal_stop(h()))),
+        "terminal_tools" => to_json(block_on(crate::termux::terminal_tools(
+            h(),
+            a["action"].as_str().unwrap_or("list").to_string(),
+            a["ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        ))),
         "webui_terminal" => to_json(block_on(crate::termux::webui_terminal(h(), arg_u16(a, "port")?, arg_str(a, "token")?, a["on"].as_bool().unwrap_or(false)))),
         "vast_user" => to_json(block_on(vast::vast_user(h()))),
         "vast_instances" => to_json(block_on(vast::vast_instances(h()))),

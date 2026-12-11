@@ -1001,7 +1001,7 @@ const capFirst1 = t => t ? t[0].toUpperCase() + t.slice(1) : t;
 const termWhere = s => s.place === "termux" ? capFirst1(s.distro || "Linux") + " in Termux" :
   s.place === "windows" ? "Windows" : s.place === "wsl" ? "WSL2" + (s.distro ? " (" + s.distro + ")" : "") : "your account";
 function termNote(text, warn){ const n = $("term-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
-async function termLoad(){ if(inApp){ try{ termSt = await inv("terminal_status"); }catch(e){} } termRender(); }
+async function termLoad(){ if(inApp){ try{ termSt = await inv("terminal_status"); }catch(e){} } termRender(); if($("term-tools") && $("term-tools").open && !toolsBusy) toolsLoad(); }
 function termRender(){
   const card = $("ps-term"); if(!card) return;
   const s = termSt, phone = !!s && s.place === "termux", off = !inApp || !s || termBusy || (phone && !s.termux);
@@ -1037,6 +1037,67 @@ function termRender(){
   $("btn-term-start").hidden = !s || s.running || !s.version;
   $("btn-term-stop").hidden = !s || !s.running;
 }
+// Tools for programming and reverse engineering, installed where the terminal runs.
+let toolsSt = null, toolsTicked = null, toolsBusy = false;
+const TOOLS_WITH = {apt: "apt", Homebrew: "Homebrew", winget: "winget"};
+const toolsWhere = () => termSt ? termWhere(termSt) : "this PC";
+async function toolsLoad(){
+  if(!inApp) { toolsRender(); return; }
+  try{ toolsSt = await inv("terminal_tools", {action: "list", ids: []}); }catch(e){ toolsSt = null; }
+  // At first: the recommended packs that are not there yet.
+  if(toolsSt && (!toolsTicked || toolsTicked.place !== toolsSt.place)) toolsTicked = {place: toolsSt.place, ids: toolsSt.packs.filter(p => p.rec && !p.have).map(p => p.id)};
+  toolsRender();
+}
+function toolsRender(){
+  const box = $("tools-list"); if(!box) return;
+  const s = toolsSt, phone = !!termSt && termSt.place === "termux", off = !inApp || !s || toolsBusy || termBusy || (phone && !termSt.termux);
+  $("tools-how").textContent = !inApp ? "The tools are installed from inside the VastDeck app." : !s ? "" :
+    "Installed in " + toolsWhere() + " with " + (TOOLS_WITH[s.manager] || s.manager) + ", so the chat's model can build and take programs apart there. " +
+    (s.place === "wsl" ? "VastDeck runs apt as WSL2's root, so no password is asked. " : s.place === "windows" ? "Windows may ask you to allow an installer. More reverse engineering tools are offered in WSL2. " :
+     s.place === "local" && s.manager === "apt" ? "apt needs sudo without a password here; otherwise VastDeck gives you the command to run. " : "") +
+    "The model is told which packs are there.";
+  box.innerHTML = "";
+  if(s) [["build", "Programming"], ["re", "Reverse engineering"]].forEach(([g, title]) => {
+    const packs = s.packs.filter(p => p.group === g); if(!packs.length) return;
+    box.appendChild(el("div", "tools-g", title));
+    packs.forEach(p => {
+      const row = el("label", "tool"), c = el("input"); c.type = "checkbox"; c.dataset.pack = p.id;
+      c.checked = toolsTicked.ids.includes(p.id); c.disabled = off;
+      c.onchange = () => { toolsTicked.ids = toolsTicked.ids.filter(i => i !== p.id).concat(c.checked ? [p.id] : []); toolsRender(); };
+      row.append(c, el("span", null, p.name), el("span", "tl-st" + (p.have ? " have" : ""), p.have ? "installed" : p.big ? "large" : p.rec ? "recommended" : ""), el("small", null, p.about));
+      box.appendChild(row);
+    });
+  });
+  const n = s ? toolsTicked.ids.length : 0;
+  $("btn-tools-install").textContent = toolsBusy ? "Working…" : n ? "Install ticked (" + n + ")" : "Install ticked";
+  $("btn-tools-install").disabled = off || !n;
+  $("btn-tools-check").disabled = off; $("btn-tools-rec").disabled = off;
+}
+async function toolsRun(install){
+  if(toolsBusy || !inApp || !toolsSt) return;
+  const out = $("tools-out"); out.innerHTML = "";
+  const say = (t, cls) => appendLine(out, t, cls), ids = install ? toolsTicked.ids.slice() : [];
+  const name = id => (toolsSt.packs.find(p => p.id === id) || {name: id}).name;
+  toolsBusy = true; toolsRender();
+  try{
+    say(install ? "Installing in " + toolsWhere() + ": " + ids.map(name).join(", ") + ". This can take a while; keep VastDeck open…" : "Looking in " + toolsWhere() + "…", "step");
+    const r = await inv("terminal_tools", {action: install ? "install" : "check", ids});
+    toolsSt = r; if(r.status) termSt = r.status;
+    const have = r.packs.filter(p => p.have).map(p => p.name);
+    if(install){
+      const done = ids.filter(i => (r.packs.find(p => p.id === i) || {}).have), not = ids.filter(i => !done.includes(i));
+      if(done.length) say("Installed: " + done.map(name).join(", ") + ".", "good");
+      if(not.length) say("Not complete: " + not.map(name).join(", ") + ".", "err");
+      // What is there is no longer ticked; what failed stays ticked to try again.
+      toolsTicked.ids = toolsTicked.ids.filter(i => !done.includes(i));
+    }
+    if((r.missing || []).length) say("Could not be installed with " + r.manager + ": " + r.missing.join(", ") + ".", install ? "err" : "dim");
+    (r.notes || []).forEach(t => say(t, "dim"));
+    say(have.length ? "There now: " + have.join(", ") + "." : "None of the packs is there yet.", "dim");
+    if(r.restarted) say("Open Terminal was started again, so the chat's model is told what is there.", "dim");
+  }catch(e){ String(msg(e)).split("\n").forEach((l, i) => say(l, i ? "dim" : "err")); }
+  finally{ toolsBusy = false; toolsRender(); termRender(); }
+}
 // The choices, as the program keeps them; `more` replaces some.
 const termArgs = more => Object.assign({[termSt && termSt.place === "termux" ? "distro" : "place"]: $("sel-term-where").value || null, startDir: $("in-term-dir").value.trim(),
                                         autostart: $("chk-term-auto").checked, chat: $("chk-term-chat").checked}, more || {});
@@ -1052,6 +1113,7 @@ async function termSave(){
              a.chat && !was.chat ? "Press Apply presets to give it to the chat." : "");
   }catch(e){ termNote(msg(e), true); }
   termRender();
+  if($("term-tools").open && !toolsBusy) toolsLoad();
 }
 async function termRun(kind){
   if(termBusy || !inApp || !termSt) return;
@@ -1140,6 +1202,10 @@ function psInit(){
   $("btn-term-setup").onclick = () => termRun("setup");
   $("btn-term-start").onclick = () => termRun("start");
   $("btn-term-stop").onclick = () => termRun("stop");
+  $("term-tools").addEventListener("toggle", () => { if($("term-tools").open) toolsLoad(); });
+  $("btn-tools-install").onclick = () => toolsRun(true);
+  $("btn-tools-check").onclick = () => toolsRun(false);
+  $("btn-tools-rec").onclick = () => { if(toolsSt){ toolsTicked.ids = toolsSt.packs.filter(p => p.rec && !p.have).map(p => p.id); toolsRender(); } };
   ["sel-term-where", "in-term-dir", "chk-term-chat", "chk-term-auto"].forEach(id => $(id).addEventListener("change", termSave));
   $("in-term-dir").addEventListener("keydown", e => { if(e.key === "Enter") $("in-term-dir").blur(); });
 }
