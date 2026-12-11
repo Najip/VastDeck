@@ -37,9 +37,9 @@ const EDITION: &str = "Android module";
 
 /// The page's own settings that a backup carries. Sharing the chat on this
 /// device's network (vd.lan) belongs to the device and stays behind.
-const PAGE_KEYS: [&str; 12] = [
+const PAGE_KEYS: [&str; 13] = [
     "vd.pick", "vd.opt", "vd.models", "vd.gpus", "vd.autochat", "vd.log", "vd.guide.view", "vd.guide.done", "vd.guide.pub",
-    "vd.guide.web", "vd.web", "vd.conn",
+    "vd.guide.web", "vd.web", "vd.conn", "vd.presets",
 ];
 
 /// The page's settings as a backup keeps them: the keys above only, and nothing of
@@ -329,7 +329,7 @@ pub async fn backup_save(app: AppHandle, settings: Value, passphrase: String) ->
         let path = dir.join(&name);
         let text = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
         if text.len() + 1 > MAX_SIZE {
-            return Err("This backup would be over 64 KB, too large to restore on every device. Remove some of your own models or GPUs and try again.".into());
+            return Err("This backup would be over 64 KB, too large to restore on every device. Remove some of your own models, GPUs or presets and try again.".into());
         }
         std::fs::write(&path, text + "\n").map_err(|e| format!("Could not save the backup: {e}"))?;
         let secrets = doc["secrets"].is_object();

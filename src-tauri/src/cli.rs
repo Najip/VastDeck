@@ -29,7 +29,7 @@
 
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
 use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_candidates, url_ok_to_open};
-use crate::basics::{local_http_ready, settings_set_key, settings_status};
+use crate::basics::{local_http_ready, presets_save, settings_set_key, settings_status, webui_call};
 use crate::{api_key, backup, build_label, cloudflare, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
 use serde_json::{json, Value};
@@ -226,6 +226,15 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "close_guard" | "app_quit" => Ok(Value::Null),
         "open_url" => open_url(app, &arg_str(a, "url")?).map(|_| Value::Null),
         "local_http_ready" => to_json(block_on(local_http_ready(arg_u16(a, "port")?))),
+        "webui_call" => to_json(block_on(webui_call(
+            h(),
+            arg_u16(a, "port")?,
+            arg_str(a, "method")?,
+            arg_str(a, "path")?,
+            a["token"].as_str().map(str::to_string),
+            Some(a["body"].clone()).filter(|b| !b.is_null()),
+        ))),
+        "presets_save" => to_json(block_on(presets_save(h(), arg_str(a, "text")?))),
         "settings_status" => to_json(block_on(settings_status(h()))),
         "settings_set_key" => to_json(block_on(settings_set_key(h(), arg_str(a, "key")?))),
         "log_config" => log_config(app, a["enabled"].as_bool().unwrap_or(true), a["diagnostic"].as_bool().unwrap_or(false)),
