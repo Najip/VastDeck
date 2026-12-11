@@ -1274,23 +1274,32 @@ async function rentAndLaunch(offer){
 }
 // Waits until Vast reports the instance as running with an SSH address.
 // `resume`: the instance was stopped and is being started again.
+// How long VastDeck waits: a new rental downloads its image and gets 25 minutes; a
+// stopped instance only starts when its GPU is free (Vast: "scheduling" for more
+// than 30 seconds means the GPU is taken), so it gets 10 minutes to get past that.
+const RENT_MIN = 25, RESUME_MIN = 10;
+const clock = ms => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 async function waitRunning(opts){
-  const t0 = Date.now(); let last = "", fails = 0, errSeen = 0, told = false, missing = 0;
-  while(Date.now() - t0 < 25 * 60 * 1000){
+  const t0 = Date.now(), limit = RENT_MIN * 60000, gpuLimit = RESUME_MIN * 60000;
+  let last = "", fails = 0, errSeen = 0, told = false, missing = 0;
+  // One line that keeps the time waited and the limit in view.
+  const tick = extra => actProgress("Waiting for instance #" + conn.id + " to " + (opts.resume ? "start" : "be ready") + ": " + clock(Date.now() - t0) +
+    " of " + clock(opts.resume && !["loading", "running"].includes(conn.status) ? gpuLimit : limit) + (extra ? " · " + extra : ""));
+  while(Date.now() - t0 < limit){
     checkCancel();
     let i;
     try{ i = await inv("vast_instance", {id: conn.id}); fails = 0; }
     catch(e){
       // One failed status check must not abandon an instance that is billing.
-      if(++fails >= 8) throw "Lost contact with Vast.ai while waiting (" + msg(e) + "). The instance may still be starting: press Provision & launch to continue.";
-      actProgress("Vast.ai did not answer (" + msg(e).slice(0, 80) + "). Trying again…"); await nap(10000); continue;
+      if(++fails >= 8) throw "Lost contact with Vast.ai while waiting, 8 tries in a row (" + msg(e) + "). The instance may still be starting: press Provision & launch to continue.";
+      tick("Vast.ai did not answer (" + msg(e).slice(0, 80) + "); try " + (fails + 1) + " of 8 in 10 s"); await nap(10000); continue;
     }
     checkCancel();
     if(!i){
       // Right after renting, Vast can take a moment to list the new instance. Only
       // a minute of "not found" in a row means it is really gone.
       if(++missing >= 7){ clearConn(); throw "The instance is no longer on your account (Vast may have cancelled it). Try another offer."; }
-      actProgress("Waiting for Vast to list the instance…"); await nap(8000); continue;
+      tick("Vast has not listed it yet (check " + missing + " of 7)"); await nap(8000); continue;
     }
     missing = 0;
     applyInstance(i); saveConn();
@@ -1301,15 +1310,18 @@ async function waitRunning(opts){
       if(++errSeen >= 3) throw "The instance reported an error while starting: " + conn.msg.slice(0, 160) + " — Destroy it and try another offer.";
     }else errSeen = 0;
     if(st === "offline") throw "The machine went offline. Destroy the instance and try another offer.";
-    const waited = Date.now() - t0;
-    if(st === "exited" || st === "scheduling"){
-      if(!opts.resume && st === "exited" && waited > 180000) throw "The instance has shown 'exited' for 3 minutes instead of starting. Destroy it and try another offer (or press Provision & launch to keep waiting).";
-      if(opts.resume && waited > 180000 && !told){ told = true;
-        act("Still not running. A stopped instance can only start again when its GPU is free; someone else may be using it now. You can keep waiting, or Cancel, destroy it and rent a new one.", "dim"); }
+    const waited = Date.now() - t0, gpuWait = !["loading", "running"].includes(st);
+    if(!opts.resume && st === "exited" && waited > 180000) throw "The instance has shown 'exited' for 3 minutes instead of starting. Destroy it and try another offer (or press Provision & launch to keep waiting).";
+    if(opts.resume && gpuWait){
+      if(waited > 60000 && !told){ told = true;
+        act("Still waiting for its GPU. A stopped instance starts again only when its GPU is free, and someone else may be renting it now. VastDeck waits " + RESUME_MIN + " minutes in all; Cancel stops waiting.", "dim"); }
+      if(waited > gpuLimit) throw "Instance #" + conn.id + " did not start in " + RESUME_MIN + " minutes: Vast is still waiting for its GPU (status " + (st || "unknown") +
+        "). Someone else is probably renting that GPU now. Try Start instance again later, or destroy it and rent another.";
     }
+    tick("status " + (st || "unknown"));
     await nap(8000);
   }
-  throw "The instance did not start within 25 minutes. Check it in the Vast console.";
+  throw "The instance was not ready after " + RENT_MIN + " minutes. Check it in the Vast console.";
 }
 // Finds an SSH address that works: the direct one first, Vast's relay as a fallback.
 async function waitSsh(){
@@ -1320,7 +1332,8 @@ async function waitSsh(){
   act("Connecting over SSH to " + cands.map(a => a.host + ":" + a.port).join(" or ") + "…", "step");
   await forgetHostKeys();
   let err = "", attached = false;
-  for(let n = 0; n < 30; n++){
+  const t0 = Date.now(), TRIES = 30;
+  for(let n = 0; n < TRIES; n++){
     checkCancel();
     const a = cands[n % cands.length];
     try{
@@ -1332,10 +1345,10 @@ async function waitSsh(){
       err = msg(e); checkCancel(); hintFor(err);
       if(/permission denied/i.test(err) && conn.id && pubkey && !attached){
         attached = true; await attachKey();
-        actProgress("This " + dev() + "'s key was not on the instance yet. Added it; trying again…");
+        actProgress("This " + dev() + "'s key was not on the instance yet. Added it; trying again (try " + (n + 2) + " of " + TRIES + ")…");
       }else{
         if(/host key verification|identification has changed/i.test(err)){ try{ await inv("ssh_forget", {host: a.host, port: a.port}); }catch(e2){} }
-        actProgress("Not reachable yet (" + err.slice(0, 90) + "), trying again…");
+        actProgress("Not reachable yet (" + err.slice(0, 90) + "). Try " + (n + 1) + " of " + TRIES + ", " + clock(Date.now() - t0) + " so far…");
       }
       if(n % cands.length === cands.length - 1) await nap(6000);
     }
@@ -1344,7 +1357,7 @@ async function waitSsh(){
   if(/permission denied/i.test(err)) hint = conn.id
     ? " The instance does not accept this " + dev() + "'s key."
     : " For an instance rented by hand, add this " + dev() + "'s key first: Copy public key (step 2), then follow steps A1 and A6 on the Manual tab.";
-  throw "SSH did not come up: " + err + "." + hint;
+  throw "SSH did not come up after " + TRIES + " tries (" + clock(Date.now() - t0) + "): " + err + "." + hint;
 }
 
 // ---------------------------------------------------------------- Deck: remote scripts and tunnel
@@ -1523,10 +1536,23 @@ async function launchChain(p){
 // waits when it is still starting, then runs the launch steps.
 async function resumeInstance(p){
   if(stoppedLike()){
-    act("Instance #" + conn.id + " is stopped. Starting it…", "step");
+    act("Instance #" + conn.id + " is stopped. Starting it (VastDeck waits up to " + RESUME_MIN + " minutes for its GPU)…", "step");
     await inv("vast_set_state", {id: conn.id, state: "running"});
     conn.intended = "running"; conn.status = "starting"; saveConn();
-    await waitRunning({resume:true});
+    try{ await waitRunning({resume:true}); }
+    catch(e){
+      // Not started (timed out, cancelled or failed): ask Vast to keep it stopped.
+      // Otherwise Vast keeps trying, and it would start and bill later, whenever its
+      // GPU frees up, with nobody watching.
+      if(!["running", "loading"].includes(conn.status)){
+        try{
+          await inv("vast_set_state", {id: conn.id, state: "stopped"});
+          conn.intended = "stopped"; conn.status = "exited"; saveConn(); renderConn();
+          act("Asked Vast to keep instance #" + conn.id + " stopped, so it does not start later on its own. Press Start instance to try again.", "dim");
+        }catch(e2){ act("Could not ask Vast to keep instance #" + conn.id + " stopped (" + msg(e2) + "). It may still start later and bill: check it in the Vast console.", "err"); }
+      }
+      throw e;
+    }
   }else if(conn.status !== "running" || !conn.host){
     act("Instance #" + conn.id + " is still starting. Waiting for it…", "step");
     await waitRunning({});

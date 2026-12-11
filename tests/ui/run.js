@@ -108,6 +108,24 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
+  {
+    // its GPU is never free: the wait shows its clock, ends after 10 minutes and
+    // leaves the instance stopped, so it cannot start (and bill) later unseen
+    const inst = {id: 78, label: "vastdeck", status: "exited", intended: "stopped", msg: "", gpu: "H100 SXM", dph: 1.7, start: 1765000000, addrs};
+    const t = await open(browser, { instances: [inst], startSeq: {78: [{status: "scheduling", intended: "running"}]} });
+    await t.page.waitForTimeout(100);
+    await dbl(t.page, '#btn-i-stop');
+    await t.page.waitForFunction(() => /Waiting for instance #78 to start: \d+:\d\d of 10:00 · status scheduling/.test(document.getElementById('activity').textContent), null, {timeout: 8000});
+    ok(true, 'the wait shows the time so far and the 10-minute limit');
+    await t.page.waitForFunction(() => /did not start in 10 minutes/.test(document.getElementById('activity').textContent), null, {timeout: 20000}); await t.idle();
+    const f = await t.fake(), a = await t.activity();
+    ok(has(a, /waits up to 10 minutes/) && has(a, /Still waiting for its GPU/), 'it says how long it waits, and why it is slow');
+    const states = calls(f, 'vast_set_state').map(c => c[1].state).join();
+    ok(states === 'running,stopped' && (await t.text('btn-i-stop')) === 'Start instance', 'given up: asked Vast to keep it stopped (' + states + ')');
+    ok(has(a, /keep instance #78 stopped/), 'and says so');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
 
   console.log('C. followed instance was destroyed elsewhere -> offers; no-offers fallback');
   {
