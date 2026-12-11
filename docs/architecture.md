@@ -4,7 +4,8 @@
 
 - **Frontend** (`src/`) — the GUI, plain HTML/CSS/JS. `app.js` holds the chooser, the
   automatic workflow and the Manual tab's logic; `manual.js` holds the Manual tab's
-  guide (steps, fixes, safety rules) as data; `presets.js` holds the Presets tab.
+  guide (steps, fixes, safety rules) as data; `presets.js` holds the Presets tab and
+  `sync.js` the cloud sync.
 - **Backend** (`src-tauri/`) — Rust / Tauri commands: SSH tunnel, Vast API calls, local
   config/DB, dependency checks, and launching the chat frontend.
 - **catalog.json** — the living data model (models, GPUs with per-GPU tuning, stacks,
@@ -286,6 +287,38 @@ logs only the method and path. The page:
    search, memory and built-in tools capabilities and default features in `meta`.
    An update keeps the `params` and `meta` fields the preset does not set, so changes
    made by hand in Open WebUI survive.
+
+## Cloud sync
+
+`src-tauri/src/cloud.rs` keeps one file, `vastdeck-sync.json`, in VastDeck's hidden
+app folder on Google Drive (scope `drive.appdata`, which Google classes as
+non-sensitive, so no app review). The file is a backup document made without a
+passphrase (`backup::make`), so it holds the page's settings and never the keys or
+tokens.
+
+- **Sign-in:** Google's OAuth flow for desktop apps. VastDeck binds
+  `127.0.0.1:<random port>`, opens the consent page in the device's browser (`am start`
+  on Android) with PKCE (S256) and a random `state`, and waits up to 3 minutes for the
+  browser to come back. Other requests to the port (a favicon, a wrong `state`) are
+  answered and ignored. The code is exchanged at Google's token endpoint with the
+  client's secret, which Google still asks of desktop clients. Scopes:
+  `openid email drive.appdata` (the email only shows which account is connected).
+- **Storage:** `cloud.json` in the data folder (owner-only on Unix) holds the client ID
+  and secret, the refresh token and the account's email. None of it is in settings,
+  backups or the log. A refresh token Google no longer accepts (`invalid_grant`) is
+  forgotten and the page is told to connect again.
+- **Drive calls:** list the file in `appDataFolder` (newest first), download it
+  (`alt=media`, at most 64 KB), create it (multipart, parent `appDataFolder`) or replace
+  its content (`uploadType=media`). Drive's file `version` rises with every change.
+- **Who changed:** the page keeps `vd.sync` on the device (never in backups): the
+  cloud's `version` at the last sync and a fingerprint of the settings then (canonical
+  JSON; the followed instance by its id and address only, empty values left out).
+  `cloud_push` writes only when the cloud still has the version the page last saw,
+  unless told to replace it, and otherwise answers with what the cloud holds, so the
+  page can ask. Taking the cloud's settings goes through the restore path (the page
+  starts again with them); the fingerprint is then taken at the next sync, after the
+  new page has written its own defaults. A device with nothing set yet takes the
+  cloud's settings without asking.
 
 ## Logging
 

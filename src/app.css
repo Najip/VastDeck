@@ -296,3 +296,8 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 @media (max-width:560px){.psgrid,.psgrid.three{grid-template-columns:1fr}}
 #tab-presets textarea{font-size:12px}
 .out.ps-out{height:150px;margin-top:10px}
+
+/* ---- Sync with the cloud (sync.js) ---- */
+#sync-guide ol{margin:8px 0 4px;padding-left:20px}
+#sync-guide li{margin:4px 0}
+#sync .chk{margin-top:8px}

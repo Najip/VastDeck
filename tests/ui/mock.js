@@ -78,7 +78,37 @@
     if(a.method === "POST" && p === "/api/v1/models/model/update"){ if(!o.models[b.id]) return r(401, missing); o.models[b.id] = b; return r(200, b); }
     return r(404, {detail: "Not Found"});
   };
+  // Cloud sync (cloud.rs): st.cloud = {clientId, connected, account, file: {version, modified, text}}.
+  // It lives on through a page reload (taking the cloud's settings starts the page again).
+  const cl = () => {
+    if(!st._cloudLoaded){ st._cloudLoaded = true; try{ const s = sessionStorage.getItem("fakeCloud"); if(s) st.cloud = JSON.parse(s); }catch(e){} st.cloud = st.cloud || {}; }
+    return st.cloud;
+  };
+  const clSave = x => { try{ sessionStorage.setItem("fakeCloud", JSON.stringify(st.cloud)); }catch(e){} return x; };
+  const clStatus = () => ({provider: "gdrive", hasClient: !!cl().clientId, clientId: cl().clientId || null, connected: !!cl().connected, account: cl().connected ? (cl().account || "me@gmail.com") : null});
+  const clNeed = () => { if(!cl().connected) throw "Google Drive is not connected."; if(st.cloudError) throw st.cloudError; };
   const H = {
+    cloud_status: () => clSave(clStatus()),
+    gdrive_connect: a => {
+      if(a.clientId){ if(!/\.apps\.googleusercontent\.com$/.test(a.clientId)) throw "That is not a Google client ID: it ends in .apps.googleusercontent.com (step 5 of the guide)."; cl().clientId = a.clientId; }
+      else if(!cl().clientId) throw "Paste the client ID and secret from your Google Cloud project first (step 5 of the guide).";
+      if(st.cloudDeny) throw "Access was not allowed in the browser, so Google Drive is not connected.";
+      st.opened.push("https://accounts.google.com/o/oauth2/v2/auth?client_id=" + cl().clientId);
+      cl().connected = true; return clSave(clStatus());
+    },
+    gdrive_disconnect: () => { cl().connected = false; return clSave(clStatus()); },
+    cloud_peek: () => { clNeed(); const f = cl().file; cl().peeks = (cl().peeks || 0) + 1; clSave();
+      return f ? {exists: true, version: f.version, modified: f.modified, info: bkInfo(JSON.parse(f.text))} : {exists: false}; },
+    cloud_push: a => { clNeed(); const f = cl().file;
+      if(f && !a.force && f.version !== a.base) return {exists: true, conflict: true, version: f.version, modified: f.modified, info: bkInfo(JSON.parse(f.text))};
+      const n = cl().pushes = (cl().pushes || 0) + 1, made = new Date(Date.UTC(2026, 11, 11, 9, n)).toISOString().replace(/\.\d+Z$/, "Z");
+      const doc = {format: "vastdeck-backup", version: 1, made, app: "0.1.0", from: {os: st.os || "windows", arch: "x86_64", edition: st.edition || "Full"}, settings: a.settings};
+      const v = String((f ? +f.version : 0) + 1);
+      cl().file = {version: v, modified: made, text: JSON.stringify(doc)}; clSave();
+      return {conflict: false, version: v, modified: made}; },
+    cloud_pull: () => { clNeed(); const f = cl().file; if(!f) throw "There is nothing in the cloud yet. Sync from a device first.";
+      cl().pulls = (cl().pulls || 0) + 1; clSave(); const d = JSON.parse(f.text);
+      return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d)}; },
     webui_call: a => owCall(a),
     // Presets files: st.presetFiles is the Downloads folder.
     presets_save: a => {

@@ -1329,6 +1329,139 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('U. cloud sync: Google Drive first, the others coming soon; who changed decides');
+  const syncTools = t => ({
+    C: () => t.page.evaluate(() => JSON.parse(sessionStorage.getItem('fakeCloud') || '{}')),
+    mem: () => t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.sync') || '{}')),
+    waitText: (id, re, ms) => t.page.waitForFunction(([i, r]) => new RegExp(r).test(document.getElementById(i).textContent), [id, re.source], {timeout: ms || 5000}).then(() => true, () => false),
+    waitFor: (fn, arg, ms) => t.page.waitForFunction(fn, arg, {timeout: ms || 5000}).then(() => true, () => false),
+    // Another device changes the cloud: its settings, made on another system.
+    other: (version, from, change) => t.page.evaluate(([v, fr, ch]) => {
+      const F = window.__FAKE, d = JSON.parse(F.cloud.file.text);
+      d.from = fr; d.made = '2026-12-11T10:0' + (Number(v) % 10) + ':00Z';
+      Object.keys(ch).forEach(k => { d.settings[k] = Object.assign({}, d.settings[k] || {}, ch[k]); });
+      F.cloud.file = {version: v, modified: d.made, text: JSON.stringify(d)};
+      sessionStorage.setItem('fakeCloud', JSON.stringify(F.cloud));
+    }, [version, from, change]),
+  });
+  const phone = {os: 'android', arch: 'aarch64', edition: 'Android module'}, mac = {os: 'macos', arch: 'aarch64', edition: 'Full'};
+  {
+    const t = await open(browser, {}), {C, mem, waitText, waitFor, other} = syncTools(t);
+    await t.page.click('#sync summary');
+    const prov = await t.page.evaluate(() => [...document.querySelectorAll('#sync .seg button')].map(b => (b.disabled ? 'off:' : 'on:') + b.textContent));
+    ok(prov[0] === 'on:Google Drive' && prov.length === 4 && prov.slice(1).every(p => /^off:.* · Coming soon$/.test(p)), 'Google Drive first, the others coming soon: ' + prov.join(' | '));
+    ok(!(await t.page.locator('#sync-setup').isHidden()) && await t.page.locator('#sync-on').isHidden(), 'not connected yet: the client fields show');
+    await t.page.click('#sync-guide summary');
+    ok((await t.page.locator('#sync-guide li').count()) === 5 && /drive\.appdata/.test(await t.text('sync-guide')) && /Publish app/.test(await t.text('sync-guide')), 'the 5 steps to make the client are there');
+    // Checked here before any call.
+    await t.page.fill('#sync-cid', 'not-a-client');
+    await t.page.click('#btn-sync-connect');
+    ok(/not a Google client ID/.test(await t.text('sync-msg')) && !calls(await t.fake(), 'gdrive_connect').length, 'a wrong client ID is refused here');
+    await t.page.fill('#sync-cid', '123-abc.apps.googleusercontent.com');
+    await t.page.click('#btn-sync-connect');
+    ok(/secret too/.test(await t.text('sync-msg')), 'the secret is asked for');
+    await t.page.evaluate(() => { window.__FAKE.cloudDeny = true; });
+    await t.page.fill('#sync-csec', 'GOCSPX-test');
+    await t.page.click('#btn-sync-connect');
+    ok(await waitText('sync-msg', /not allowed in the browser/) && await t.page.locator('#sync-on').isHidden(), 'access refused in the browser: said, not connected');
+    await t.page.evaluate(() => { window.__FAKE.cloudDeny = false; });
+    await t.page.fill('#sync-csec', 'GOCSPX-test');
+    await t.page.click('#btn-sync-connect');
+    ok(await waitFor(() => !document.getElementById('sync-on').hidden), 'connected');
+    ok(await waitText('txt-sync', /Google Drive · me@gmail\.com · last sync .*, to the cloud/), 'the first sync put this PC\'s settings in the cloud: ' + await t.text('txt-sync'));
+    let c = await C();
+    ok(c.file && c.file.version === '1' && await t.page.inputValue('#sync-csec') === '' && (await t.fake()).opened.some(u => u.startsWith('https://accounts.google.com/')), 'version 1 in the cloud, the sign-in went through the browser, the secret field emptied');
+    const pushed = JSON.parse(c.file.text).settings;
+    ok(Object.keys(pushed).every(k => ['vd.pick', 'vd.opt', 'vd.models', 'vd.gpus', 'vd.autochat', 'vd.log', 'vd.guide.view', 'vd.guide.done', 'vd.guide.pub', 'vd.guide.web', 'vd.web', 'vd.conn', 'vd.presets'].includes(k)), 'only what a backup holds went up: ' + Object.keys(pushed).join(','));
+    ok(await t.page.evaluate(() => !BK_KEYS.includes('vd.sync')) && (await mem()).base === '1', 'the sync state stays on this device');
+    // A change here goes up by itself; the instance's status changing does not.
+    await t.page.evaluate(() => { opt.count = 2; savePick(); render(); });
+    ok(await waitFor(() => JSON.parse(sessionStorage.getItem('fakeCloud')).file.version === '2') && JSON.parse((await C()).file.text).settings['vd.opt'].count === 2, 'a change here went to the cloud by itself');
+    await t.page.evaluate(() => { conn.status = 'running'; conn.dph = 0.5; saveConn(); });
+    await t.page.waitForTimeout(1200);
+    ok((await C()).file.version === '2', 'a new status of the instance is not a change to sync');
+    // Another device changed the cloud: the timer only says so.
+    await other('7', phone, {'vd.pick': {gpu: 'h200'}});
+    ok(await waitText('sync-msg', /Newer settings are in the cloud \(made .* on Android arm64\)/, 8000) && !(await t.page.locator('#btn-sync-take').isHidden()), 'newer settings in the cloud: said, not taken by themselves');
+    ok(await t.page.evaluate(() => pick.gpu !== 'h200'), 'nothing changed here yet');
+    await Promise.all([t.page.waitForEvent('load'), t.page.click('#btn-sync-take')]);
+    await t.page.waitForTimeout(300);
+    ok(await t.page.evaluate(() => pick.gpu === 'h200' && JSON.parse(localStorage.getItem('vd.sync')).base === '7'), 'taken: the page started again with the cloud\'s settings');
+    ok(has(await t.activity(), /Using the settings from the cloud, made .* on Android arm64\./), 'Activity says where they came from');
+    await t.page.waitForTimeout(1500);
+    ok((await C()).file.version === '7', 'nothing goes back up right after taking them');
+    // Both changed: the person chooses.
+    await t.page.click('#sync summary');
+    await t.page.evaluate(() => { opt.count = 3; savePick(); });
+    await other('9', mac, {'vd.pick': {gpu: 'b200'}});
+    await t.page.click('#btn-sync-now');
+    ok(await waitText('sync-conflict-txt', /both have changes .*made .* on macOS arm64/), 'both changed: asks which to keep');
+    ok((await C()).file.version === '9', 'and writes nothing before the answer');
+    await t.page.click('#btn-sync-mine');
+    ok(await waitFor(() => JSON.parse(sessionStorage.getItem('fakeCloud')).file.version === '10') && await t.page.locator('#sync-conflict').isHidden(), 'Keep this PC\'s: this PC\'s settings are in the cloud now');
+    ok(JSON.parse((await C()).file.text).settings['vd.opt'].count === 3 && JSON.parse((await C()).file.text).settings['vd.pick'].gpu === 'h200', 'with this PC\'s choices');
+    await t.page.evaluate(() => { opt.count = 4; savePick(); });
+    await other('12', mac, {'vd.pick': {gpu: 'b200'}});
+    await t.page.click('#btn-sync-now');
+    ok(await waitText('sync-conflict-txt', /both have changes/), 'both changed again');
+    await Promise.all([t.page.waitForEvent('load'), t.page.click('#btn-sync-theirs')]);
+    await t.page.waitForTimeout(300);
+    ok(await t.page.evaluate(() => pick.gpu === 'b200' && JSON.parse(localStorage.getItem('vd.sync')).base === '12'), 'Use the cloud\'s: the Mac\'s settings are here now');
+    // Never taken while the tunnel is wanted: they could change the followed instance.
+    await t.page.click('#sync summary');
+    await other('14', phone, {'vd.pick': {gpu: '5090'}});
+    await t.page.evaluate(() => { conn.wantTunnel = true; });
+    await t.page.click('#btn-sync-now');
+    ok(await waitText('sync-msg', /Close the tunnel first/) && await t.page.evaluate(() => pick.gpu === 'b200'), 'not taken while the tunnel is wanted');
+    await t.page.evaluate(() => { conn.wantTunnel = false; });
+    // Off: changes stay here.
+    await t.page.uncheck('#sync-auto');
+    await t.page.evaluate(() => { opt.count = 1; savePick(); });
+    await t.page.waitForTimeout(1200);
+    ok((await C()).file.version === '14' && (await mem()).auto === false, 'with Sync by itself off, nothing goes up');
+    await t.page.click('#btn-sync-off');
+    ok(await waitFor(() => !document.getElementById('sync-setup').hidden) && !(await t.fake()).cloud.connected && (await mem()).base === '', 'Disconnect: back to the client fields, the sync state cleared');
+    ok(await t.page.inputValue('#sync-cid') === '123-abc.apps.googleusercontent.com', 'the client ID stays for the next time');
+    ok(!/GOCSPX/.test(await t.page.evaluate(() => Object.keys(localStorage).map(k => localStorage.getItem(k)).join('\n'))), 'the client secret is never in the page\'s storage');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // A second device, already connected, with settings of its own and something in
+    // the cloud: the first sync at start asks.
+    const cloud = {clientId: '123-abc.apps.googleusercontent.com', connected: true, account: 'me@gmail.com',
+                   file: {version: '20', modified: '2026-12-11T10:00:00Z', text: JSON.stringify({format: 'vastdeck-backup', version: 1, made: '2026-12-11T10:00:00Z', app: '0.1.0', from: phone,
+                          settings: {'vd.pick': {model: 'q8', gpu: 'h100', stack: 'ollama', kind: 'reg', sort: 'downloads'}}})}};
+    const t = await open(browser, {cloud}, {'vd.pick': {model: 'q4', gpu: 'pro6000', stack: 'ollama', kind: 'abl', sort: 'downloads'}}), {waitText} = syncTools(t);
+    ok(await waitText('sync-conflict-txt', /both have changes .*on Android arm64/), 'a device that never synced, with settings of its own: asks at start');
+    await t.page.click('#sync summary');
+    await Promise.all([t.page.waitForEvent('load'), t.page.click('#btn-sync-theirs')]);
+    await t.page.waitForTimeout(300);
+    ok(await t.page.evaluate(() => pick.gpu === 'h100' && pick.model === 'q8'), 'the phone\'s choice is here');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // A new device with nothing set yet takes the cloud's settings without asking.
+    const cloud = {clientId: '123-abc.apps.googleusercontent.com', connected: true,
+                   file: {version: '30', modified: '2026-12-11T10:00:00Z', text: JSON.stringify({format: 'vastdeck-backup', version: 1, made: '2026-12-11T10:00:00Z', app: '0.1.0', from: mac,
+                          settings: {'vd.pick': {model: 'q8', gpu: 'b200', stack: 'ollama', kind: 'abl', sort: 'downloads'}}})}};
+    const t = await open(browser, {cloud});
+    await t.page.waitForFunction(() => typeof pick !== 'undefined' && pick.gpu === 'b200', null, {timeout: 5000}).catch(() => {});
+    ok(await t.page.evaluate(() => pick.gpu === 'b200' && JSON.parse(localStorage.getItem('vd.sync')).base === '30'), 'a new device takes the cloud\'s settings without asking');
+    ok(has(await t.activity(), /Using the settings from the cloud, made .* on macOS arm64\./), 'and says so');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    const t = await open(browser, null);
+    await t.page.click('#sync summary');
+    await t.page.click('#btn-sync-connect');
+    ok(/works inside the VastDeck app/.test(await t.text('sync-msg')), 'outside the app, Connect explains');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

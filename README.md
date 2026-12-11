@@ -109,6 +109,42 @@ Presets are in backups, and **Save presets to a file** / **Load presets from a f
 move them on their own. They never hold keys or tokens: such text is refused when typed
 and left out when a file is loaded.
 
+## Cloud sync
+
+**Sync with the cloud** in card 2 keeps your settings the same on all your devices
+through Google Drive (OneDrive, Dropbox and WebDAV/Nextcloud are coming). What syncs is
+what a backup without a passphrase holds: your choices, options, presets, the guide and
+the instance you follow. It lives in VastDeck's own hidden folder in your Drive, which
+VastDeck alone can see; it cannot see your other files. Keys and tokens never go to the
+cloud: each device keeps its own (or move them with a backup).
+
+VastDeck syncs at start and after changes (**Sync by itself**), or when you press
+**Sync now**. When only this device changed, its settings go to the cloud; when only
+the cloud changed, its settings are taken and the page starts again (never while the
+tunnel is open, and the timer only tells you: you press **Use the cloud's settings**).
+When both changed, VastDeck asks which to keep.
+
+**Google Drive needs a sign-in client of your own**, made once and free:
+
+1. Open [Google Cloud](https://console.cloud.google.com/) and make a project, for
+   example *VastDeck*.
+2. **APIs & Services → Library**: find **Google Drive API** and press **Enable**.
+3. **Google Auth Platform → Get started**: app name *VastDeck*, your email, audience
+   **External**. Then **Audience → Publish app** (In production), so the sign-in does
+   not end after 7 days. Google needs no review for what VastDeck asks. (If you keep it
+   in Testing instead, add your Google account under **Test users**, and connect again
+   every 7 days.)
+4. **Data Access → Add or remove scopes**: tick `…/auth/drive.appdata` (see, create
+   and delete its own configuration data in your Google Drive), then **Update** and
+   **Save**.
+5. **Clients → Create client**, type **Desktop app**, then **Create**. Copy the
+   **Client ID** and **Client secret** into VastDeck and press **Connect Google
+   Drive**. Your browser opens Google's page; allow access, and VastDeck is connected.
+
+On Android the phone's own browser opens for step 5. **Disconnect** signs VastDeck out
+and asks Google to cancel the sign-in; the file stays in Drive until you delete it
+(Google Drive → Settings → Manage apps → VastDeck → Delete hidden app data).
+
 ## macOS
 
 `VastDeck-Full-…-macos-universal.dmg` holds the app to drag to Applications;

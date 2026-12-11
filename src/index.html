@@ -109,6 +109,50 @@
             </div>
             <p class="hint" id="bk-msg"></p>
           </details>
+          <!-- Sync with the cloud (sync.js, cloud.rs) -->
+          <details class="more" id="sync">
+            <summary>Sync with the cloud</summary>
+            <div class="seg" role="group" aria-label="Cloud" style="margin-top:8px">
+              <button type="button" aria-pressed="true">Google Drive</button>
+              <button type="button" disabled title="Coming soon">OneDrive · Coming soon</button>
+              <button type="button" disabled title="Coming soon">Dropbox · Coming soon</button>
+              <button type="button" disabled title="Coming soon">WebDAV / Nextcloud · Coming soon</button>
+            </div>
+            <div id="sync-setup">
+              <p class="hint">Google Drive needs a sign-in client of your own, made once (free) in Google Cloud. Paste its client ID and secret, then connect: your browser asks you to allow access.</p>
+              <input type="text" id="sync-cid" placeholder="Client ID (….apps.googleusercontent.com)" autocomplete="off" spellcheck="false" />
+              <div class="inrow" style="margin-top:8px">
+                <input type="password" id="sync-csec" placeholder="Client secret" autocomplete="off" spellcheck="false" />
+                <button class="btn sm" id="btn-sync-connect">Connect Google Drive</button>
+              </div>
+              <details class="more" id="sync-guide">
+                <summary>How to make the client (5 steps)</summary>
+                <ol class="hint">
+                  <li>Open <b>Google Cloud</b> (button below) and make a project, for example <i>VastDeck</i>.</li>
+                  <li><b>APIs &amp; Services → Library</b>: find <b>Google Drive API</b> and press <b>Enable</b>.</li>
+                  <li><b>Google Auth Platform → Get started</b>: app name <i>VastDeck</i>, your email, audience <b>External</b>. Then <b>Audience → Publish app</b>, so the sign-in does not end after 7 days. Google needs no review for what VastDeck asks.</li>
+                  <li><b>Data Access → Add or remove scopes</b>: tick <code>…/auth/drive.appdata</code> (its own configuration data in your Drive), then <b>Update</b> and <b>Save</b>.</li>
+                  <li><b>Clients → Create client</b>, type <b>Desktop app</b>, then <b>Create</b>. Copy its <b>Client ID</b> and <b>Client secret</b> into the fields above.</li>
+                </ol>
+                <div class="btns"><button class="btn sm" data-url="https://console.cloud.google.com/auth/overview">Open Google Cloud</button></div>
+              </details>
+            </div>
+            <div id="sync-on" hidden>
+              <div class="line" style="margin-top:8px"><span class="dot" id="dot-sync"></span><span class="grow" id="txt-sync"></span></div>
+              <label class="chk"><input type="checkbox" id="sync-auto" checked /> Sync by itself (at start, and after changes)</label>
+              <div class="btns">
+                <button class="btn sm" id="btn-sync-now">Sync now</button>
+                <button class="btn sm" id="btn-sync-take" hidden>Use the cloud's settings</button>
+                <button class="btn sm" id="btn-sync-off">Disconnect</button>
+              </div>
+              <div id="sync-conflict" hidden>
+                <p class="hint warn" id="sync-conflict-txt"></p>
+                <div class="btns"><button class="btn sm" id="btn-sync-mine">Keep this PC's</button><button class="btn sm" id="btn-sync-theirs">Use the cloud's</button></div>
+              </div>
+            </div>
+            <p class="hint" id="sync-msg"></p>
+            <p class="hint">What syncs: the same settings as a backup without a passphrase (your choices, options, presets, the guide and the instance you follow), kept in VastDeck's own hidden folder in your Drive. Keys and tokens never go to the cloud: each device keeps its own, or move them with a backup.</p>
+          </details>
         </section>
 
         <section class="card">
@@ -390,6 +434,7 @@
 <script src="bridge-ksu.js"></script>
 <script src="manual.js"></script>
 <script src="presets.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

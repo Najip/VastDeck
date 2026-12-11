@@ -28,6 +28,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   and rental templates as presets you can edit, copy and reset; the built-in ones come
   with VastDeck and your changes are kept apart from them. The chat presets are applied
   to Open WebUI on this PC, so your work stays on your device.
+- **Cloud sync** — the same settings on every device through Google Drive (VastDeck's
+  own hidden folder there; OneDrive, Dropbox and WebDAV are coming). Keys and tokens
+  never go to the cloud.
 - **Backup and restore** — one file that moves VastDeck to another device, whatever
   its system or processor; the keys and tokens go along only locked with a
   passphrase.

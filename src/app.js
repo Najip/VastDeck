@@ -2,6 +2,7 @@
 //   Deck   - automatic mode: choose a model and a GPU, VastDeck rents, prepares and connects.
 //   Manual - the same choice as a step-by-step guide with commands to run yourself (manual.js).
 //   Presets - prompts, chat settings, memories, GPU tuning and rental templates (presets.js).
+// Card 2 also syncs the settings through a cloud drive (sync.js).
 //   Log    - what the app did.
 // Choosing works anywhere; everything that talks to the backend (Vast API, system
 // ssh, model search, log) only works inside the app.
@@ -1308,6 +1309,7 @@ async function bkRestore(){
 // After the reload: what the restore brought, in Activity.
 function bkReport(){
   const r = restoredReport; restoredReport = null;
+  if(r && r.sync){ act("Using the settings from the cloud, " + r.line + ".", "good"); return; }
   if(!r || !Array.isArray(r.restored)) return;
   act("Restored the backup " + r.line + ": " + r.restored.join(", ") + ".", "good");
   if(r.keysLeft) act("Its keys and tokens stayed out (no passphrase given). Restore it again with the passphrase to bring them too.", "dim");
@@ -2426,7 +2428,7 @@ function showAdvisory(s){
 }
 
 async function init(){
-  psInit(); wire(); render(); renderConn(); setBusyUi();
+  psInit(); syncInit(); wire(); render(); renderConn(); setBusyUi();
   if(!inApp) return;
   T.event.listen("vd-log", e => appendLine($("log-out"), e.payload));
   T.event.listen("vd-out", e => {
@@ -2473,5 +2475,6 @@ async function init(){
   refreshPc();
   cfRefresh().then(cfZonesLoad);
   autoSync(true).then(pollTunnel, pollTunnel);
+  syncStart();
 }
 init();
