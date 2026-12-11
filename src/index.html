@@ -14,6 +14,7 @@
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="deck" aria-selected="true">Deck</button>
       <button role="tab" data-tab="manual" aria-selected="false">Manual</button>
+      <button role="tab" data-tab="presets" aria-selected="false">Presets</button>
       <button role="tab" data-tab="log" aria-selected="false">Log</button>
     </nav>
     <div class="edtag" id="edtag"></div>
@@ -301,6 +302,44 @@
     </div>
   </section>
 
+  <!-- Presets: everything that can be changed, as presets (presets.js) -->
+  <section id="tab-presets" hidden>
+    <p class="hint top">Everything you might want to change, as presets you can edit, copy and reset. The rented machine only gets the model and its settings; the chat presets go to the chat on this PC, so your work stays here. Presets never hold keys or tokens.</p>
+    <div class="cols">
+      <div class="col">
+        <section class="card ps" id="ps-chat"></section>
+        <section class="card ps" id="ps-prompt"></section>
+        <section class="card ps" id="ps-admin"></section>
+        <section class="card ps" id="ps-memories"></section>
+      </div>
+      <div class="col">
+        <section class="card" id="ps-apply">
+          <h2>Apply to the chat on this PC</h2>
+          <p class="hint top">Sends the chat model, chat settings and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
+          <div class="psgrid three">
+            <div class="psf"><label class="lbl" for="ps-ow-port">Port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="8080" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
+          </div>
+          <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button></div>
+          <div class="out ps-out" id="ps-ow-out"></div>
+          <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings need an admin account.</p>
+        </section>
+        <section class="card ps" id="ps-gpu"></section>
+        <section class="card ps" id="ps-rental"></section>
+        <section class="card" id="ps-io">
+          <h2>Save and load presets</h2>
+          <div class="btns">
+            <button class="btn sm" id="btn-ps-export">Save presets to a file</button>
+            <button class="btn sm" id="btn-ps-import">Load presets from a file</button>
+            <input type="file" id="ps-file" accept=".json,application/json" hidden />
+          </div>
+          <p class="hint" id="ps-io-note">Saves your own presets and your changes to the built-in ones to Downloads. Backups include them too.</p>
+        </section>
+      </div>
+    </div>
+  </section>
+
   <!-- Log -->
   <section id="tab-log" hidden>
     <section class="card">
@@ -350,6 +389,7 @@
 <div class="toast" id="toast"></div>
 <script src="bridge-ksu.js"></script>
 <script src="manual.js"></script>
+<script src="presets.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1104,6 +1104,226 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('T. presets: built-in and your own, GPU tuning, rental template, files, the chat on this PC');
+  const owSeed = () => ({port: 8080,
+    users: {'me@example.com': {password: 'pw-123456', role: 'admin', name: 'Me'}, 'kid@example.com': {password: 'kid-pass-1', role: 'user', name: 'Kid'}},
+    admin: {ENABLE_SIGNUP: true, ENABLE_MEMORIES: false, ENABLE_API_KEYS: true, DEFAULT_USER_ROLE: 'pending', JWT_EXPIRES_IN: '4w'},
+    web: {ENABLE_WEB_SEARCH: false, WEB_SEARCH_ENGINE: ''},
+    openai: {ENABLE_OPENAI_API: true, OPENAI_API_BASE_URLS: ['https://api.openai.com/v1'], OPENAI_API_KEYS: [''], OPENAI_API_CONFIGS: {}}});
+  const psTools = t => ({
+    P: () => t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.presets') || 'null')),
+    note: k => t.text('ps-' + k + '-note'),
+    waitText: (id, re, ms) => t.page.waitForFunction(([i, r]) => new RegExp(r).test(document.getElementById(i).textContent), [id, re.source], {timeout: ms || 4000}).then(() => true, () => false),
+    out: () => t.page.evaluate(() => [...document.querySelectorAll('#ps-ow-out > div')].map(d => d.textContent)),
+  });
+  {
+    const t = await open(browser, {offersStrict: [offer]}), {P, note} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(!(await t.page.locator('#tab-presets').isHidden()) && await t.page.locator('#tab-deck').isHidden(), 'the Presets tab opens');
+    ok(/In use · built-in/.test(await t.text('ps-chat-tag')) && await t.page.inputValue('#ps-chat-f-shown') === 'VastDeck chat', 'the built-in chat preset is in use');
+    ok(await t.page.evaluate(() => BK_KEYS.includes('vd.presets') && !BK_KEYS.includes('vd.webui')), 'backups carry the presets, not the chat sign-in');
+    const cat = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../catalog.json'), 'utf8')).presets; delete cat.note;
+    ok(JSON.stringify(cat) === JSON.stringify(await t.page.evaluate(() => CAT.presets)), 'catalog.json and the app have the same built-in presets');
+
+    // A change to a built-in preset is kept apart from it; Reset to default forgets it.
+    await t.page.fill('#ps-chat-f-shown', 'Qwen here');
+    await t.page.check('#ps-chat-f-think');
+    let s = await P();
+    ok(s.edits.chat.default.shown === 'Qwen here' && s.edits.chat.default.think === true && Object.keys(s.edits.chat.default).length === 2, 'only the changed fields are kept: ' + JSON.stringify(s.edits.chat));
+    ok(/built-in, changed/.test(await t.text('ps-chat-tag')) && !(await t.page.locator('#ps-chat-reset').isDisabled()), 'marked as changed, Reset on');
+    await t.page.fill('#ps-chat-f-shown', 'VastDeck chat');
+    ok(Object.keys((await P()).edits.chat.default).join() === 'think', 'a field set back to the built-in value is not kept');
+    await t.page.click('#ps-chat-reset');
+    ok(!(await P()).edits.chat.default && !(await t.page.isChecked('#ps-chat-f-think')), 'Reset to default brings the built-in values back');
+    ok(await t.page.locator('#ps-chat-del').isDisabled(), 'a built-in preset cannot be deleted');
+
+    // Your own prompt: New, a key typed into it, Copy, Delete.
+    await t.page.click('#ps-prompt-new');
+    ok(await t.page.inputValue('#ps-prompt-name') === 'New prompt', 'New makes "New prompt"');
+    await t.page.fill('#ps-prompt-name', 'My rules');
+    await t.page.fill('#ps-prompt-f-text', 'Answer in short steps.');
+    s = await P();
+    ok(s.own.prompt.length === 1 && s.own.prompt[0].name === 'My rules' && s.own.prompt[0].text === 'Answer in short steps.', 'your own prompt is kept');
+    await t.page.fill('#ps-prompt-f-text', 'my token is ghp_abcdefghijklmnop');
+    ok(await t.page.inputValue('#ps-prompt-f-text') === '' && /key or token/.test(await note('prompt')) && !JSON.stringify(await P()).includes('ghp_'), 'a key typed into a prompt is cleared, never kept');
+    await t.page.fill('#ps-prompt-name', 'sk-abcdefghijklmnopqrst');
+    ok(!JSON.stringify(await P()).includes('sk-abc') && await t.page.inputValue('#ps-prompt-name') === '', 'nor in a name');
+    await t.page.fill('#ps-prompt-name', 'My rules');
+    await t.page.fill('#ps-prompt-f-text', 'Answer in short steps.');
+    ok((await t.page.locator('#ps-chat-f-prompt option').allInnerTexts()).includes('My rules'), 'the chat preset can choose it');
+    await t.page.click('#ps-prompt-dup');
+    ok(await t.page.inputValue('#ps-prompt-name') === 'My rules (copy)' && (await P()).own.prompt.length === 2, 'Copy makes "My rules (copy)"');
+    ok(/Click again/.test(await dbl(t.page, '#ps-prompt-del')) && (await P()).own.prompt.length === 1, 'Delete asks for a second click, then deletes');
+    // Presets stay small enough for a backup.
+    await t.page.click('#ps-prompt-new');
+    await t.page.fill('#ps-prompt-f-text', 'x'.repeat(20000));
+    await t.page.click('#ps-prompt-dup');
+    ok((await P()).own.prompt.length === 3, 'a large copy fits');
+    await t.page.click('#ps-prompt-dup');
+    ok(/Not added: your presets would go over 40 KB/.test(await note('prompt')) && (await P()).own.prompt.length === 3, 'a copy that would pass 40 KB is refused: ' + await note('prompt'));
+    await t.page.fill('#ps-prompt-f-text', 'x'.repeat(20000) + 'y'.repeat(800));
+    ok(/Not saved/.test(await note('prompt')) && !JSON.stringify(await P()).includes('yyy'), 'so is a longer text');
+    await dbl(t.page, '#ps-prompt-del');
+    await t.page.selectOption('#ps-prompt-sel', {label: 'New prompt'});
+    await dbl(t.page, '#ps-prompt-del');
+    ok((await P()).own.prompt.length === 1, 'the large ones deleted');
+    await t.page.reload(); await t.page.waitForTimeout(150);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok((await t.page.locator('#ps-prompt-sel option').allInnerTexts()).includes('My rules'), 'your presets are still there after a restart');
+
+    // GPU tuning changes the plan at once.
+    const before = await t.page.evaluate(() => ({kv: plan.g.opt.kv, ctx: plan.ctx, key: pick.gpu}));
+    ok(await t.page.inputValue('#ps-gpu-sel') === before.key, 'GPU tuning shows the Deck\'s GPU');
+    const kv2 = before.kv === 'f16' ? 'q8_0' : 'f16';
+    await t.page.selectOption('#ps-gpu-f-kv', kv2);
+    await t.page.selectOption('#ps-gpu-f-maxCtx', '8192');
+    const after = await t.page.evaluate(() => ({kv: plan.g.opt.kv, ctx: plan.ctx}));
+    s = await P();
+    ok(after.kv === kv2 && after.ctx === 8192 && s.gpu[before.key].kv === kv2 && s.gpu[before.key].maxCtx === 8192, 'the plan uses the new tuning: ' + JSON.stringify(after));
+    ok(/changed/.test(await t.text('ps-gpu-tag')) && !(await t.page.locator('#ps-gpu-reset').isDisabled()), 'tuning marked as changed');
+    await t.page.click('#ps-gpu-reset');
+    ok(await t.page.evaluate(b => plan.g.opt.kv === b.kv && plan.ctx === b.ctx, before) && !(await P()).gpu[before.key], 'Reset brings the GPU\'s own tuning back');
+    await t.page.selectOption('#ps-gpu-f-kv', kv2);
+
+    // A rental template of your own: image, model-server settings, a kept Deck choice.
+    await t.page.click('#ps-rental-new');
+    await t.page.fill('#ps-rental-name', 'Pinned image');
+    await t.page.fill('#ps-rental-f-image', 'bad image name!');
+    ok(/not a container image name/.test(await note('rental')), 'a bad image name is refused');
+    await t.page.fill('#ps-rental-f-image', 'ghcr.io/open-webui/open-webui:0.14.0-ollama');
+    await t.page.fill('#ps-rental-f-keep', '24h');
+    await t.page.uncheck('#ps-rental-f-flash');
+    await t.page.fill('#ps-rental-f-env', 'OLLAMA_NUM_PARALLEL=1\nOLLAMA_KV_CACHE_TYPE=f16');
+    ok(/OLLAMA_KV_CACHE_TYPE is set by GPU tuning/.test(await note('rental')), 'a setting VastDeck sets itself is refused: ' + await note('rental'));
+    await t.page.fill('#ps-rental-f-env', 'HF_TOKEN=abc');
+    ok(/HF_TOKEN looks like a key or password/.test(await note('rental')), 'a key never goes on the rented machine');
+    await t.page.fill('#ps-rental-f-env', '# one model at a time\nOLLAMA_NUM_PARALLEL=1');
+    ok(await note('rental') === '', 'good settings are kept');
+    ok(!/Rental template/.test(await t.text('txt-want')), 'the default template is not named on the Deck');
+    await t.page.click('#ps-rental-use');
+    ok(/Rental template: Pinned image\./.test(await t.text('txt-want')), 'the Deck names the template in use: ' + await t.text('txt-want'));
+    await t.page.click('#ps-rental-take');
+    ok(/^Keeps: 1× RTX PRO 6000, disk Auto/.test(await t.text('ps-rental-deck')), 'the Deck choice is kept in the template: ' + await t.text('ps-rental-deck'));
+    await t.page.evaluate(() => { pick.gpu = 'h200'; opt.count = 2; savePick(); render(); });
+    await t.page.click('#ps-rental-load');
+    ok(await t.page.evaluate(g => pick.gpu === g && opt.count === 1 && JSON.parse(localStorage.getItem('vd.pick')).gpu === g, before.key), 'Load puts it back on the Deck');
+    // Renting uses the template and the tuning.
+    await t.page.click('.tabs button[data-tab="deck"]');
+    await t.page.click('#btn-launch');
+    await t.page.waitForSelector('#offers .offer');
+    await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.calls.some(c => c[0] === 'vast_create'), null, {timeout: 8000});
+    const cr = calls(await t.fake(), 'vast_create')[0][1];
+    ok(cr.image === 'ghcr.io/open-webui/open-webui:0.14.0-ollama' && cr.env.OLLAMA_KEEP_ALIVE === '24h' && cr.env.OLLAMA_FLASH_ATTENTION === '0' && cr.env.OLLAMA_NUM_PARALLEL === '1' && cr.env.OLLAMA_KV_CACHE_TYPE === kv2 && cr.label === 'vastdeck',
+       'renting uses the template and the tuning: ' + JSON.stringify({image: cr.image, env: cr.env}));
+    await t.page.click('.tabs button[data-tab="manual"]');
+    const envRow = await t.page.evaluate(() => [...document.querySelectorAll('#steps tr')].map(r => r.textContent).find(x => /^Environment/.test(x)) || '');
+    ok(envRow.includes('OLLAMA_FLASH_ATTENTION = 0, OLLAMA_KV_CACHE_TYPE = ' + kv2 + ', OLLAMA_KEEP_ALIVE = 24h'), 'the Manual guide shows the same settings: ' + envRow);
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    const t = await open(browser, {ow: owSeed()}), {P, waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    // Save to a file, load from one.
+    await t.page.click('#ps-prompt-new'); await t.page.fill('#ps-prompt-name', 'Mine'); await t.page.fill('#ps-prompt-f-text', 'Be brief.');
+    await t.page.click('#btn-ps-export');
+    ok(await waitText('ps-io-note', /^Saved to C:\/Users\/me\/Downloads\/VastDeck-presets-/), 'Save writes a file: ' + await t.text('ps-io-note'));
+    const saved = JSON.parse(calls(await t.fake(), 'presets_save')[0][1].text);
+    ok(saved.format === 'vastdeck-presets' && saved.presets.own.prompt[0].text === 'Be brief.', 'the file holds your presets');
+    const file = {format: 'vastdeck-presets', version: 1, presets: {
+      own: {prompt: [{id: 'imp1', name: 'Imported', text: 'Cite sources.'}, {id: 'imp2', name: 'Leaky', text: 'key sk-abcdefghijklmnopqrstu'}],
+            memories: [{id: 'mem1', name: 'About me', text: '# about me\nI use Windows 10.\nI prefer short answers.\nI use Windows 10.'}]},
+      edits: {chat: {default: {think: true, ctx: 32768}}, admin: {private: {web: true, results: 5}}},
+      use: {memories: 'mem1'}, gpu: {'5090': {kv: 'q8_0', mem: 2}}}};
+    const load = (name, buf) => t.page.setInputFiles('#ps-file', {name, mimeType: 'application/json', buffer: buf});
+    await load('friend-presets.json', Buffer.from(JSON.stringify(file)));
+    ok(await waitText('ps-io-note', /Loaded 5 presets from friend-presets\.json\. Skipped 1: “Leaky” held a key or token\./), 'Load says what came in and what was left out: ' + await t.text('ps-io-note'));
+    let s = await P();
+    ok(s.own.prompt.some(p => p.id === 'imp1') && !s.own.prompt.some(p => p.id === 'imp2') && !JSON.stringify(s).includes('sk-abc'), 'a preset holding a key is left out');
+    ok(s.edits.chat.default.think === true && s.edits.admin.private.results === 5 && s.use.memories === 'mem1' && s.gpu['5090'].kv === 'q8_0' && !('mem' in s.gpu['5090']), 'the rest came in, bad values left out');
+    await load('friend-presets.json', Buffer.from(JSON.stringify(file)));
+    await t.page.waitForTimeout(100);
+    ok((await P()).own.prompt.filter(p => p.id === 'imp1').length === 1, 'loading the same file again replaces, never doubles');
+    await load('notes.json', Buffer.from('{"hello": 1}'));
+    ok(await waitText('ps-io-note', /not a VastDeck presets file/), 'any other file is refused');
+    await load('big.json', Buffer.alloc(70000, 32));
+    ok(await waitText('ps-io-note', /over 64 KB/), 'a file over 64 KB is not read');
+
+    // Apply to Open WebUI on this PC.
+    const want = await t.page.evaluate(() => plan.id);
+    await t.page.evaluate(w => { window.__FAKE.ow.list = ['llama3:8b', w.includes(':') ? w : w + ':latest']; }, want);
+    await t.page.fill('#ps-ow-email', 'me@example.com');
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\. The chat on this PC uses these presets now\./), 'applied: ' + (await out()).join(' | '));
+    let f = await t.fake(), o = f.ow;
+    ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
+      'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add',
+      'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create']), 'the calls, in order: ' + f.owLog.join(', '));
+    ok(calls(f, 'webui_call').every(c => c[1].port === 8080) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 8080, signed in');
+    ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
+    ok(o.web.ENABLE_WEB_SEARCH === true && o.web.WEB_SEARCH_ENGINE === 'duckduckgo' && o.web.WEB_SEARCH_RESULT_COUNT === 5 && o.web.WEB_SEARCH_CONCURRENT_REQUESTS === 1, 'web search set from the preset');
+    ok(o.openai.ENABLE_OPENAI_API === false && o.openai.OPENAI_API_BASE_URLS[0] === 'https://api.openai.com/v1', 'the OpenAI connection off, its addresses kept');
+    ok(o.memories.map(m => m.content).join('|') === 'I use Windows 10.|I prefer short answers.', 'memories added once each, comments skipped');
+    const m1 = o.models['vd-vastdeck-chat'];
+    ok(m1 && m1.base_model_id === o.list[1] && m1.name === 'VastDeck chat' && m1.params.num_ctx === 32768 && m1.params.think === true && m1.params.function_calling === 'native' &&
+       m1.params.system.startsWith('You are a helpful, careful assistant.') && m1.meta.capabilities.web_search === true && m1.meta.capabilities.memory === true &&
+       m1.meta.defaultFeatureIds.length === 0, 'the chat model is made from the presets: ' + JSON.stringify(m1 && m1.params).slice(0, 160));
+    ok(await t.page.inputValue('#ps-ow-pass') === '', 'the password field is emptied');
+    const kept = await t.page.evaluate(() => Object.keys(localStorage).map(k => k + '=' + localStorage.getItem(k)).join('\n'));
+    ok(!kept.includes('pw-123456') && kept.includes('vd.webui={"port":8080,"email":"me@example.com"}'), 'the password is never kept; the port and email are');
+    // Again, after a change by hand in Open WebUI: nothing twice, the hand change kept.
+    await t.page.evaluate(() => { const F = window.__FAKE; F.ow.models['vd-vastdeck-chat'].params.temperature = 0.6; F.owLog = []; });
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied again');
+    f = await t.fake();
+    ok(f.ow.memories.length === 2 && (await out()).some(l => /0 added, 2 already there/.test(l)), 'memories are not added twice');
+    ok(f.owLog.includes('POST /api/v1/models/model/update') && !f.owLog.includes('POST /api/v1/models/create') && f.ow.models['vd-vastdeck-chat'].params.temperature === 0.6 &&
+       f.ow.models['vd-vastdeck-chat'].params.think === true, 'the chat model is updated; a setting changed by hand in Open WebUI is kept');
+    ok(!f.owLog.includes('POST /openai/config/update'), 'the OpenAI connection is left alone when it is already as wanted');
+    // A wrong password stops before anything changes.
+    await t.page.evaluate(() => { window.__FAKE.owLog = []; });
+    await t.page.fill('#ps-ow-pass', 'wrong');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /did not accept that email or password/) && (await t.fake()).owLog.length === 2, 'a wrong password stops at signing in');
+    // An account that is not an admin: the chat-wide settings are skipped.
+    await t.page.evaluate(() => { window.__FAKE.owLog = []; });
+    await t.page.fill('#ps-ow-email', 'kid@example.com'); await t.page.fill('#ps-ow-pass', 'kid-pass-1');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done/), 'applied with a user account');
+    f = await t.fake();
+    ok((await out()).some(l => /Chat settings .* skipped: they need an admin account/.test(l)) && !f.owLog.some(l => /admin\/config|retrieval|openai/.test(l)), 'a user account skips the chat-wide settings');
+    // Never to the rented machine's chat (the tunnel's port), and only to Open WebUI.
+    await t.page.evaluate(() => { window.__FAKE.tunnelUp = true; tunnelUp = true; conn.liveChat = 8081; window.__FAKE.owLog = []; });
+    await t.page.fill('#ps-ow-port', '8081'); await t.page.fill('#ps-ow-pass', 'kid-pass-1');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /chat on the rented machine/) && (await t.fake()).owLog.length === 0, 'refused for the tunnel\'s chat port, nothing sent');
+    await t.page.evaluate(() => { window.__FAKE.tunnelUp = false; tunnelUp = false; conn.liveChat = 0; });
+    await t.page.fill('#ps-ow-port', '9999'); await t.page.fill('#ps-ow-pass', 'x');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Nothing answered on port 9999/), 'nothing on the port: said so');
+    await t.page.evaluate(() => { window.__FAKE.ow.name = 'Some other app'; window.__FAKE.owLog = []; });
+    await t.page.fill('#ps-ow-port', '8080'); await t.page.fill('#ps-ow-pass', 'x');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /No Open WebUI answers on port 8080/) && (await t.fake()).owLog.join() === 'GET /api/config', 'another program on the port gets no password');
+    ok(!(await t.activity()).join('\n').includes('pw-123456') && !(await out()).join('\n').includes('pw-123456'), 'the password shows nowhere');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    const t = await open(browser, null);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.click('#btn-ps-export');
+    ok(/Copied the presets to the clipboard/.test(await t.text('ps-io-note')), 'outside the app, Save copies the presets');
+    await t.page.click('#btn-ps-apply');
+    ok(/works inside the VastDeck app/.test(await t.text('ps-ow-out')), 'outside the app, Apply explains');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

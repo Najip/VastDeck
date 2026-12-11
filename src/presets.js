@@ -1,0 +1,631 @@
+// VastDeck presets.
+//
+// Everything a person may want to change is a named preset here instead of a value
+// fixed in the code:
+//   prompt   - system prompts
+//   chat     - how the chat (Open WebUI) runs the model: prompt, context, Think, tools
+//   admin    - chat-wide settings: sign-ups, memories, web search, the OpenAI connection
+//   memories - lists of memories for the chat
+//   rental   - what VastDeck rents with: image, model-server settings, a kept Deck choice
+//   gpu      - per GPU type: KV cache, precision, memory use, largest context
+// Built-in presets come from CAT.presets (which mirrors catalog.json). A person's
+// changes to a built-in one are kept apart from it ("edits"), so a new app or catalog
+// never overwrites them, and Reset to default simply forgets them. Presets never hold
+// keys or tokens: such text is refused when typed and dropped when a file is loaded.
+//
+// The chat presets go only to the chat on this device: the rented machine provides
+// the GPU, and the work (chats, memories, settings) stays here.
+//
+// Loaded before app.js. Nothing here runs until app.js has defined its helpers and
+// calls psInit() from init(); render() reads presets through psState().
+
+const PS_KEY = "vd.presets";
+const PS_KINDS = ["prompt", "chat", "admin", "memories", "rental"];
+// A presets file is read here and saved by the program; the Android module's page
+// hands it over as one argument, so it stays small (as PRESETS_MAX in basics.rs).
+const PS_MAX_FILE = 64 * 1024;
+// Presets travel in backups, which stay under 64 KB (backup.rs): they get most of
+// that, and the rest is left for the other settings.
+const PS_BUDGET = 40 * 1024;
+const PS_FULL = "your presets would go over 40 KB, the most a backup can carry. Shorten or delete some first";
+const PS_ENGINES = [["duckduckgo", "DuckDuckGo (no key)"], ["brave", "Brave Search"], ["tavily", "Tavily"],
+                    ["google_pse", "Google PSE"], ["searxng", "SearXNG (your own)"]];
+// Settings VastDeck sets itself on every rental; "More model-server settings" may not.
+const PS_ENV_MANAGED = {OLLAMA_KV_CACHE_TYPE: "GPU tuning", OLLAMA_CONTEXT_LENGTH: "the plan's context",
+                        OLLAMA_FLASH_ATTENTION: "the Flash attention box", OLLAMA_KEEP_ALIVE: "the Keep the model loaded field"};
+const PS_SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)$/;
+
+let PS = null;   // the state; psState() loads it
+const psEmpty = () => ({v: 1, own: {prompt: [], chat: [], admin: [], memories: [], rental: []},
+                        edits: {prompt: {}, chat: {}, admin: {}, memories: {}, rental: {}}, use: {}, gpu: {}});
+
+// ---------------------------------------------------------------- checking values
+const psOk = v => ({ok: true, v});
+const psNo = (why, secret) => ({ok: false, why, secret: !!secret});
+const psSecret = s => typeof s === "string" && SECRET.test(s);
+function psStr(v, max, empty){
+  if(typeof v !== "string") return psNo("must be text");
+  if(psSecret(v)) return psNo("that looks like a key or token, and presets never hold one", true);
+  if(v.length > max) return psNo("too long (" + max + " characters at most)");
+  if(!empty && !v.trim()) return psNo("cannot be empty");
+  return psOk(v);
+}
+const psBool = v => typeof v === "boolean" ? psOk(v) : psNo("must be on or off");
+function psInt(v, lo, hi, zeroOk){
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  if(typeof n !== "number" || !Number.isInteger(n)) return psNo("must be a whole number");
+  if(zeroOk && n === 0) return psOk(0);
+  return n >= lo && n <= hi ? psOk(n) : psNo("must be from " + lo + " to " + hi);
+}
+const psEnum = (v, list) => list.includes(v) ? psOk(v) : psNo("is not one of the choices");
+// "KEY=value" lines for the model server. Keys VastDeck sets itself, and keys named
+// like a secret, are refused: a key or token never goes on the rented machine.
+function psEnv(text){
+  const vars = {}, bad = [];
+  String(text || "").split(/\r?\n/).forEach((raw, i) => {
+    const l = raw.trim(); if(!l || l.startsWith("#")) return;
+    const m = /^([A-Za-z_][A-Za-z0-9_]{0,63})=(.*)$/.exec(l);
+    if(!m){ bad.push("line " + (i + 1) + " is not KEY=value"); return; }
+    const k = m[1].toUpperCase(), v = m[2].trim();
+    if(PS_ENV_MANAGED[k]) bad.push(k + " is set by " + PS_ENV_MANAGED[k]);
+    else if(PS_SECRET_NAME.test(k)) bad.push(k + " looks like a key or password, and those never go on the rented machine");
+    else if(v.length > 500) bad.push(k + " is too long");
+    else vars[k] = v;
+  });
+  return {vars, bad};
+}
+function psDeck(v){
+  if(v === null) return psOk(null);
+  if(!v || typeof v !== "object" || typeof v.gpu !== "string" || v.gpu.length > 60 || !v.opt || typeof v.opt !== "object") return psNo("is not a Deck choice");
+  const o = {};
+  for(const k of Object.keys(OPT0)){
+    if(!(k in v.opt)) continue;
+    const x = v.opt[k];
+    if(k === "more"){
+      if(!x || typeof x !== "object") continue;
+      o.more = {};
+      Object.keys(x).slice(0, 40).forEach(mk => { const mv = x[mk];
+        if(/^[A-Za-z0-9_]{1,40}$/.test(mk) && (typeof mv === "boolean" || (typeof mv === "number" && isFinite(mv)) || (typeof mv === "string" && mv.length <= 40))) o.more[mk] = mv; });
+    }else if((typeof x === "number" && isFinite(x)) || typeof x === "boolean" || (typeof x === "string" && x.length <= 40)) o[k] = x;
+  }
+  return psOk({gpu: v.gpu, opt: o});
+}
+// One validator per field and kind.
+const PS_SPEC = {
+  prompt:   {text: v => psStr(v, 20000, true)},
+  chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), ctx: v => psInt(v, 2048, 1048576, true),
+             calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool},
+  admin:    {signup: psBool, memories: psBool, openai: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
+             results: v => psInt(v, 1, 10), concurrent: v => psInt(v, 1, 5)},
+  memories: {text: v => psStr(v, 20000, true)},
+  rental:   {image: v => { const r = psStr(v, 200, false); return !r.ok ? r : /^[A-Za-z0-9][A-Za-z0-9._\-\/:@]*$/.test(v.trim()) ? psOk(v.trim()) : psNo("is not a container image name (like ollama/ollama:latest)"); },
+             keep: v => typeof v === "string" && /^-?\d{1,6}[smh]?$/.test(v.trim()) ? psOk(v.trim()) : psNo("must be like -1 (always), 30m or 24h"),
+             flash: psBool,
+             env: v => { const r = psStr(v, 4000, true); if(!r.ok) return r; const e = psEnv(v); return e.bad.length ? psNo(e.bad[0]) : psOk(v); },
+             deck: psDeck}
+};
+function psValid(kind, k, v){
+  if(k === "name") return psStr(v, 60, false);
+  const f = PS_SPEC[kind] && PS_SPEC[kind][k];
+  return f ? f(v) : psNo("is not a setting of this preset");
+}
+const PS_GPU_SPEC = {kv: v => psEnum(v, ["q4_0", "q8_0", "f16"]), prec: v => psEnum(v, ["fp4", "fp8", "bf16"]),
+                     mem: v => typeof v === "number" && v >= 0.5 && v <= 0.98 ? psOk(Math.round(v * 100) / 100) : psNo("must be from 50 to 98%"),
+                     maxCtx: v => psInt(v, 2048, 1048576)};
+function psCleanGpu(t){
+  if(!t || typeof t !== "object") return null;
+  const o = {};
+  for(const k of Object.keys(PS_GPU_SPEC)) if(k in t){ const r = PS_GPU_SPEC[k](t[k]); if(r.ok) o[k] = r.v; }
+  return Object.keys(o).length ? o : null;
+}
+// A stored or loaded preset, checked field by field. A field that fails falls back
+// to the default; a preset holding a key or token is dropped whole.
+function psCleanItem(kind, p, full){
+  if(!p || typeof p !== "object") return {why: "a preset that is not one"};
+  const item = {};
+  if(full){
+    if(typeof p.id !== "string" || !/^[A-Za-z0-9_\-]{1,40}$/.test(p.id)) return {why: "a preset without a usable id"};
+    item.id = p.id;
+  }
+  const label = typeof p.name === "string" && !psSecret(p.name) ? "“" + p.name.slice(0, 60) + "”" : "a preset";
+  if("name" in p){
+    const n = psValid(kind, "name", p.name);
+    if(!n.ok) return {why: label + " (" + n.why + ")", secret: n.secret};
+    item.name = n.v;
+  }else if(full) return {why: "a preset without a name"};
+  for(const k of Object.keys(PS_SPEC[kind])){
+    if(!(k in p)) continue;
+    const r = psValid(kind, k, p[k]);
+    if(r.ok) item[k] = r.v; else if(r.secret) return {why: label + " held a key or token", secret: true};
+  }
+  return {item};
+}
+function psClean(raw){
+  const out = psEmpty(), dropped = [];
+  if(!raw || typeof raw !== "object") return {state: out, dropped};
+  for(const kind of PS_KINDS){
+    const own = raw.own && Array.isArray(raw.own[kind]) ? raw.own[kind] : [];
+    own.slice(0, 60).forEach(p => { const c = psCleanItem(kind, p, true);
+      if(c.item && !psBuiltin(kind, c.item.id)) out.own[kind].push(c.item); else if(!c.item) dropped.push(c.why); });
+    const ed = raw.edits && raw.edits[kind];
+    if(ed && typeof ed === "object") Object.keys(ed).forEach(id => {
+      if(!psBuiltin(kind, id)) return;
+      const c = psCleanItem(kind, ed[id], false);
+      if(c.item){ if(Object.keys(c.item).length) out.edits[kind][id] = c.item; } else dropped.push(c.why);
+    });
+    const u = raw.use && raw.use[kind];
+    if(typeof u === "string" && /^[A-Za-z0-9_\-]{1,40}$/.test(u)) out.use[kind] = u;
+  }
+  if(raw.gpu && typeof raw.gpu === "object") Object.keys(raw.gpu).slice(0, 100).forEach(key => {
+    if(!/^[A-Za-z0-9_.\-]{1,60}$/.test(key)) return;
+    const t = psCleanGpu(raw.gpu[key]); if(t) out.gpu[key] = t;
+  });
+  return {state: out, dropped};
+}
+
+// ---------------------------------------------------------------- the presets
+function psState(){
+  if(!PS) PS = psClean(store.get(PS_KEY, null)).state;
+  return PS;
+}
+const psBytes = s => new TextEncoder().encode(s).length;
+// Keeps the presets, unless they grew past the budget: then the change is undone
+// (the presets go back to what is stored) and the caller says why.
+function psSave(){
+  if(psBytes(JSON.stringify(psState())) > PS_BUDGET){ PS = null; psState(); return false; }
+  store.set(PS_KEY, PS);
+  return true;
+}
+const psBuiltins = kind => (CAT.presets && CAT.presets[kind]) || [];
+const psBuiltin = (kind, id) => psBuiltins(kind).find(p => p.id === id) || null;
+// The defaults a person's own preset starts from: the first built-in one.
+function psDefaults(kind){ const b = Object.assign({}, psBuiltins(kind)[0] || {}); delete b.id; delete b.name; return b; }
+function psList(kind){
+  const S = psState();
+  return psBuiltins(kind).map(b => { const e = S.edits[kind][b.id];
+      return Object.assign({}, b, e || {}, {builtin: true, edited: !!e && Object.keys(e).length > 0}); })
+    .concat(S.own[kind].map(p => Object.assign({}, psDefaults(kind), p, {builtin: false, edited: false})));
+}
+function psGet(kind, id){ const l = psList(kind); return l.find(p => p.id === id) || l[0]; }
+const psUsed = kind => psGet(kind, psState().use[kind]);
+// Changes one field of a preset: a built-in one keeps the change apart from it.
+function psSet(kind, id, k, v){
+  const r = psValid(kind, k, v);
+  if(!r.ok) return r;
+  const S = psState(), b = psBuiltin(kind, id);
+  if(b){
+    const e = Object.assign({}, S.edits[kind][id] || {});
+    if(JSON.stringify(b[k]) === JSON.stringify(r.v)) delete e[k]; else e[k] = r.v;
+    if(Object.keys(e).length) S.edits[kind][id] = e; else delete S.edits[kind][id];
+  }else{
+    const p = S.own[kind].find(x => x.id === id);
+    if(!p) return psNo("that preset is gone");
+    p[k] = r.v;
+  }
+  return psSave() ? r : psNo(PS_FULL);
+}
+const psNewId = () => "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function psUniqueName(kind, base){
+  const names = new Set(psList(kind).map(p => p.name));
+  if(!names.has(base)) return base;
+  for(let n = 2; ; n++) if(!names.has(base + " " + n)) return base + " " + n;
+}
+function psAdd(kind, from, name){
+  const p = Object.assign({}, from); delete p.builtin; delete p.edited;
+  p.id = psNewId(); p.name = psUniqueName(kind, name.slice(0, 60));
+  if(psState().own[kind].length >= 60) return null;
+  psState().own[kind].push(p);
+  return psSave() ? p.id : null;
+}
+function psDelete(kind, id){
+  const S = psState();
+  S.own[kind] = S.own[kind].filter(p => p.id !== id);
+  if(S.use[kind] === id) delete S.use[kind];
+  psSave();
+}
+function psReset(kind, id){ delete psState().edits[kind][id]; psSave(); }
+function psUse(kind, id){ psState().use[kind] = id; psSave(); }
+
+// ---------------------------------------------------------------- used by app.js
+// The GPU as VastDeck runs the model on it: the catalog's tuning, with this
+// person's changes for that GPU type on top.
+function gpuTuned(g){
+  const t = g && psState().gpu[g.key];
+  return t ? Object.assign({}, g, {opt: Object.assign({}, g.opt, t), tuned: true}) : g;
+}
+const rentalNow = () => psUsed("rental");
+const rentalImage = () => rentalNow().image || CAT.image;
+// What the model server on the instance is started with.
+function rentalEnv(p){
+  const r = rentalNow();
+  return Object.assign(psEnv(r.env).vars, {OLLAMA_FLASH_ATTENTION: r.flash === false ? "0" : "1", OLLAMA_KV_CACHE_TYPE: p.g.opt.kv,
+                                           OLLAMA_KEEP_ALIVE: r.keep || "-1", OLLAMA_CONTEXT_LENGTH: String(p.ctx)});
+}
+// Added to the Deck's "Looking for" line when a rental template other than the
+// built-in default is in use.
+function rentalLabel(){
+  const r = rentalNow(), first = psBuiltins("rental")[0];
+  return r && first && r.id === first.id && !r.edited ? "" : " Rental template: " + r.name + ".";
+}
+
+// ---------------------------------------------------------------- the Presets tab
+const PS_UI = {
+  chat: {title: "Chat model", use: true, item: "chat model preset",
+    help: "How the chat on this PC (Open WebUI) runs the model. Send it there with Apply presets.",
+    fields: [{k: "shown", type: "text", label: "Name shown in the chat", max: 60},
+             {k: "prompt", type: "select", label: "System prompt", options: () => psList("prompt").map(p => [p.id, p.name])},
+             {k: "ctx", type: "select", label: "Context", num: true, options: () => [[0, "Auto (from the plan)"]].concat(CTX_STEPS.slice().reverse().map(c => [c, kOf(c)]))},
+             {k: "calling", type: "select", label: "Tool calling", options: () => [["native", "Native"], ["legacy", "Legacy (older models)"]]},
+             {k: "think", type: "check", label: "Think before answering (slower)"},
+             {k: "web", type: "check", label: "May search the web"},
+             {k: "memory", type: "check", label: "May use memory"},
+             {k: "tools", type: "check", label: "May use built-in tools"},
+             {k: "webOn", type: "check", label: "Web search on in new chats"}]},
+  prompt: {title: "System prompts", use: false, item: "prompt",
+    help: "What the chat model is told before every conversation. The Chat model preset chooses which one it uses.",
+    fields: [{k: "text", type: "area", label: "Prompt", rows: 9}]},
+  admin: {title: "Chat settings", use: true, item: "chat settings preset",
+    help: "Settings for the whole chat on this PC. Keys, such as a search engine's, are typed into Open WebUI itself, never here.",
+    fields: [{k: "signup", type: "check", label: "Let other people sign up"},
+             {k: "memories", type: "check", label: "Memories on"},
+             {k: "openai", type: "check", label: "Keep the OpenAI connection on"},
+             {k: "web", type: "check", label: "Web search on"},
+             {k: "engine", type: "select", label: "Search engine", options: () => PS_ENGINES},
+             {k: "results", type: "num", label: "Results per search", min: 1, max: 10},
+             {k: "concurrent", type: "num", label: "Searches at once", min: 1, max: 5}]},
+  memories: {title: "Memories", use: true, item: "memory list",
+    help: "Facts the chat keeps about you. Applying adds the ones it does not have yet, and never adds one twice.",
+    fields: [{k: "text", type: "area", label: "One memory per line (lines starting with # are skipped)", rows: 8}]},
+  rental: {title: "Rental template", use: true, item: "rental template",
+    help: "What VastDeck rents with: the container image and the model server's settings. It can also keep a Deck choice (GPU, count, disk, filters) to load later.",
+    fields: [{k: "image", type: "text", label: "Container image", max: 200, wide: true},
+             {k: "keep", type: "text", label: "Keep the model loaded (-1 = always)", max: 12},
+             {k: "flash", type: "check", label: "Flash attention"},
+             {k: "env", type: "area", label: "More model-server settings, one KEY=value per line", rows: 3}]}
+};
+const psShown = {};   // which preset each card shows
+function psNote(kind, text, warn){ const n = $("ps-" + kind + "-note"); if(n){ n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); } }
+function psTag(kind, p){
+  const bits = [];
+  if(PS_UI[kind].use) bits.push(psUsed(kind).id === p.id ? "In use" : "Not in use");
+  bits.push(p.builtin ? (p.edited ? "built-in, changed" : "built-in") : "yours");
+  return bits.join(" · ");
+}
+function psField(kind, p, f){
+  const id = "ps-" + kind + "-f-" + f.k, w = el("div", "psf" + (f.type === "check" ? " chk2" : ""));
+  let input;
+  if(f.type === "check"){
+    input = el("input"); input.type = "checkbox"; input.checked = !!p[f.k];
+    const lab = el("label"); lab.appendChild(input); lab.appendChild(document.createTextNode(" " + f.label)); w.appendChild(lab);
+  }else{
+    const lab = el("label", "lbl", f.label); lab.htmlFor = id; w.appendChild(lab);
+    if(f.type === "area"){ input = el("textarea"); input.rows = f.rows || 4; input.value = p[f.k] || ""; input.spellcheck = false; }
+    else if(f.type === "select"){
+      input = el("select");
+      f.options().forEach(([v, t]) => { const o = el("option", null, t); o.value = String(v); input.appendChild(o); });
+      input.value = String(p[f.k]);
+      if(input.selectedIndex < 0 && input.options.length) input.selectedIndex = 0;
+    }else{
+      input = el("input"); input.type = f.type === "num" ? "number" : "text";
+      if(f.type === "num"){ input.min = f.min; input.max = f.max; }
+      if(f.max && f.type === "text") input.maxLength = f.max;
+      input.value = p[f.k] == null ? "" : String(p[f.k]); input.spellcheck = false; input.autocomplete = "off";
+    }
+    w.appendChild(input);
+  }
+  input.id = id;
+  const read = () => f.type === "check" ? input.checked : f.type === "num" ? (input.value.trim() === "" ? NaN : Number(input.value))
+    : f.type === "select" && f.num ? Number(input.value) : input.value;
+  const commit = () => {
+    const r = psSet(kind, p.id, f.k, read());
+    if(!r.ok){
+      if(r.secret){ input.value = ""; psSet(kind, p.id, f.k, ""); }
+      psNote(kind, f.label + ": " + r.why + (r.secret ? ". The field was cleared." : ". Not saved."), true);
+      return;
+    }
+    psNote(kind, "");
+    $("ps-" + kind + "-tag").textContent = psTag(kind, psGet(kind, p.id));
+    psButtons(kind, psGet(kind, p.id));
+    if(kind === "rental") render();
+    if(kind === "prompt" && f.k === "text") psRenderCard("chat");
+  };
+  input.addEventListener(f.type === "check" || f.type === "select" ? "change" : "input", commit);
+  return w;
+}
+function psButtons(kind, p){
+  const u = $("ps-" + kind + "-use"); if(u) u.disabled = psUsed(kind).id === p.id;
+  $("ps-" + kind + "-del").disabled = p.builtin;
+  $("ps-" + kind + "-reset").disabled = !(p.builtin && p.edited);
+}
+function psRenderCard(kind){
+  const box = $("ps-" + kind); if(!box) return;
+  const ui = PS_UI[kind], list = psList(kind);
+  if(!list.some(p => p.id === psShown[kind])) psShown[kind] = (PS_UI[kind].use ? psUsed(kind) : list[0]).id;
+  const p = psGet(kind, psShown[kind]);
+  box.innerHTML = "";
+  box.appendChild(el("h2", null, ui.title));
+  box.appendChild(el("p", "hint top", ui.help));
+  const top = el("div", "pstop"), sel = el("select"); sel.id = "ps-" + kind + "-sel";
+  list.forEach(x => { const o = el("option", null, x.name); o.value = x.id; sel.appendChild(o); });
+  sel.value = p.id;
+  sel.onchange = () => { psShown[kind] = sel.value; psRenderCard(kind); };
+  top.appendChild(sel);
+  const tag = el("span", "pstag", psTag(kind, p)); tag.id = "ps-" + kind + "-tag"; top.appendChild(tag);
+  box.appendChild(top);
+  const btns = el("div", "btns");
+  const cur = () => psGet(kind, p.id);   // the preset as it is now (its fields change without a new card)
+  const b = (suffix, text, fn) => { const x = el("button", "btn sm", text); x.type = "button"; x.id = "ps-" + kind + "-" + suffix; x.onclick = fn; btns.appendChild(x); return x; };
+  if(ui.use) b("use", "Use this", () => { psUse(kind, p.id); psRenderCard(kind); if(kind === "rental") render(); toast("“" + cur().name + "” is now the " + ui.item + " in use."); });
+  const added = id => {
+    if(!id){ psNote(kind, "Not added: " + (psState().own[kind].length >= 60 ? "60 of your own is the most" : PS_FULL) + ".", true); return; }
+    psShown[kind] = id; psRenderCard(kind); if(kind === "prompt") psRenderCard("chat");
+  };
+  b("new", "New", () => { const fresh = psDefaults(kind); if("text" in fresh) fresh.text = ""; added(psAdd(kind, fresh, "New " + ui.item)); });
+  b("dup", "Copy", () => { const c = cur(); added(psAdd(kind, c, c.name + " (copy)")); });
+  const del = b("del", "Delete", () => {});
+  confirmClick(del, "Click again to delete", () => { psDelete(kind, p.id); psShown[kind] = null; psRenderCard(kind);
+    if(kind === "prompt") psRenderCard("chat"); if(kind === "rental") render(); });
+  b("reset", "Reset to default", () => { psReset(kind, p.id); psRenderCard(kind); if(kind === "prompt") psRenderCard("chat"); if(kind === "rental") render(); toast("“" + cur().name + "” is back to its default."); });
+  box.appendChild(btns);
+  // The name, then the preset's own fields.
+  const nw = el("div", "psf"), nl = el("label", "lbl", "Name"), ni = el("input");
+  ni.type = "text"; ni.id = "ps-" + kind + "-name"; ni.maxLength = 60; ni.value = p.name; ni.autocomplete = "off"; nl.htmlFor = ni.id;
+  ni.addEventListener("input", () => {
+    const r = psSet(kind, p.id, "name", ni.value);
+    if(!r.ok){ if(r.secret) ni.value = ""; psNote(kind, "Name: " + r.why + (r.secret ? ". The field was cleared." : ". Not saved."), true); return; }
+    psNote(kind, ""); const o = sel.querySelector('option[value="' + p.id + '"]'); if(o) o.textContent = r.v;
+    if(kind === "prompt") psRenderCard("chat");
+  });
+  nw.appendChild(nl); nw.appendChild(ni); box.appendChild(nw);
+  // In their order: short fields side by side, text boxes, check boxes and long
+  // fields across the whole card.
+  let grid = null;
+  ui.fields.forEach(f => {
+    if(f.wide || f.type === "area" || f.type === "check"){ grid = null; box.appendChild(psField(kind, p, f)); return; }
+    if(!grid) grid = box.appendChild(el("div", "psgrid"));
+    grid.appendChild(psField(kind, p, f));
+  });
+  if(kind === "rental"){
+    const bx = el("div", "btns"), keep = el("button", "btn sm", "Keep the Deck choice here"), load = el("button", "btn sm", "Load it into the Deck");
+    keep.type = load.type = "button"; keep.id = "ps-rental-take"; load.id = "ps-rental-load";
+    keep.onclick = () => {
+      const r = psSet("rental", p.id, "deck", {gpu: pick.gpu, opt: JSON.parse(JSON.stringify(opt))});
+      psRenderCard("rental");
+      if(r.ok) toast("The Deck's GPU and options are kept in “" + cur().name + "”."); else psNote("rental", "Not kept: " + r.why + ".", true);
+    };
+    load.disabled = !p.deck;
+    load.onclick = () => { if(psDeckLoad(cur())) toast("Loaded “" + cur().name + "” into the Deck."); };
+    bx.appendChild(keep); bx.appendChild(load); box.appendChild(bx);
+    const d = el("p", "hint", psDeckText(p.deck)); d.id = "ps-rental-deck"; box.appendChild(d);
+  }
+  const note = el("p", "hint"); note.id = "ps-" + kind + "-note"; box.appendChild(note);
+  psButtons(kind, p);
+}
+function psDeckText(d){
+  if(!d) return "No Deck choice kept in this template.";
+  const g = allGpus().find(x => x.key === d.gpu), o = d.opt || {};
+  return "Keeps: " + (o.count || 1) + "× " + (g ? g.name : d.gpu) + ", disk " + (o.disk > 0 ? o.disk + " GB" : "Auto") +
+    (o.maxDph > 0 ? ", up to $" + Number(o.maxDph).toFixed(2) + "/hr" : "") + (o.region && o.region !== "any" && REGIONS[o.region] ? ", " + REGIONS[o.region].name : "") + ".";
+}
+// Puts a template's kept Deck choice back on the Deck.
+function psDeckLoad(p){
+  const d = p && p.deck; if(!d) return false;
+  if(allGpus().some(g => g.key === d.gpu)) pick.gpu = d.gpu;
+  for(const k of Object.keys(opt)) delete opt[k];
+  Object.assign(opt, OPT0, d.opt, {more: Object.assign({}, d.opt.more || {})});
+  savePick(); clearOffers(); render();
+  return true;
+}
+
+// GPU tuning: one entry per GPU type, shown for the Deck's GPU unless another is picked.
+let psGpuKey = null;
+function psRenderGpu(){
+  const box = $("ps-gpu"); if(!box) return;
+  const gpus = allGpus();
+  if(!gpus.some(g => g.key === psGpuKey)) psGpuKey = (gpus.find(g => g.key === pick.gpu) || gpus[0]).key;
+  const base = gpus.find(g => g.key === psGpuKey), g = gpuTuned(base), t = psState().gpu[psGpuKey];
+  box.innerHTML = "";
+  box.appendChild(el("h2", null, "GPU tuning"));
+  box.appendChild(el("p", "hint top", "How VastDeck runs the model on each GPU type. The plan on the Deck uses it at once."));
+  const top = el("div", "pstop"), sel = el("select"); sel.id = "ps-gpu-sel";
+  gpus.forEach(x => { const o = el("option", null, x.name); o.value = x.key; sel.appendChild(o); });
+  sel.value = psGpuKey; sel.onchange = () => { psGpuKey = sel.value; psRenderGpu(); };
+  top.appendChild(sel); const tag = el("span", "pstag", t ? "changed" : "default"); tag.id = "ps-gpu-tag"; top.appendChild(tag);
+  box.appendChild(top);
+  const grid = el("div", "psgrid");
+  const field = (k, label, options, toVal) => {
+    const w = el("div", "psf"), lab = el("label", "lbl", label), s = el("select"); s.id = "ps-gpu-f-" + k; lab.htmlFor = s.id;
+    options.forEach(([v, txt]) => { const o = el("option", null, txt); o.value = String(v); s.appendChild(o); });
+    s.value = String(g.opt[k]);
+    s.onchange = () => {
+      const r = PS_GPU_SPEC[k](toVal(s.value));
+      if(!r.ok){ psNote("gpu", label + ": " + r.why + ".", true); return; }
+      const S = psState(), cur = Object.assign({}, S.gpu[psGpuKey] || {});
+      if(base.opt[k] === r.v) delete cur[k]; else cur[k] = r.v;
+      if(Object.keys(cur).length) S.gpu[psGpuKey] = cur; else delete S.gpu[psGpuKey];
+      const saved = psSave(); psRenderGpu(); render();
+      if(!saved) psNote("gpu", "Not saved: " + PS_FULL + ".", true);
+    };
+    w.appendChild(lab); w.appendChild(s); grid.appendChild(w);
+  };
+  field("kv", "KV cache", [["q4_0", "q4_0 (smallest)"], ["q8_0", "q8_0"], ["f16", "f16 (most exact)"]], v => v);
+  field("prec", "Precision (vLLM)", [["fp4", "FP4 (Blackwell)"], ["fp8", "FP8"], ["bf16", "BF16"]], v => v);
+  const mems = [0.80, 0.85, 0.88, 0.90, 0.92, 0.95];
+  if(!mems.includes(g.opt.mem)) mems.push(g.opt.mem);
+  field("mem", "GPU memory use (vLLM)", mems.sort((a, b) => a - b).map(m => [m, Math.round(m * 100) + "%"]), v => Number(v));
+  const ctxs = CTX_STEPS.slice().reverse(); if(!ctxs.includes(g.opt.maxCtx)) ctxs.push(g.opt.maxCtx);
+  field("maxCtx", "Largest context", ctxs.sort((a, b) => a - b).map(c => [c, kOf(c)]), v => Number(v));
+  box.appendChild(grid);
+  const bx = el("div", "btns"), rs = el("button", "btn sm", "Reset to default"); rs.type = "button"; rs.id = "ps-gpu-reset"; rs.disabled = !t;
+  rs.onclick = () => { delete psState().gpu[psGpuKey]; psSave(); psRenderGpu(); render(); toast(base.name + " is back to its default tuning."); };
+  bx.appendChild(rs); box.appendChild(bx);
+  const o = base.opt;
+  const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
+  note.id = "ps-gpu-note"; box.appendChild(note);
+}
+function psRenderAll(){ ["chat", "prompt", "admin", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); }
+
+// ---------------------------------------------------------------- save and load presets
+function psIoNote(text, warn){ const n = $("ps-io-note"); n.textContent = text; n.className = "hint" + (warn ? " warn" : ""); }
+function psExportText(){
+  const S = psState();
+  return JSON.stringify({format: "vastdeck-presets", version: 1, made: new Date().toISOString(), app: $("edtag").textContent || "VastDeck",
+                         presets: {own: S.own, edits: S.edits, use: S.use, gpu: S.gpu}}, null, 1);
+}
+async function psExport(){
+  const text = psExportText();
+  if(!inApp){ copy(text); psIoNote("Copied the presets to the clipboard. Saving them as a file works inside the app."); return; }
+  try{ const path = await inv("presets_save", {text}); psIoNote("Saved to " + path + "."); }
+  catch(e){ psIoNote(msg(e), true); }
+}
+// Adds a presets file's presets: ones with the same id are replaced.
+function psImportText(text){
+  let d; try{ d = JSON.parse(text); }catch(e){ throw "That file is not a VastDeck presets file."; }
+  if(!d || d.format !== "vastdeck-presets" || !d.presets || typeof d.presets !== "object") throw "That file is not a VastDeck presets file.";
+  const {state, dropped} = psClean(d.presets), S = psState();
+  let n = 0;
+  for(const kind of PS_KINDS){
+    state.own[kind].forEach(p => { const i = S.own[kind].findIndex(x => x.id === p.id); if(i >= 0) S.own[kind][i] = p; else S.own[kind].push(p); n++; });
+    Object.keys(state.edits[kind]).forEach(id => { S.edits[kind][id] = state.edits[kind][id]; n++; });
+    if(state.use[kind]) S.use[kind] = state.use[kind];
+  }
+  Object.keys(state.gpu).forEach(k => { S.gpu[k] = state.gpu[k]; n++; });
+  if(!psSave()) throw "Nothing was loaded: with that file, " + PS_FULL + ".";
+  psRenderAll(); render();
+  return {n, dropped};
+}
+function psImportFile(file){
+  if(!file) return;
+  if(file.size > PS_MAX_FILE){ psIoNote("That file is not a VastDeck presets file (it is over 64 KB).", true); return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    try{
+      const r = psImportText(String(rd.result || ""));
+      psIoNote("Loaded " + r.n + " preset" + (r.n === 1 ? "" : "s") + " from " + file.name + "." +
+               (r.dropped.length ? " Skipped " + r.dropped.length + ": " + r.dropped.slice(0, 3).join("; ") + "." : ""), r.dropped.length > 0);
+    }catch(e){ psIoNote(msg(e), true); }
+  };
+  rd.onerror = () => psIoNote("Could not read " + file.name + ".", true);
+  rd.readAsText(file);
+}
+
+// ---------------------------------------------------------------- applying to the chat on this device
+const psSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "chat";
+const psLines = text => [...new Set(String(text || "").split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith("#")))];
+let psApplying = false;
+async function psApply(){
+  if(psApplying) return;
+  const out = $("ps-ow-out"), passEl = $("ps-ow-pass");
+  out.innerHTML = "";
+  const say = (t, cls) => appendLine(out, t, cls);
+  try{
+    if(!inApp) throw "Applying presets works inside the VastDeck app.";
+    const port = parseInt($("ps-ow-port").value, 10) || 0, email = $("ps-ow-email").value.trim(), pass = passEl.value;
+    if(!(port > 0 && port < 65536)) throw "Enter the port of the chat on this PC (Open WebUI usually uses 8080).";
+    // The tunnel's chat is Open WebUI on the rented machine: presets never go there.
+    if(tunnelUp && conn.liveChat && port === conn.liveChat)
+      throw "Port " + port + " is the chat on the rented machine, reached through the tunnel. Presets go only to the chat on this PC, so your work stays here.";
+    if(!email || !pass) throw "Enter the email and password of your Open WebUI account on this PC.";
+    psApplying = true; $("btn-ps-apply").disabled = true;
+    store.set("vd.webui", {port, email});
+    const call = (method, path, body, token) => inv("webui_call", {port, method, path, token: token || null, body: body === undefined ? null : body});
+    say("Looking for Open WebUI on port " + port + " of this PC…", "step");
+    const cfg = await call("GET", "/api/config");
+    if(cfg.status !== 200 || !cfg.body || cfg.body.name !== "Open WebUI") throw "No Open WebUI answers on port " + port + " of this PC. Start it, or enter the port it uses.";
+    say("Found Open WebUI" + (cfg.body.version ? " " + cfg.body.version : "") + ".", "good");
+    const si = await call("POST", "/api/v1/auths/signin", {email, password: pass});
+    passEl.value = "";
+    if(si.status !== 200 || !si.body || !si.body.token)
+      throw [400, 401, 403].includes(si.status) ? "Open WebUI did not accept that email or password." : "Signing in failed (" + si.status + ").";
+    const tok = si.body.token, admin = si.body.role === "admin";
+    say("Signed in as " + (si.body.name || email) + (admin ? " (admin)." : "."), "good");
+    let fails = 0;
+    const step = async (name, fn) => { try{ await fn(); }catch(e){ fails++; say(name + ": " + msg(e) + ".", "err"); } };
+    const why = r => r.status + (r.body && r.body.detail ? ": " + String(r.body.detail).slice(0, 120) : "");
+
+    // 1. Settings for the whole chat (admins only).
+    const a = psUsed("admin");
+    if(!admin) say("Chat settings (" + a.name + ") skipped: they need an admin account.", "dim");
+    else await step("Chat settings", async () => {
+      const g = await call("GET", "/api/v1/auths/admin/config", undefined, tok);
+      if(g.status !== 200 || !g.body || typeof g.body !== "object") throw "could not read them (" + why(g) + ")";
+      // The whole object goes back: only these two fields change.
+      const p = await call("POST", "/api/v1/auths/admin/config", Object.assign({}, g.body, {ENABLE_SIGNUP: !!a.signup, ENABLE_MEMORIES: !!a.memories}), tok);
+      if(p.status !== 200) throw "Open WebUI refused them (" + why(p) + ")";
+      const web = a.web ? {ENABLE_WEB_SEARCH: true, WEB_SEARCH_ENGINE: a.engine, WEB_SEARCH_RESULT_COUNT: a.results, WEB_SEARCH_CONCURRENT_REQUESTS: a.concurrent}
+                        : {ENABLE_WEB_SEARCH: false};
+      const w = await call("POST", "/api/v1/retrieval/config/update", {web}, tok);
+      if(w.status !== 200) throw "web search was not changed (" + why(w) + ")";
+      const o = await call("GET", "/openai/config", undefined, tok);
+      if(o.status === 200 && o.body && typeof o.body.ENABLE_OPENAI_API === "boolean" && o.body.ENABLE_OPENAI_API !== !!a.openai){
+        const u = await call("POST", "/openai/config/update", Object.assign({}, o.body, {ENABLE_OPENAI_API: !!a.openai}), tok);
+        if(u.status !== 200) throw "the OpenAI connection was not changed (" + why(u) + ")";
+      }
+      say("Chat settings “" + a.name + "”: sign-ups " + (a.signup ? "open" : "closed") + ", memories " + (a.memories ? "on" : "off") +
+          ", web search " + (a.web ? "on" : "off") + ", OpenAI connection " + (a.openai ? "on" : "off") + ".", "good");
+      if(a.web && a.engine !== "duckduckgo")
+        say("Type the " + (PS_ENGINES.find(e => e[0] === a.engine) || [, a.engine])[1] + " key into Open WebUI yourself (Admin Panel → Settings → Web Search). VastDeck never keeps keys.", "dim");
+    });
+
+    // 2. Memories: only the ones the chat does not have yet.
+    const mm = psUsed("memories"), lines = psLines(mm.text);
+    if(!lines.length) say("Memories: the list in use (" + mm.name + ") is empty, so nothing to add.", "dim");
+    else await step("Memories", async () => {
+      const g = await call("GET", "/api/v1/memories/", undefined, tok);
+      if(g.status !== 200 || !Array.isArray(g.body)) throw "could not read the memories there (" + why(g) + "). Memories may be switched off in the chat settings";
+      const have = new Set(g.body.map(m => String((m && m.content) || "").trim()));
+      let added = 0, had = 0;
+      for(const l of lines){
+        if(have.has(l)){ had++; continue; }
+        const r = await call("POST", "/api/v1/memories/add", {content: l}, tok);
+        if(r.status !== 200) throw "adding one failed (" + why(r) + ") after " + added + " were added";
+        have.add(l); added++;
+      }
+      say("Memories “" + mm.name + "”: " + added + " added, " + had + " already there.", "good");
+    });
+
+    // 3. The chat model: VastDeck's own model entry, based on the model the Deck loads.
+    const c = psUsed("chat"), pr = psGet("prompt", c.prompt), want = plan.id;
+    await step("Chat model", async () => {
+      const ms = await call("GET", "/api/models", undefined, tok);
+      const ids = ms.status === 200 && ms.body && Array.isArray(ms.body.data) ? ms.body.data.map(m => m && m.id).filter(Boolean) : [];
+      const seen = ids.find(i => sameModel(i, want));
+      const base = seen || (want.includes(":") ? want : want + ":latest");
+      if(!seen) say("Open WebUI does not list " + want + " right now (it sees the model while the tunnel is open). The chat model is set anyway and works once the model is there.", "dim");
+      const shown = (c.shown || c.name).trim(), id = "vd-" + psSlug(shown);
+      const form = {id, base_model_id: base, name: shown, is_active: true,
+        meta: {description: "Set by VastDeck from the preset “" + c.name + "”.",
+               capabilities: {web_search: !!c.web, memory: !!c.memory, builtin_tools: !!c.tools},
+               defaultFeatureIds: c.webOn ? ["web_search"] : []},
+        params: {system: pr.text || "", num_ctx: c.ctx > 0 ? c.ctx : plan.ctx, think: !!c.think, function_calling: c.calling || "native"}};
+      const ex = await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
+      const there = ex.status === 200 && ex.body && ex.body.id === id;
+      let r;
+      if(there){
+        // Keep what was changed by hand in Open WebUI; replace what the preset sets.
+        const old = ex.body, om = old.meta || {};
+        form.params = Object.assign({}, old.params || {}, form.params);
+        form.meta = Object.assign({}, om, form.meta, {capabilities: Object.assign({}, om.capabilities || {}, form.meta.capabilities)});
+        r = await call("POST", "/api/v1/models/model/update", form, tok);
+      }else r = await call("POST", "/api/v1/models/create", form, tok);
+      if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")" + (!admin && [401, 403].includes(r.status) ? ". Adding models may need an admin account" : "");
+      say("Chat model “" + shown + "” " + (there ? "updated" : "created") + ": " + base + ", " + kOf(form.params.num_ctx) + " context, prompt “" + pr.name + "”.", "good");
+    });
+    say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
+  }catch(e){ say(msg(e), "err"); }
+  finally{ psApplying = false; $("btn-ps-apply").disabled = false; passEl.value = ""; }
+}
+
+// ---------------------------------------------------------------- start
+function psInit(){
+  psState();
+  const w = store.get("vd.webui", {});
+  if(w && w.port > 0) $("ps-ow-port").value = String(w.port);
+  if(w && typeof w.email === "string") $("ps-ow-email").value = w.email;
+  $("ps-ow-email").addEventListener("input", () => tookSecret($("ps-ow-email"), "ps-ow-note"));
+  $("btn-ps-apply").onclick = psApply;
+  $("ps-ow-pass").addEventListener("keydown", e => { if(e.key === "Enter") psApply(); });
+  $("btn-ps-export").onclick = psExport;
+  $("btn-ps-import").onclick = () => $("ps-file").click();
+  $("ps-file").onchange = e => { psImportFile(e.target.files && e.target.files[0]); e.target.value = ""; };
+}

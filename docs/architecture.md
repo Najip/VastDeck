@@ -4,7 +4,7 @@
 
 - **Frontend** (`src/`) — the GUI, plain HTML/CSS/JS. `app.js` holds the chooser, the
   automatic workflow and the Manual tab's logic; `manual.js` holds the Manual tab's
-  guide (steps, fixes, safety rules) as data.
+  guide (steps, fixes, safety rules) as data; `presets.js` holds the Presets tab.
 - **Backend** (`src-tauri/`) — Rust / Tauri commands: SSH tunnel, Vast API calls, local
   config/DB, dependency checks, and launching the chat frontend.
 - **catalog.json** — the living data model (models, GPUs with per-GPU tuning, stacks,
@@ -238,6 +238,50 @@ Restoring writes the keys first (the SSH key readable by its owner only; a diffe
 key already there is renamed, never overwritten) and then hands the page the settings,
 which replace its own; the page then starts again. A backup is at most 64 KB, small
 enough for the Android page to pass a chosen file to its program as one argument.
+
+## Presets
+
+`src/presets.js` keeps every changeable value as a named preset. The kinds are `prompt`,
+`chat`, `admin` (Open WebUI's chat-wide settings), `memories` and `rental`, plus `gpu`
+(tuning per GPU type, by its key). They live in the page's `vd.presets`:
+
+- `own`: the person's presets, per kind;
+- `edits`: changes to built-in presets, per kind and id, holding only the fields that
+  differ from the built-in value. **Reset to default** deletes the entry;
+- `use`: the preset in use per kind (the first built-in one when none is chosen);
+- `gpu`: tuning that differs from the catalog's, laid over the GPU's `opt` by
+  `gpuTuned()` wherever the plan is made.
+
+The built-in presets are `CAT.presets` in `app.js`, mirrored in `catalog.json`
+(`presets`); a UI test checks that the two match. Every field has a validator, and
+whatever is stored, imported or typed goes through it: a field that fails falls back
+to the default, and a preset holding a key or token (`SECRET` in `app.js`) is dropped
+whole. The rental template's model-server settings may not set what VastDeck sets
+itself (`OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`,
+`OLLAMA_KEEP_ALIVE`) or anything named like a key, token or password. Presets stay
+under 40 KB, so a backup with them stays under 64 KB; a presets file is at most 64 KB
+for the same reason as backups. `presets_save` (`basics.rs`) writes the file to
+Downloads after the same key check.
+
+**Apply presets** goes through `webui_call` (`basics.rs`), which reaches only
+`http://127.0.0.1:<port>`, only paths under `/api/`, `/openai/` and `/ollama/`, and
+logs only the method and path. The page:
+
+1. checks that `/api/config` names Open WebUI, and refuses the port the tunnel holds
+   for the rented machine's chat;
+2. signs in (`/api/v1/auths/signin`). The password is not stored; the port and email
+   are, in `vd.webui`, which backups leave out;
+3. for an admin: reads the admin config and writes it back whole with `ENABLE_SIGNUP`
+   and `ENABLE_MEMORIES` changed, sets web search with
+   `/api/v1/retrieval/config/update`, and switches the OpenAI connection only when it
+   differs (also read, changed and written back whole);
+4. reads the account's memories and adds only the lines not there yet (blank lines and
+   `#` comments skipped);
+5. creates or updates the model `vd-<name>` on the model the Deck loads, with the
+   system prompt, `num_ctx`, `think` and `function_calling` in `params`, and the web
+   search, memory and built-in tools capabilities and default features in `meta`.
+   An update keeps the `params` and `meta` fields the preset does not set, so changes
+   made by hand in Open WebUI survive.
 
 ## Logging
 

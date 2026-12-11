@@ -44,7 +44,7 @@ const GUIDE_STEPS = [
       ["Host", "reliability 99% or higher, fast download"]]},
     {stack:"ollama", where:"vast", rows:[
       ["Template", "one that includes Ollama, for example Vast's Open Webui (Ollama)"],
-      ["Environment", "`OLLAMA_FLASH_ATTENTION` = `1`, `OLLAMA_KV_CACHE_TYPE` = `{kv}`, `OLLAMA_KEEP_ALIVE` = `-1`, `OLLAMA_CONTEXT_LENGTH` = `{ctx}` (optional)"],
+      ["Environment", "`OLLAMA_FLASH_ATTENTION` = `{flash}`, `OLLAMA_KV_CACHE_TYPE` = `{kv}`, `OLLAMA_KEEP_ALIVE` = `{keep}`, `OLLAMA_CONTEXT_LENGTH` = `{ctx}` (optional)"],
       ["Launch mode", "an option that includes SSH, if one is offered"]]},
     {stack:"vllm", where:"vast", rows:[
       ["Template", "a vLLM template, or a plain CUDA image with Python"],

@@ -32,7 +32,57 @@
     if(!d || d.format !== "vastdeck-backup" || typeof d.settings !== "object") throw "That file is not a VastDeck backup."; return d; };
   const bkInfo = d => ({made: d.made, app: d.app, from: d.from, secrets: !!d.secrets, settings: Object.keys(d.settings).length});
   const cfStatus = () => ({hasToken: !!cf().token, tokenHint: cf().token ? cf().token.slice(-4) : "", web: cf().web || null, run: runStatus()});
+  // The chat on this PC (Open WebUI) for presets: st.ow = {port, users: {email: {password, role, name}},
+  // admin, web, openai, list (model ids)}. It answers like Open WebUI 0.14 (status and body).
+  const owCall = a => {
+    const o = st.ow;
+    st.owLog = (st.owLog || []).concat([a.method + " " + a.path]);
+    if(!o || a.port !== o.port) throw "Nothing answered on port " + a.port + " of this device. Is the chat running there?";
+    o.tokens = o.tokens || {}; o.memories = o.memories || []; o.models = o.models || {};
+    const r = (status, body) => ({status, body: body === undefined ? null : JSON.parse(JSON.stringify(body))});
+    const [p, qs] = a.path.split("?"), q = new URLSearchParams(qs || ""), b = a.body || {};
+    const missing = {detail: "We could not find what you're looking for :/"};
+    if(a.method === "GET" && p === "/api/config") return r(200, {name: o.name || "Open WebUI", version: "0.14.0"});
+    if(a.method === "POST" && p === "/api/v1/auths/signin"){
+      const u = o.users[b.email];
+      if(!u || u.password !== b.password) return r(400, {detail: "The email or password provided is incorrect."});
+      const tok = "tok-" + Object.keys(o.tokens).length; o.tokens[tok] = b.email;
+      return r(200, {token: tok, token_type: "Bearer", id: "u-" + b.email, email: b.email, name: u.name, role: u.role});
+    }
+    const who = o.tokens[a.token]; if(!who) return r(401, {detail: "Not authenticated"});
+    const admin = o.users[who].role === "admin", refuse = r(401, {detail: "You do not have permission to access this resource."});
+    if(p === "/api/v1/auths/admin/config"){ if(!admin) return refuse;
+      if(a.method === "GET") return r(200, o.admin);
+      if(Object.keys(o.admin).some(k => !(k in b))) return r(422, {detail: "Field required"});   // the whole object, always
+      o.admin = b; return r(200, o.admin); }
+    if(a.method === "POST" && p === "/api/v1/retrieval/config/update"){ if(!admin) return refuse; o.web = Object.assign({}, o.web, b.web); return r(200, {web: o.web}); }
+    if(a.method === "GET" && p === "/openai/config"){ if(!admin) return refuse; return r(200, o.openai); }
+    if(a.method === "POST" && p === "/openai/config/update"){ if(!admin) return refuse;
+      if(!("OPENAI_API_BASE_URLS" in b) || !("OPENAI_API_KEYS" in b)) return r(422, {detail: "Field required"});
+      o.openai = b; return r(200, o.openai); }
+    if(p === "/api/v1/memories/" || p === "/api/v1/memories/add"){
+      if(!o.admin.ENABLE_MEMORIES) return r(404, missing);
+      if(a.method === "GET") return r(200, o.memories.filter(m => m.user === who).map(m => ({id: m.id, content: m.content})));
+      const c = String(b.content || "").trim(); if(!c) return r(400, {detail: "Memory content cannot be empty"});
+      const m = {id: "m" + o.memories.length, user: who, content: c}; o.memories.push(m); return r(200, {id: m.id, content: c});
+    }
+    if(a.method === "GET" && p === "/api/models") return r(200, {data: (o.list || []).map(id => ({id}))});
+    if(a.method === "GET" && p === "/api/v1/models/model"){ const m = o.models[q.get("id")]; return m ? r(200, Object.assign({}, m, {write_access: true})) : r(404, missing); }
+    if(a.method === "POST" && p === "/api/v1/models/create"){
+      if(o.models[b.id]) return r(401, {detail: "Uh-oh! This id is already registered. Please choose another id string."});
+      o.models[b.id] = b; return r(200, b); }
+    if(a.method === "POST" && p === "/api/v1/models/model/update"){ if(!o.models[b.id]) return r(401, missing); o.models[b.id] = b; return r(200, b); }
+    return r(404, {detail: "Not Found"});
+  };
   const H = {
+    webui_call: a => owCall(a),
+    // Presets files: st.presetFiles is the Downloads folder.
+    presets_save: a => {
+      let d; try{ d = JSON.parse(a.text); }catch(e){ throw "These are not VastDeck presets."; }
+      if(!d || d.format !== "vastdeck-presets") throw "These are not VastDeck presets.";
+      const fs = st.presetFiles = st.presetFiles || [], name = "VastDeck-presets-20261211-0900" + String(fs.length).padStart(2, "0") + ".json";
+      fs.push({name, text: a.text}); return "C:/Users/me/Downloads/" + name;
+    },
     cloudflared_status: () => ({installed: !!st.cfdInstalled, usable: !!st.cfdInstalled, source: st.cfdInstalled ? "vastdeck" : "none", version: st.cfdInstalled ? "2026.12.0" : null, pinned: "2026.12.0", supported: true}),
     cloudflared_install: () => { st.cfdInstalled = true; st.cfdInstalls = (st.cfdInstalls || 0) + 1; return {installed: true, usable: true}; },
     cf_status: () => cfStatus(),

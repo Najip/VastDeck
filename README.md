@@ -70,8 +70,8 @@ comes with the Android module; it runs on your device, never on the rented machi
 ## Backup and restore
 
 **Backup and restore** in card 2 saves VastDeck's settings as one file in your
-Downloads folder: the model and GPU choice, the options, the guide's progress and the
-instance you follow. With a passphrase (8 characters or more) the Vast API key,
+Downloads folder: the model and GPU choice, the options, your presets, the guide's
+progress and the instance you follow. With a passphrase (8 characters or more) the Vast API key,
 VastDeck's SSH key and the Cloudflare settings go along too, locked with that
 passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
 can unlock them without it.
@@ -80,6 +80,34 @@ The file restores in VastDeck on any system and processor (Windows, macOS, Linux
 Android; x64 or arm64) from the same card: **Choose a backup file**, or press **Use** on
 one VastDeck finds in Downloads. A restore never opens a tunnel or puts the chat on the
 web by itself, and an SSH key already on the device is kept beside the restored one.
+
+## Presets
+
+The **Presets** tab holds what you might want to change, as presets you can edit, copy,
+delete and reset:
+
+- **Chat model**: the name shown in the chat, the system prompt, the context, Think,
+  tool calling, and whether the model may search the web and use memory and tools.
+- **System prompts**: what the model is told before every conversation. The built-in
+  ones are neutral; write your own beside them.
+- **Chat settings**: sign-ups, memories, web search (engine, results, searches at once)
+  and the OpenAI connection.
+- **Memories**: facts the chat keeps about you, one per line.
+- **GPU tuning**: per GPU type, the KV cache, precision, memory use and largest
+  context. The Deck's plan uses it at once.
+- **Rental template**: the container image and the model server's settings, and a Deck
+  choice (GPU, count, disk, filters) kept to load later.
+
+The built-in presets come with VastDeck ([catalog.json](catalog.json)). Your changes to
+them are kept apart, so an update never overwrites them, and **Reset to default**
+forgets them. **Apply presets** sends the chat model, chat settings and memories in use
+to an Open WebUI running on this PC (for example at `http://localhost:8080`), never to
+the rented machine. It signs in with your Open WebUI email and password; the password
+is used once and never saved. Memories already there are not added twice.
+
+Presets are in backups, and **Save presets to a file** / **Load presets from a file**
+move them on their own. They never hold keys or tokens: such text is refused when typed
+and left out when a file is loaded.
 
 ## macOS
 

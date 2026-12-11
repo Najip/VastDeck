@@ -1,6 +1,7 @@
 // VastDeck front end.
 //   Deck   - automatic mode: choose a model and a GPU, VastDeck rents, prepares and connects.
 //   Manual - the same choice as a step-by-step guide with commands to run yourself (manual.js).
+//   Presets - prompts, chat settings, memories, GPU tuning and rental templates (presets.js).
 //   Log    - what the app did.
 // Choosing works anywhere; everything that talks to the backend (Vast API, system
 // ssh, model search, log) only works inside the app.
@@ -27,7 +28,19 @@ const CAT = {
   // Image used for automatic rentals: Ollama and the Open WebUI chat in one container.
   image:"ghcr.io/open-webui/open-webui:ollama",
   // Label put on instances VastDeck rents, so it can find them again later.
-  label:"vastdeck"
+  label:"vastdeck",
+  // Built-in presets (presets.js). A person's changes are kept apart from these, so
+  // a new catalog never overwrites them. No key or token ever goes in a preset.
+  presets:{
+    prompt:[
+      {id:"neutral", name:"Neutral assistant", text:"You are a helpful, careful assistant. Answer directly and concretely. If you are not sure, say so instead of guessing, and never invent facts, names or sources. When web search is available, use it for anything recent or version-specific and cite the links you used. Keep answers short unless asked for detail."},
+      {id:"careful", name:"Careful helper, small context", text:"You are a careful technical assistant with a limited context window.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."}
+    ],
+    chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false}],
+    admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, web:false, engine:"duckduckgo", results:3, concurrent:1}],
+    memories:[{id:"none", name:"No memories", text:""}],
+    rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/open-webui/open-webui:ollama", keep:"-1", flash:true, env:"", deck:null}]
+  }
 };
 // Country codes per region, as the official Vast CLI groups them.
 const REGIONS = {
@@ -57,7 +70,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) 
 
 // The page's settings that a backup carries (as PAGE_KEYS in backup.rs): sharing on
 // this device's network (vd.lan) stays with the device.
-const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.guide.view","vd.guide.done","vd.guide.pub","vd.guide.web","vd.web","vd.conn"];
+const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.guide.view","vd.guide.done","vd.guide.pub","vd.guide.web","vd.web","vd.conn","vd.presets"];
 // A restore starts the page again with the backup's settings in its address
 // (#vd-restore=…): settings written to localStorage just before a reload are not
 // always there yet when the new page reads them. They are written here, before
@@ -228,7 +241,8 @@ function gpuEff(g){
   const v = Math.min(g.vramMax, want);
   return Object.assign({}, g, {vram: v, opt: gpuOpt(v)});
 }
-const curGpu = () => gpuEff(allGpus().find(x => x.key === pick.gpu) || CAT.gpus[0]);
+// With this person's GPU tuning on top (presets.js).
+const curGpu = () => gpuTuned(gpuEff(allGpus().find(x => x.key === pick.gpu) || CAT.gpus[0]));
 function savePick(){ store.set("vd.pick", pick); store.set("vd.opt", opt); store.set("vd.models", custom.models); store.set("vd.gpus", custom.gpus); }
 const roundUp10 = n => Math.ceil(n / 10) * 10;
 
@@ -337,7 +351,7 @@ function render(){
   if(opt.region !== "any" && REGIONS[opt.region]) f.push(REGIONS[opt.region].name);
   if(opt.dc) f.push("Secure Cloud only");
   if(moreCount()) f.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
-  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + ".";
+  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalLabel();
 
   renderManualPlan(); guideDirty = true; if(tab === "manual") renderGuide();
   if(gpuView === "rank" && !$("gpu-results").hidden) renderGpuRank();
@@ -386,10 +400,11 @@ function dot(id, state){ $(id).className = "dot" + (state ? " " + state : ""); }
 let tab = "deck";
 function showTab(name){
   tab = name;
-  ["deck","manual","log"].forEach(t => { $("tab-" + t).hidden = t !== name; });
+  ["deck","manual","presets","log"].forEach(t => { $("tab-" + t).hidden = t !== name; });
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
   if(name === "deck"){ refreshPc(); autoSync(); }
   if(name === "manual" && guideDirty) renderGuide();
+  if(name === "presets") psRenderAll();
 }
 function appendLine(box, text, cls){
   const d = document.createElement("div"); if(cls) d.className = cls; d.textContent = text;
@@ -1469,8 +1484,9 @@ async function rentAndLaunch(offer){
   let id = null;
   try{
     id = await inv("vast_create", {
-      offerId: offer.id, disk: p.disk, image: CAT.image, onstart: onstartScript(), label: CAT.label,
-      env: {OLLAMA_FLASH_ATTENTION:"1", OLLAMA_KV_CACHE_TYPE: p.g.opt.kv, OLLAMA_KEEP_ALIVE:"-1", OLLAMA_CONTEXT_LENGTH: String(p.ctx)}
+      // The image and the model server's settings come from the rental template in use.
+      offerId: offer.id, disk: p.disk, image: rentalImage(), onstart: onstartScript(), label: CAT.label,
+      env: rentalEnv(p)
     });
   }catch(e){
     // The answer can get lost on a bad connection even though Vast did rent the
@@ -2087,7 +2103,9 @@ function guideValues(){
   // file; with a key of the user's own, ssh finds that one by itself.
   const own = !!pubkey && manualPub() === pubkey.trim(), o = guideOs();
   const keyOpt = !own || o === "android" ? "" : o === "windows" ? ' -i "$env:USERPROFILE\\.ssh\\vastdeck_ed25519"' : " -i ~/.ssh/vastdeck_ed25519";
+  const r = rentalNow();   // the rental template in use (presets.js)
   return {model: p.id || "", ctx: String(p.ctx), disk: String(p.disk), need: String(Math.round(p.need)), kv: p.g.opt.kv, gpuName: p.g.name, count: String(p.n),
+          flash: r.flash === false ? "0" : "1", keep: r.keep || "-1",
           sshPort: conn.port ? String(conn.port) : "", sshHost: conn.host || "", ollamaPort: conn.ollamaPort ? String(conn.ollamaPort) : "",
           pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : "", keyOpt,
           // Part D: the chat on this device (part C's app on a PC, the instance's
@@ -2408,7 +2426,7 @@ function showAdvisory(s){
 }
 
 async function init(){
-  wire(); render(); renderConn(); setBusyUi();
+  psInit(); wire(); render(); renderConn(); setBusyUi();
   if(!inApp) return;
   T.event.listen("vd-log", e => appendLine($("log-out"), e.payload));
   T.event.listen("vd-out", e => {
