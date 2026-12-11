@@ -27,6 +27,15 @@ VastDeck claims no affiliation with or endorsement by any of them.
 - **LibreChat** — MIT. https://github.com/danny-avila/LibreChat
 - **Msty** — proprietary (optional, paid). https://msty.app
 
+## Chat terminal
+- **Open Terminal** (Open WebUI) — MIT. https://github.com/open-webui/open-terminal (installed on
+  your device when you press Set up; nothing of it is bundled)
+- **uv** (Astral) — MIT / Apache-2.0. https://github.com/astral-sh/uv (installs Open Terminal; fetched
+  from Astral when missing)
+- **Termux** and **proot-distro** — GPL-3.0. https://termux.dev · https://github.com/termux/proot-distro
+  (on a rooted phone the terminal runs there; VastDeck only asks Termux to run it, nothing of theirs
+  is bundled)
+
 ## System tools
 - **OpenSSH** — BSD-style licence. https://www.openssh.com (the desktop app uses the copy on your
   system; the Android module carries its own build of the client)

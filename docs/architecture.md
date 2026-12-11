@@ -16,6 +16,13 @@
   and macOS for Apple silicon (arm64). Full's installer, Windows arm64 and the
   universal macOS app (Apple silicon and Intel) take their place for manually started
   runs, pre-releases and releases. Each file is uploaded as it is, not zipped again.
+- <a id="builds"></a>**Docs-only changes do not build.** The workflow's `paths-ignore`
+  (`docs/**`, `**/*.md`, `LICENSE`, `.gitignore`, issue templates) skips a push or pull
+  request whose whole change is such files. GitHub matches a pull request on its whole
+  diff, so the `meta` job also compares the commits just pushed (`github.event.before`
+  to the new head) and sets `skip`; the Windows, macOS and Android jobs do not run when it
+  is `true`. A change to the workflow, the code, `catalog.json` or the tests builds as
+  usual, and a manual run or a tag always builds.
   macOS is one app per edition, signed ad hoc (there is no Apple developer ID), with its
   own menu bar whose Quit asks about a billing instance like the window's close button
   (macOS's standard Quit would end the app at once).

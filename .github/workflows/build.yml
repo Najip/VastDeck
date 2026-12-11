@@ -5,16 +5,23 @@ on:
     branches: [main]
     tags: ["v*"]
     paths-ignore:
+      # Files that are not part of the app or the module never start a build.
+      # A push or pull request that touches only these is skipped; one that also
+      # touches anything else builds as usual.
       - 'docs/**'
-      - '*.md'
+      - '**/*.md'
       - 'LICENSE'
-      - 'CREDITS.md'
+      - '.gitignore'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
   pull_request:
     paths-ignore:
       - 'docs/**'
-      - '*.md'
+      - '**/*.md'
       - 'LICENSE'
-      - 'CREDITS.md'
+      - '.gitignore'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
   workflow_dispatch:
     inputs:
       mode:
@@ -44,10 +51,38 @@ jobs:
       arches: ${{ steps.m.outputs.arches }}
       macos: ${{ steps.m.outputs.macos }}
       installer: ${{ steps.m.outputs.installer }}
+      skip: ${{ steps.docs.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # A pull request is matched on its whole diff, so new commits that only touch
+      # docs would still build while the pull request holds code. Look at what this
+      # push changed instead, and skip the builds when it is docs and the like only.
+      - id: docs
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          SKIP=false
+          if [[ "$GITHUB_REF_TYPE" != "tag" && ( "$EVENT" == "push" || "$ACTION" == "synchronize" ) \
+                && -n "$BEFORE" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] \
+             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            FILES="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+            if [[ -n "$FILES" ]]; then
+              SKIP=true
+              while IFS= read -r f; do
+                case "$f" in
+                  docs/*|*.md|LICENSE|.gitignore|.github/ISSUE_TEMPLATE/*|.github/FUNDING.yml) ;;
+                  *) SKIP=false; break ;;
+                esac
+              done <<< "$FILES"
+            fi
+          fi
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          echo "Only docs changed since the last run: $SKIP"
       - id: m
         shell: bash
         run: |
@@ -104,6 +139,7 @@ jobs:
   # builds make the portable exe of each and skip the installer.
   build-windows:
     needs: [meta]
+    if: needs.meta.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -208,7 +244,7 @@ jobs:
   # not fail the run.
   build-macos:
     needs: [meta]
-    if: needs.meta.outputs.macos == 'arm64' || needs.meta.outputs.macos == 'universal'
+    if: needs.meta.outputs.skip != 'true' && (needs.meta.outputs.macos == 'arm64' || needs.meta.outputs.macos == 'universal')
     runs-on: macos-latest
     continue-on-error: true
     env:
@@ -294,6 +330,7 @@ jobs:
   # changes, so an everyday build only compiles VastDeck itself.
   build-android:
     needs: [meta]
+    if: needs.meta.outputs.skip != 'true'
     runs-on: ubuntu-latest
     env:
       VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}

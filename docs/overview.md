@@ -22,6 +22,13 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   use one for the chat or delete one to free space. Before a download VastDeck asks
   when other models are there or there is no room; a model that is there is not
   downloaded again.
+- **Context** — Auto by default: the largest that fits the chosen GPU beside the model,
+  up to the model's own limit; the plan and the recommended GPU follow it.
+- **Alarm** — rings when an instance starts running (sound, volume and on/off in card 5),
+  with careful status checks so on-demand waiting needs no watching.
+- **Reserved rentals** — rent on demand, interruptible or reserved (prepaid for a
+  discount); a calculator works out price, deposit and how long it lasts; fix a stuck
+  instance without renting again.
 - **Several instances** — rent more than one; VastDeck follows one and lists the
   others, to switch between them, stop, start or destroy them.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
@@ -37,6 +44,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   distribution inside Termux). VastDeck installs it, runs
   it for this PC only with a key of its own, and gives it to the chat when presets are
   applied. The chat's model can then run commands and work with your files.
+- **Keys for the chat** — sign in to GitHub with a code (the chat reaches GitHub's tools
+  through VastDeck, which keeps the token) and keep a web search engine's key; both
+  stay on your device and go into Open WebUI only as it needs them.
 - **Cloud sync** — the same settings on every device through Google Drive (VastDeck's
   own hidden folder there; OneDrive, Dropbox and WebDAV are coming). Keys go too only if
   you turn it on, locked with a sync code that you type or scan on the other device.
@@ -47,8 +57,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   for listed email addresses, through a Cloudflare Tunnel run on this device.
 - **Sharing** — an optional switch lets other devices on the local network open the
   chat; the model API always stays on this PC.
-- **Fixes** — fixes for common errors and the safety rules, on the Log tab; known
-  errors get their fix in Activity by themselves.
+- **Fixes and log** — fixes for common errors and the safety rules, on the Log tab; known
+  errors get their fix in Activity by themselves. The log can be saved to a file to share.
 - **Chat** — Open WebUI, started on the rented machine and opened in your own browser.
 
 ## Editions

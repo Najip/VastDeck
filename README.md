@@ -72,7 +72,11 @@ runs (instances you rented for other work on the same account are left alone).
 
 **Options** under the chooser set the number of GPUs, disk size, context length,
 price limit, region, how the machine is rented and more; left alone, they use
-recommended values. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
+recommended values. **Context** is **Auto** by default: the largest context that fits
+the chosen GPU's memory beside the model, up to the model's own limit, so a bigger GPU
+gets a bigger context and a smaller one gets less. A model found by search stays at
+32K when Hugging Face does not tell its limit; pick a larger value by hand if you know
+the model takes it. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
 bid, choosing how far over the lowest bid that wins now: cheaper, but Vast pauses the
 instance when someone bids more, and it starts again by itself with its disk kept) or
 *Reserved* (VastDeck rents on demand and prepays 1, 3 or 6 months to the instance for
@@ -331,11 +335,45 @@ Android 12 or newer). Other kernels are not supported.
 - [Overview & features](docs/overview.md)
 - [Editions & specs](docs/overview.md#editions)
 - [Architecture](docs/architecture.md)
+- [Android app without root: plan](docs/android-app-plan.md) (not built yet)
 - [Credits](CREDITS.md)
+
+## Development
+
+VastDeck is a [Tauri v2](https://v2.tauri.app) app: a Rust back end in `src-tauri/` and
+a plain HTML, CSS and JavaScript page in `src/` (no build step for the page).
+
+```sh
+cargo install tauri-cli --locked      # once
+cd src-tauri
+cargo tauri dev                        # run it (Lite; add --features full for Full)
+cargo test --lib                       # unit tests
+cargo clippy --lib                     # lints
+cargo check --no-default-features --features cli   # the Android command-line program
+```
+
+Tests that run without a Vast account, SSH or any cost:
+
+```sh
+npm i -g playwright && npx playwright install chromium     # once
+NODE_PATH=$(npm root -g) node tests/ui/run.js              # the page against a fake back end
+bash tests/android/module-scripts.sh                        # the module's installer scripts
+python3 tests/android/cli-e2e.py                            # the phone program (see the file's header)
+NODE_PATH=$(npm root -g) node tests/android/bridge-test.js  # the KernelSU bridge (same)
+```
+
+**Builds.** Pull requests and pushes to `main` build the test set (Windows x64 Lite and
+Full, macOS for Apple silicon, the Android module); a manual run or a tag builds the
+rest. Changes that touch only docs and the like (`docs/`, any `*.md`, `LICENSE`,
+`.gitignore`, issue templates) never start a build, not even as new commits on an open
+pull request that has code. Details are in [Architecture](docs/architecture.md#builds).
 
 ## Status
 
-Early scaffold. Platforms: Windows, Linux, macOS, Android. Built on [Tauri v2](https://v2.tauri.app).
+Under active development, not yet released (`VERSION` says v0.1.0). Windows, Linux,
+macOS and Android run; the Windows build gets the most testing. The terminal on a real
+phone and a real Mac, and the Windows set-up output, still wait for a check on real
+devices. Built on [Tauri v2](https://v2.tauri.app).
 
 ## License
 
