@@ -113,7 +113,8 @@ and left out when a file is loaded.
 
 `VastDeck-Full-…-macos-universal.dmg` holds the app to drag to Applications;
 `VastDeck-Lite-…-macos-universal.zip` is the app on its own. Each runs on Apple
-silicon and Intel Macs with macOS 11 or newer. VastDeck is not notarized by Apple, so
+silicon and Intel Macs with macOS 11 or newer. Test builds (from pull requests and
+everyday pushes) are `…-macos-arm64`, for Apple silicon Macs only. VastDeck is not notarized by Apple, so
 the first start takes one more step: open it once, then press **Open Anyway** in
 System Settings → Privacy & Security (on macOS 14 and older: Control-click the app,
 choose **Open**, then **Open**). macOS comes with OpenSSH, and cloudflared is fetched

@@ -80,14 +80,15 @@ jobs:
             MODE=ci; TAG="${BASE_VER}-canary-${SHORT_SHA}"
           fi
           # Everyday pushes and pull requests build the test set: Windows x64 Lite
-          # and Full, both portable only (no installer), and the Android module
-          # (arm64). Windows arm64, the Full installer and macOS join for
-          # pre-releases, releases and manually started runs (Run workflow, as is):
-          # macOS minutes cost the most.
+          # and Full, both portable only (no installer), the Android module (arm64)
+          # and macOS for Apple silicon only (arm64: half the work of the universal
+          # app, and macOS minutes cost the most). Windows arm64, the Full installer
+          # and the universal macOS app take their place for pre-releases, releases
+          # and manually started runs (Run workflow, as is).
           if [[ "$MODE" == "ci" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]]; then
-            ARCHES='["x64"]'; MACOS=false; INSTALLER=false
+            ARCHES='["x64"]'; MACOS=arm64; INSTALLER=false
           else
-            ARCHES='["x64","arm64"]'; MACOS=true; INSTALLER=true
+            ARCHES='["x64","arm64"]'; MACOS=universal; INSTALLER=true
           fi
           echo "arches=$ARCHES" >> "$GITHUB_OUTPUT"
           echo "macos=$MACOS"   >> "$GITHUB_OUTPUT"
@@ -199,18 +200,21 @@ jobs:
           fi
           gh release upload "$TAG" dist/* --clobber
 
-  # macOS: one universal app (Apple silicon and Intel) per edition, both from one
-  # job so the libraries compile once. Full comes as a disk image, Lite as the app
-  # in a zip. Signed ad hoc (no Apple developer ID), so macOS asks once before the
-  # first start (see the README). New and not tried on a Mac yet: best-effort, it
-  # must not fail the run.
+  # macOS: per edition, an app for Apple silicon (arm64) in test builds, and one
+  # universal app (Apple silicon and Intel) for pre-releases, releases and manual
+  # runs; both editions from one job so the libraries compile once. Full comes as a
+  # disk image, Lite as the app in a zip. Signed ad hoc (no Apple developer ID), so
+  # macOS asks once before the first start (see the README). Best-effort: it must
+  # not fail the run.
   build-macos:
     needs: [meta]
-    if: needs.meta.outputs.macos == 'true'
+    if: needs.meta.outputs.macos == 'arm64' || needs.meta.outputs.macos == 'universal'
     runs-on: macos-latest
     continue-on-error: true
     env:
       VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}
+      MAC: ${{ needs.meta.outputs.macos }}
+      TARGET: ${{ needs.meta.outputs.macos == 'universal' && 'universal-apple-darwin' || 'aarch64-apple-darwin' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -221,7 +225,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
-          key: universal-apple-darwin
+          key: ${{ env.TARGET }}
 
       - uses: cargo-bins/cargo-binstall@main
       - name: Install Tauri CLI
@@ -231,21 +235,23 @@ jobs:
         run: |
           set -euo pipefail
           VER="${{ needs.meta.outputs.tag }}"
-          B="src-tauri/target/universal-apple-darwin/release/bundle"
+          SUF="macos-$MAC"   # macos-arm64 or macos-universal
+          B="src-tauri/target/$TARGET/release/bundle"
           mkdir -p dist
-          cargo tauri build --target universal-apple-darwin --bundles app
+          cargo tauri build --target "$TARGET" --bundles app
           # ditto keeps the app's signature and links intact inside the zip.
-          ditto -c -k --keepParent "$B/macos/VastDeck.app" "dist/VastDeck-Lite-${VER}-macos-universal.zip"
-          cargo tauri build --target universal-apple-darwin --features full --bundles app,dmg
-          cp "$B"/dmg/*.dmg "dist/VastDeck-Full-${VER}-macos-universal.dmg"
+          ditto -c -k --keepParent "$B/macos/VastDeck.app" "dist/VastDeck-Lite-${VER}-${SUF}.zip"
+          cargo tauri build --target "$TARGET" --features full --bundles app,dmg
+          cp "$B"/dmg/*.dmg "dist/VastDeck-Full-${VER}-${SUF}.dmg"
           codesign --verify --deep --strict "$B/macos/VastDeck.app"
-          # Both kinds of Mac in the one program.
+          # Apple silicon in every build; Intel too in the universal app.
           for x in "$B"/macos/VastDeck.app/Contents/MacOS/*; do
             a="$(lipo -archs "$x")"; echo "$(basename "$x"): $a"
-            [[ "$a" == *x86_64* && "$a" == *arm64* ]]
+            [[ "$a" == *arm64* ]]
+            [[ "$MAC" != universal || "$a" == *x86_64* ]]
           done
-          echo "LITE=$PWD/dist/VastDeck-Lite-${VER}-macos-universal.zip" >> "$GITHUB_ENV"
-          echo "FULL=$PWD/dist/VastDeck-Full-${VER}-macos-universal.dmg" >> "$GITHUB_ENV"
+          echo "LITE=$PWD/dist/VastDeck-Lite-${VER}-${SUF}.zip" >> "$GITHUB_ENV"
+          echo "FULL=$PWD/dist/VastDeck-Full-${VER}-${SUF}.dmg" >> "$GITHUB_ENV"
           {
             echo "### macOS"
             for f in dist/*; do echo "\`$(basename "$f")\`: SHA-256 \`$(shasum -a 256 "$f" | cut -d' ' -f1)\`"; echo; done
