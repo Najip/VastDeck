@@ -39,6 +39,11 @@ VastDeck claims no affiliation with or endorsement by any of them.
 - **OpenCode** — MIT. https://opencode.ai (installed on your device when you ask for its pack;
   its add-ons **Dynamic Context Pruning** (`@tarquinen/opencode-dcp`), **opencode-pty** and
   **oh-my-opencode** come from npm when OpenCode starts; nothing of theirs is bundled)
+- **Ghidra** (NSA) — Apache-2.0. https://github.com/NationalSecurityAgency/ghidra (downloaded from its
+  releases when you ask for its pack)
+- **ReVa**, the Reverse Engineering Assistant (cyberkaida) — Apache-2.0.
+  https://github.com/cyberkaida/reverse-engineering-assistant (the Ghidra extension behind "Give
+  Ghidra to the chat"; downloaded from its releases when you ask for its pack)
 - The **tool packs** for the terminal (git, cmake, radare2, gdb, binwalk, apktool, jadx, Ghidra,
   capstone, pwntools, frida-tools and others) are installed by your system's package manager or pip
   when you ask for them, each under its own licence; nothing of theirs is bundled.

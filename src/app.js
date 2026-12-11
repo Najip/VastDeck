@@ -40,10 +40,13 @@ const CAT = {
       // {model}, {kind}, {build}, {gpu}, {vram}, {context} and {date} are filled in for
       // the model the Deck uses when the presets are applied (presets.js, psFill).
       {id:"neutral", name:"Neutral assistant", text:"You are {model}, an open-weight language model ({kind} build, {build}) running on {gpu} with {vram} of GPU memory. Your context window is {context}. Today's date is {date}.\n\nAnswer directly and concretely. If you are not sure, say so instead of guessing, and never invent facts, names or sources. When web search is available, use it for anything recent or version-specific and cite the links you used. Keep answers short unless asked for detail."},
-      {id:"careful", name:"Careful helper, small context", text:"You are {model}, a careful technical assistant running on {gpu}. Your context window is {context}, so spend it carefully. Today's date is {date}.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."}
+      {id:"careful", name:"Careful helper, small context", text:"You are {model}, a careful technical assistant running on {gpu}. Your context window is {context}, so spend it carefully. Today's date is {date}.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."},
+      // {tools}: a section for each tool pack installed where the terminal runs (toolGuides below).
+      {id:"reverse", name:"Reverse engineer, with your tools", text:"You are {model}, an open-weight language model ({kind} build, {build}) running on {gpu}. Your context window is {context}. Today's date is {date}.\n\nYou work as a reverse engineer for the user, on their own machine, through the terminal and the tools this chat gives you. The user owns or is authorised to analyse what they give you.\n\n## How to work\n- Look before you conclude: identify the file, its format, architecture and protections first, then choose the tool.\n- State a hypothesis, then test it with a tool. Report what the tool printed, not what you expect it to print. Never invent addresses, offsets, function names or output.\n- Work from the outside in: strings, imports and exports, then the functions that use them, then the one routine that matters. Follow cross references instead of reading everything.\n- Your context is limited. Ask for small pieces: one function, a filtered list, the first lines. Write long output to a file and read the part you need. Keep a short notes file (notes.md in the working folder) with addresses, names and findings, and reread it instead of redoing work.\n- Prefer static analysis. Run or debug a target only when the user says it is safe, and never run an unknown binary with network access or outside a folder made for it.\n- Never change the original file: work on a copy.\n- When a tool fails, read its error and fix the command; do not switch tools at the first error. When you are stuck, say what you tried and what you would need.\n- End with what you found, the evidence (addresses, strings, decompiled lines) and what is still unknown.\n\n## Tools installed on this machine\n{tools}"}
     ],
     chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", promptUnc:"", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false,
-           compact:true, compactAt:75, keep:40, compactModel:""}],
+           compact:true, compactAt:75, keep:40, compactModel:""},
+           {"id": "reverse", "name": "Reverse engineering", "shown": "VastDeck RE", "prompt": "reverse", "promptUnc": "", "ctx": 0, "calling": "native", "think": false, "web": true, "memory": true, "tools": true, "webOn": false, "compact": true, "compactAt": 75, "keep": 40, "compactModel": ""}],
     admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
     github:[{id:"read", name:"Read only (recommended)", on:true, readonly:true, toolsets:["context", "repos", "issues", "pull_requests", "actions"]}],
     memories:[{id:"none", name:"No memories", text:""}],
@@ -51,6 +54,26 @@ const CAT = {
   },
   // VastDeck's GitHub App, for signing in with a code (ghapp.rs). Its client ID is
   // public; VastDeck holds no secret of it.
+  // How to use each tool pack of the terminal (devtools.rs), for a prompt's {tools}.
+  toolGuides:{
+    "none": "No tool packs are installed on this machine yet. Say so if a task needs one; they are installed from VastDeck (Presets > Terminal for the chat > Tools).",
+    "unix": "These are installed and ready; do not check for them or install them again. Commands run in a Linux or macOS shell. Keep output small: pipe through head, grep or wc, and write long results to a file that you read in parts.",
+    "windows": "These are installed and ready; do not check for them or install them again. Commands run in cmd.exe; for PowerShell use: powershell -NoProfile -Command \"...\". Keep output small: write long results to a file and read it in parts.",
+    "build": "git, make, cmake, pkg-config, gcc and g++. Compile small test programs to confirm what you think a routine does (gcc -O0 -g t.c -o t), and build a target's own source when you have it to compare against the binary.",
+    "python": "python3 with pip, venv and pipx. Write analysis as short scripts in a file and run them, not long one-liners. Never pip install into the system Python: use a venv, or the reversing environment when it is listed.",
+    "node": "node and npm. Use them for JavaScript targets: npx prettier or js-beautify to unminify, node --check for syntax, a small script to run a deobfuscated function in isolation.",
+    "cli": "curl, wget, unzip, zip, jq, ripgrep (rg), tree, file, xxd. Start every unknown file with: file X; xxd X | head -20. Search with rg -n (rg -a for binary files, rg -uu to include ignored files). Read JSON with jq, never by eye.",
+    "java": "A JDK: javac, java, jar, javap. javap -c -p Class.class disassembles bytecode; jar tf lists an archive; keytool -printcert -jarfile app.apk shows who signed it.",
+    "rust": "rustc and cargo. For Rust binaries, demangle symbols (rustfilt if present, else c++filt) and look for the panic strings: they name source files and lines.",
+    "go": "The Go tools. For Go binaries: go version -m BINARY prints its modules and build settings; strings finds the function names in pclntab even when stripped.",
+    "opencode": "OpenCode, a coding agent that runs on this same model. For a long, self-contained coding job in a folder, hand it over: opencode run \"the task, the files and how to verify it\". It works alone and prints its result; review what it changed (git diff) before relying on it.",
+    "re-core": "radare2, binutils, gdb, strace, ltrace, nasm, patchelf.\n- First look: file X; rabin2 -I X (arch, bits, PIE, NX, canary, stripped); rabin2 -i X (imports); rabin2 -zz X | head -100 (strings); readelf -lS X.\n- radare2 without its prompt: r2 -q -A -c 'afl~main; pdf @ main' X. Useful commands: afl (functions), pdf @ fn (disassembly), pdc @ fn (pseudo-code), axt @ addr (who refers to it), izz~word (strings), s addr; px 64 (bytes), /x 4142 (find bytes). Add ~word to filter and ~:0..40 to limit lines. Use aa instead of -A (aaa) on large binaries.\n- Disassembly for diffing: objdump -d -M intel --no-show-raw-insn X.\n- Run only what is safe to run. gdb in batch: gdb -q -batch -ex 'break *0xADDR' -ex run -ex 'info registers' -ex 'x/16gx $rsp' --args ./X args. Trace: strace -f -e trace=openat,connect,execve ./X; ltrace -C ./X.\n- Patching: copy the file first. r2 -w -q -c 's 0xADDR; wa nop' copy, or patchelf for interpreter, rpath and needed libraries.",
+    "re-firmware": "binwalk and UPX.\n- binwalk X lists what is inside; binwalk -E X plots entropy (flat and high means packed or encrypted); binwalk -e X extracts into _X.extracted (add -M to go into nested images).\n- upx -t X tests for UPX, upx -d X -o X.unpacked unpacks. If it fails though the strings say UPX, the header was altered: say so instead of guessing.\n- After extracting: tree -L 2, then look for init scripts, web roots, keys and passwords (rg -a -n 'passwd|BEGIN .* KEY|telnetd|admin').",
+    "re-android": "apktool, jadx and adb.\n- jadx -d out app.apk decompiles to Java (out/sources) and resources; add --show-bad-code to keep methods that fail, --deobf for obfuscated names. Read AndroidManifest.xml first: package, permissions, exported components, the application class.\n- apktool d app.apk -o src gives smali and exact resources; apktool b src -o new.apk rebuilds (it must be zipaligned and signed before it installs).\n- Find the code that matters: rg -n 'http|api_key|Cipher|loadLibrary|checkSignature|isRooted' out/sources. Native parts are in lib/<abi>/*.so: treat them as ELF files.\n- adb needs a device you were told to use: adb devices; adb shell pm path PKG; adb pull; adb logcat -d | rg PKG.",
+    "re-python": "A Python environment for reversing with capstone, keystone, unicorn, pwntools, lief, pefile and frida-tools. Run scripts with ~/.vastdeck/re-venv/bin/python (Windows: %USERPROFILE%\\.vastdeck\\re-venv\\Scripts\\python.exe), not the system Python.\n- lief or pefile: parse headers, sections, imports and exports, and edit them, instead of reading hex dumps.\n- capstone: disassemble a byte range you cut out; keystone: assemble a patch; unicorn: emulate one routine (a decryption loop, a hash) with the inputs you choose, instead of reasoning it out by hand.\n- pwntools: ELF('X').symbols, .got, .search(b'/bin/sh'), cyclic and cyclic_find for offsets, asm and disasm with context.arch set, process and remote for talking to a target.\n- frida-tools needs a running target with frida-server or a gadget: frida-ps -U, frida-trace -U -i 'open*' APP. Without one, say it cannot be used.",
+    "ghidra": "Ghidra without its window: analyzeHeadless (Windows: support\\analyzeHeadless.bat in the newest folder under %USERPROFILE%\\.vastdeck\\ghidra).\n- Import and analyse once: analyzeHeadless ~/ghidra-projects NAME -import X -overwrite. This can take minutes on a large file; let it finish.\n- Then ask questions with scripts, without analysing again: analyzeHeadless ~/ghidra-projects NAME -process X -noanalysis -scriptPath DIR -postScript Script.java args. A script gets currentProgram; to decompile, use DecompInterface (openProgram, decompileFunction(fn, 60, monitor).getDecompiledFunction().getC()) and print or write to a file.\n- Write one small script per question (decompile one function, list callers of an import, dump strings with references) and have it write to a file. Ghidra's decompiler is the best one here: prefer it over reading raw disassembly for anything longer than a few lines.",
+    "ghidra-mcp": "The Ghidra tools in this chat (named Ghidra) work in the Ghidra window the user has open, through its ReVa extension. Use them before the terminal for anything about a program that is open there.\n- Start by listing the open programs, then functions, strings and imports; do not ask the user what is open.\n- Read decompiled code one function at a time and follow cross references instead of dumping many functions.\n- As you understand things, rename functions and variables and add comments in Ghidra: the user sees them at once, and they make your own later reads shorter. Rename only what you have evidence for.\n- If the tools do not answer, Ghidra is closed or has no project open: say so."
+  },
   github:{clientId:"Iv23liPfQPM9erhGCGkA", app:"https://github.com/apps/vastdeck"}
 };
 // Country codes per region, as the official Vast CLI groups them.
@@ -370,11 +393,17 @@ function computePlan(){
   const most = Math.min(g.opt.maxCtx, m.custom && m.maxCtx > 0 ? m.maxCtx : (m.defaultCtx || 32768));
   const fit = ctxFit(m, b, g, n);
   const autoCtx = fit > 0 ? Math.min(fit, most) : usual;
-  let ctx = opt.ctx > 0 ? opt.ctx : autoCtx;
+  // Max context (the option's value is -1): everything this GPU's memory holds beside
+  // the model, whatever the tuning's and the catalog's usual limits say; only the
+  // model's own limit stops it, when that is known (a search result from Hugging Face),
+  // else the largest step (256K). maxKnown tells whether that limit is known.
+  const maxKnown = m.maxCtx > 0;
+  const maxCtx = fit > 0 ? Math.min(fit, maxKnown ? m.maxCtx : CTX_STEPS[0]) : usual;
+  let ctx = opt.ctx > 0 ? opt.ctx : opt.ctx < 0 ? maxCtx : autoCtx;
   if(m.maxCtx > 0) ctx = Math.min(ctx, m.maxCtx);
   const autoDisk = Math.max(40, roundUp10(need + 15));
   const disk = opt.disk > 0 ? opt.disk : autoDisk;
-  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n};
+  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n, maxCtx, maxKnown};
 }
 let plan = null;
 
@@ -416,6 +445,11 @@ function render(){
   renderRanges();
   $("o-ctx").value = String(opt.ctx || 0);
   $("o-ctx").options[0].textContent = "Auto (" + (plan.autoCtx / 1024) + "K)";
+  $("o-ctx").options[1].textContent = "Max (" + (plan.maxCtx / 1024) + "K)";
+  $("o-ctx").title = "Auto: the largest context that fits " + plan.n + "× " + plan.g.name + " beside the model, up to the usual limit for this GPU (" + kOf(plan.g.opt.maxCtx) +
+    ") and for the model (" + kOf(plan.m.custom && plan.maxKnown ? plan.m.maxCtx : (plan.m.defaultCtx || 32768)) + "). Max: all that fits the GPU's memory, " +
+    (plan.maxKnown ? "up to the model's own limit (" + kOf(plan.m.maxCtx) + ")." : "up to 256K; this model's own limit is not known, so it may answer worse far beyond what it was made for.") +
+    " A bigger context uses more memory and makes long chats slower.";
   const twoBuilds = !m.custom && !!m.ollamaBig;
   $("o-build").disabled = !twoBuilds; $("o-build").value = twoBuilds ? opt.build : "auto";
   $("o-build").options[0].textContent = twoBuilds ? "Auto (" + plan.build + ")" : (plan.build || "as chosen");
@@ -2797,7 +2831,7 @@ function wireQuit(){
 function wireOptions(){
   const fillSel = (id, items) => { const s = $(id); s.innerHTML = ""; items.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); }); };
   fillSel("o-count", [1, 2, 4, 8].map(n => [String(n), String(n)]));
-  fillSel("o-ctx", [["0", "Auto"]].concat([8, 16, 32, 64, 128, 256].map(k => [String(k * 1024), k + "K"])));
+  fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256].map(k => [String(k * 1024), k + "K"])));
   fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
   fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["up", "Fastest upload"], ["reliability", "Most reliable"],

@@ -335,6 +335,17 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
             str_list(a, "toolsets"),
             a["readonly"].as_bool().unwrap_or(true),
         ))),
+        "webui_addons" => to_json(block_on(crate::addons::webui_addons(
+            h(),
+            arg_u16(a, "port")?,
+            arg_str(a, "token")?,
+            a["trim"].as_bool().unwrap_or(false),
+            a["keep"].as_u64().unwrap_or(2) as u32,
+            a["old"].as_u64().unwrap_or(1500) as u32,
+            a["limit"].as_u64().unwrap_or(0) as u32,
+        ))),
+        "webui_ghidra" => to_json(block_on(crate::addons::webui_ghidra(h(), arg_u16(a, "port")?, arg_str(a, "token")?, a["on"].as_bool().unwrap_or(false), a["gport"].as_u64().unwrap_or(0) as u16))),
+        "ghidra_check" => to_json(block_on(crate::addons::ghidra_check(h(), arg_u16(a, "gport")?))),
         "terminal_status" => to_json(block_on(crate::termux::terminal_status(h()))),
         "terminal_settings" => to_json(block_on(crate::termux::terminal_settings(
             h(),

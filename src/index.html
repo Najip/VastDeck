@@ -444,6 +444,28 @@
             </div>
           </details>
         </section>
+        <section class="card" id="ps-addons">
+          <h2>Add-ons for the chat</h2>
+          <p class="hint top">Extras that Apply sets in Open WebUI on this PC, with an admin account. They make long tool work fit the model's context and let the model work in Ghidra.</p>
+          <label class="chk"><input type="checkbox" id="opt-ad-trim" /> Trim old tool output</label>
+          <p class="hint">A filter of VastDeck's own: before a chat goes to the model, the output of earlier tool calls is cut to its start and end. The newest results stay whole.</p>
+          <div class="psgrid three">
+            <div class="psf"><label class="lbl" for="sel-ad-keep">Newest kept whole</label>
+              <select id="sel-ad-keep"><option value="1">1 result</option><option value="2">2 results (usual)</option><option value="4">4 results</option><option value="8">8 results</option></select></div>
+            <div class="psf"><label class="lbl" for="sel-ad-old">Older ones cut to</label>
+              <select id="sel-ad-old"><option value="500">500 characters</option><option value="1500">1,500 characters (usual)</option><option value="4000">4,000 characters</option><option value="10000">10,000 characters</option></select></div>
+            <div class="psf"><label class="lbl" for="sel-ad-limit">One tool result, at most</label>
+              <select id="sel-ad-limit"><option value="0">As Open WebUI has it</option><option value="8000">8,000 characters</option><option value="20000">20,000 characters (usual)</option><option value="50000">50,000 characters</option><option value="100000">100,000 (Open WebUI's own)</option></select></div>
+          </div>
+          <p class="hint" id="ad-limit-how"></p>
+          <label class="chk"><input type="checkbox" id="opt-ad-ghidra" /> Give Ghidra to the chat (ReVa)</label>
+          <p class="hint">The chat's model works in the Ghidra window open on this PC: it lists functions, reads decompiled code, renames and comments. It needs the Ghidra bridge (ReVa) from the terminal's tools, switched on in Ghidra: File &gt; Configure in the project window (ReVa Application Plugin) and in the Code Browser (ReVa Plugin).</p>
+          <div class="psgrid">
+            <div class="psf"><label class="lbl" for="in-ad-gport">ReVa's port in Ghidra</label><input type="number" id="in-ad-gport" min="1" max="65535" placeholder="8080" /></div>
+            <div class="psf"><span class="lbl">&nbsp;</span><div class="btns"><button class="btn sm" id="btn-ad-gcheck">Check Ghidra</button></div></div>
+          </div>
+          <p class="hint" id="ad-note"></p>
+        </section>
         <section class="card ps" id="ps-gpu"></section>
         <section class="card ps" id="ps-rental"></section>
         <section class="card" id="ps-io">

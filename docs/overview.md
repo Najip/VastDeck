@@ -48,6 +48,11 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   Rust, Go) and reverse engineering (radare2, gdb, binwalk, apktool, jadx, Python
   reversing libraries, Ghidra), installed from VastDeck with apt, Homebrew or winget;
   the model is told what is there.
+- **Add-ons for the chat** — a filter that trims old tool output, a lower limit for one
+  tool result, and Ghidra's bridge (ReVa), so the model works in your open Ghidra.
+- **Reverse engineering prompt** — a system prompt with a how-to section for each tool
+  pack that is installed.
+- **Max context** — beside Auto, all the context the chosen GPU's memory holds.
 - **OpenCode** — the open-source coding agent, installed as one of those packs and set
   to use the Deck's model through the tunnel, with add-ons to tick (context pruning,
   background terminals, oh-my-opencode).

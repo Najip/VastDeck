@@ -569,8 +569,43 @@ only makes scripts and reads their answers; `terminal.rs` and `termux.rs` run th
   (`VD_REACH`), so the page can say when the tunnel is closed, or that WSL2 (its own
   network) cannot reach Windows' 127.0.0.1. The add-ons offered are in `OC_PLUGINS`;
   OpenCode fetches them from npm itself when it starts. Checked with OpenCode 1.19.6.
+- **WSL2 reaching the tunnel** (`wslbridge.rs`): `terminal_opencode` in WSL2 asks WSL2
+  for its default gateway (`ip -4 route show default`), which is Windows' address on
+  the WSL network, and binds a listener there on the tunnel's port. A bind that fails
+  with "not an address of this PC" means mirrored networking, and 127.0.0.1 is used.
+  Otherwise each connection from the adapter's own /20 is copied to 127.0.0.1:port,
+  and a firewall rule `VastDeck-WSL` (that port, private source addresses) is added
+  once, with Windows' permission prompt. The last choice is kept
+  (`terminal.opencode.last.wsl`), and at each start of the terminal in WSL2 the
+  listener is set up again and the config rewritten when the address changed.
+- **Ghidra** (`GH_GET`, `GH_WIN_GET`): no package on most systems, so it is fetched from
+  the GitHub releases of NationalSecurityAgency/ghidra into `~/.vastdeck/ghidra`, with
+  `current` pointing at it and `ghidra` and `analyzeHeadless` in `~/.local/bin`. The
+  release is the newest whose Java the system has (12.2 and later: 25, else 21); apt
+  installs `openjdk-25-jdk`, else 21 (winget: Temurin). **ReVa** (`REVA_GET`): the
+  release asset named for exactly that Ghidra version, unzipped into the Ghidra's
+  `Ghidra/Extensions`. `ghidra_home` finds the Ghidra in use.
 - On the phone, Termux runs `tools-in.sh` in the distribution (`tools.sh`, output in
   `~/.vastdeck/tools.log`), asked through RUN_COMMAND like Set up.
+
+**Add-ons for the chat** (`addons.rs`, the page's `vd.addons`, set by Apply):
+
+- `webui_addons`: VastDeck's filter function `vastdeck_trim_tools`
+  (`src-tauri/addons/vastdeck_trim_tools.py`, a `Filter` with an `inlet`) is created
+  through `/api/v1/functions/create`, or updated when its `version:` line differs
+  (Open WebUI may rewrite a function's source, so the text is not compared), switched
+  on and made global with the two toggles, and given its valves (`keep_recent`,
+  `old_max_chars`). Open WebUI runs inlet filters once per message, after it rebuilt
+  the earlier turns' tool results as `role: tool` messages, so the filter shortens old
+  results; a result of the turn in progress is limited by Open WebUI itself
+  (`TOOL_OUTPUT_MAX_CHARS` in the admin settings, which the same command sets by
+  reading the settings and sending them back with that one value changed).
+- `webui_ghidra`: a connection `vastdeck-ghidra` (type `mcp`, no auth) to
+  `http://127.0.0.1:<port>/mcp/message`, ReVa's streamable-HTTP endpoint, beside the
+  other connectors; the chat model gets `server:mcp:vastdeck-ghidra`. `ghidra_check`
+  starts an MCP session there and counts the tools.
+- **The prompt's `{tools}`** (`psToolsText`): the catalog's `toolGuides` for the packs
+  the last check found, in the packs' order, under a line for the shell in use.
 
 **Apply's terminal step** (`webui_terminal`, admins only) runs when the terminal is
 turned on, or was added before. It reads `GET /api/v1/configs/machines` (Open WebUI 0.13

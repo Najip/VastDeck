@@ -1151,7 +1151,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
       'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /ollama/config', 'POST /ollama/config/update',
       'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
-      'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
+      'GET /api/v1/configs/connectors', 'GET /api/v1/configs/connectors', 'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
     ok((await out()).some(l => /^GitHub tools: VastDeck has no GitHub sign-in or token \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub sign-in or token: said, and nothing set');
     ok(calls(f, 'webui_call').every(c => c[1].port === 3000) && calls(f, 'webui_call').filter(c => !['/api/config', '/api/v1/auths/signin'].includes(c[1].path)).every(c => c[1].token === 'tok-0'), 'all to port 3000 (the default), signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
@@ -2376,6 +2376,97 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AL. add-ons for the chat, the reverse engineering prompt, WSL2 reaching the model, Max context');
+  {
+    // The add-ons card: the trim filter is on as it comes, Ghidra off.
+    let t = await open(browser, {ow: owSeed(), term: {versions: {wsl: "0.19.1"}, distro: "Ubuntu"}, tools: {wsl: {cli: true, "re-core": true, ghidra: true, "ghidra-mcp": true, opencode: true}}}), {waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(await t.page.isChecked('#opt-ad-trim') && !(await t.page.isChecked('#opt-ad-ghidra')) && await t.page.inputValue('#sel-ad-keep') === '2' && await t.page.inputValue('#sel-ad-old') === '1500' &&
+       await t.page.inputValue('#sel-ad-limit') === '20000' && await t.page.inputValue('#in-ad-gport') === '8080', 'as it comes: trim on (2 whole, 1,500 characters), 20,000 per result, Ghidra off');
+    ok(/^A tool result longer than 20,000 characters \(about 5K tokens\) is cut by Open WebUI itself/.test(await t.text('ad-limit-how')), 'the limit is explained: ' + await t.text('ad-limit-how'));
+    // Check Ghidra: nothing there, another program on the port, then ReVa.
+    await t.page.click('#btn-ad-gcheck');
+    ok(await waitText('ad-note', /^Nothing answers on port 8080 of this device\. Open Ghidra with a project/), 'no Ghidra: ' + await t.text('ad-note'));
+    await t.page.fill('#in-ad-gport', '3000'); await t.page.dispatchEvent('#in-ad-gport', 'change');
+    await t.page.click('#btn-ad-gcheck');
+    ok(await waitText('ad-note', /^Port 3000 answers, but not as ReVa does/), 'another program on the port is told apart');
+    await t.page.evaluate(() => { window.__FAKE.reva = {port: 8765, tools: 41}; });
+    await t.page.fill('#in-ad-gport', '8765'); await t.page.dispatchEvent('#in-ad-gport', 'change');
+    await t.page.click('#btn-ad-gcheck');
+    ok(await waitText('ad-note', /^ReVa answers in Ghidra on port 8765 with 41 tools\./), 'ReVa answers: ' + await t.text('ad-note'));
+    // Apply with the reverse engineering chat preset and Ghidra on.
+    await t.page.check('#opt-ad-ghidra');
+    await t.page.selectOption('#sel-ad-keep', '4');
+    ok(JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.addons')))) === JSON.stringify({trim: true, keep: 4, old: 1500, limit: 20000, ghidra: true, gport: 8765}), 'the choices are kept on this device');
+    await t.page.selectOption('#ps-chat-sel', 'reverse'); await t.page.click('#ps-chat-use');
+    const want = await t.page.evaluate(() => plan.id);
+    await t.page.evaluate(w => { window.__FAKE.ow.list = [w.includes(':') ? w : w + ':latest']; }, want);
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\. The chat on this PC uses these presets now\./), 'applied: ' + (await out()).slice(-8).join(' | '));
+    let f = await t.fake(), o = await out();
+    ok(o.includes('Trim old tool output added: the 4 newest tool results stay whole, older ones are cut to 1,500 characters.') && o.includes('One tool result is cut at 20,000 characters now.') &&
+       JSON.stringify(f.ow.addons) === JSON.stringify({limit: 20000, filter: {on: true, keep: 4, old: 1500}}), 'the filter and the limit are set in Open WebUI');
+    const gh = f.ow.tools.find(x => x.info.id === 'vastdeck-ghidra');
+    ok(gh && gh.type === 'mcp' && gh.url === 'http://127.0.0.1:8765/mcp/message' && gh.auth_type === 'none' && o.includes('Ghidra added: the chat reaches ReVa on port 8765 while Ghidra is open with a project.'), 'Ghidra is a connection to ReVa on its port');
+    const mdl = f.ow.models['vd-vastdeck-re'];
+    ok(mdl && mdl.meta.toolIds.includes('server:mcp:vastdeck-ghidra') && o.some(l => /^Chat model “VastDeck RE” created: .*, with Ghidra\.$/.test(l)), 'the chat model gets Ghidra: ' + JSON.stringify(mdl && mdl.meta.toolIds));
+    // The prompt names the packs that are installed, each with how to use it, and no others.
+    const sys = mdl.params.system;
+    ok(sys.includes('You work as a reverse engineer for the user') && sys.includes('## Tools installed on this machine\nThese are installed and ready; do not check for them or install them again. Commands run in a Linux or macOS shell.'), 'the reverse engineering prompt is used');
+    ok(['### Everyday tools\ncurl, wget', '### OpenCode\n', '### Disassemble and debug\nradare2, binutils', '### Ghidra\nGhidra without its window: analyzeHeadless', '### Ghidra bridge (ReVa)\nThe Ghidra tools in this chat'].every(x => sys.includes(x)) &&
+       !sys.includes('### Android apps') && !sys.includes('### Python reversing libraries') && !sys.includes('{tools}'), 'a section for each installed pack, none for the others');
+    ok(sys.indexOf('### Everyday tools') < sys.indexOf('### OpenCode') && sys.indexOf('### OpenCode') < sys.indexOf('### Disassemble and debug'), 'in the order of the packs');
+    // Apply again with trim and Ghidra off: both are taken back, and the model loses Ghidra.
+    await t.page.uncheck('#opt-ad-trim'); await t.page.uncheck('#opt-ad-ghidra');
+    ok(await t.page.isDisabled('#sel-ad-keep') && await t.page.isDisabled('#sel-ad-old'), 'trim off greys its numbers');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#ps-ow-out > div')].filter(d => /^Done\./.test(d.textContent)).length === 1 && /updated/.test(document.getElementById('ps-ow-out').textContent));
+    f = await t.fake(); o = await out();
+    ok(o.includes("Trim old tool output off: VastDeck's filter was switched off.") && o.includes('Ghidra off: the one VastDeck added was taken out.') && f.ow.addons.filter.on === false &&
+       !f.ow.tools.some(x => x.info.id === 'vastdeck-ghidra') && !(f.ow.models['vd-vastdeck-re'].meta.toolIds || []).includes('server:mcp:vastdeck-ghidra'), 'off again: the filter is switched off, Ghidra is taken out of the chat and the model');
+    ok(!f.ow.models['vd-vastdeck-re'].params.system.includes('### Ghidra bridge (ReVa)'), 'and the prompt no longer names the bridge');
+    // A filter that Open WebUI refuses is a problem that is told; the rest goes on.
+    await t.page.check('#opt-ad-trim'); await t.page.evaluate(() => { window.__FAKE.adFail = true; });
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done, with 1 problem above\./) && (await out()).includes('Add-ons: Open WebUI refused the filter (400: boom).'), 'a refused filter is said, the rest is applied');
+    // Someone who is not an admin: skipped.
+    await t.page.evaluate(() => { window.__FAKE.adFail = false; });
+    await t.page.fill('#ps-ow-email', 'kid@example.com'); await t.page.fill('#ps-ow-pass', 'kid-pass-1'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Add-ons skipped: they need an admin account\./), 'not an admin: the add-ons are skipped');
+    ok(calls(await t.fake(), 'webui_addons').length === 3 && calls(await t.fake(), 'webui_ghidra').length === 3, 'and nothing was asked for them');
+
+    // OpenCode in WSL2: VastDeck passes the model on at Windows' address there.
+    await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
+    await t.page.evaluate(() => { window.__FAKE.ocReach = true; });
+    await t.page.click('#btn-oc-apply');
+    ok(await waitText('oc-note', /now uses/) && (await t.text('oc-note')).endsWith('WSL2 reaches the model at 172.25.208.1:11434, which VastDeck passes on to the tunnel while it is open.') &&
+       await t.page.evaluate(() => document.getElementById('oc-note').className) === 'hint', 'WSL2: the address VastDeck listens on is said: ' + await t.text('oc-note'));
+    await t.page.evaluate(() => { window.__FAKE.ocReach = false; });
+    await t.page.click('#btn-oc-apply');
+    ok(await waitText('oc-note', /The model does not answer there yet: open the tunnel on the Deck\. If it still does not, Windows' firewall may be in the way/), 'no answer there: the tunnel, then the firewall');
+    await t.page.evaluate(() => { window.__FAKE.wslShared = true; window.__FAKE.ocReach = true; });
+    await t.page.click('#btn-oc-apply');
+    ok(await waitText('oc-note', /the rest of your config is as it was\.$/), 'a shared (mirrored) network needs no passing on');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // Nothing installed: the prompt says so instead of naming tools.
+    t = await open(browser, {});
+    ok(await t.page.evaluate(() => psFill('{tools}', 8192)) === 'No tool packs are installed on this machine yet. Say so if a task needs one; they are installed from VastDeck (Presets > Terminal for the chat > Tools).', 'no packs: the prompt says so');
+    // Max context: all that the GPU's memory holds; Auto keeps to the usual limits.
+    const ctxOpts = () => t.page.locator('#o-ctx option').allInnerTexts();
+    const p0 = await t.page.evaluate(() => ({auto: plan.autoCtx, max: plan.maxCtx, known: plan.maxKnown, gpu: plan.g.name, cap: plan.g.opt.maxCtx}));
+    ok((await ctxOpts())[0] === 'Auto (' + p0.auto / 1024 + 'K)' && (await ctxOpts())[1] === 'Max (' + p0.max / 1024 + 'K)' && p0.max >= p0.auto, 'the two first choices: ' + (await ctxOpts()).slice(0, 2).join(', ') + ' on ' + p0.gpu);
+    await t.page.selectOption('#o-ctx', '-1');
+    ok(await t.page.evaluate(() => plan.ctx === plan.maxCtx && opt.ctx === -1), 'choosing Max uses it');
+    const per = await t.page.evaluate(() => CAT.gpus.map(g => { pick.gpu = g.key; const p = computePlan(); return [g.name, p.autoCtx / 1024, p.maxCtx / 1024, p.ctx / 1024]; }));
+    ok(per.every(x => x[2] >= x[1] && x[3] === x[2]) && new Set(per.map(x => x[2])).size > 1, 'Max follows the GPU and is never below Auto: ' + per.map(x => x[0] + ' auto ' + x[1] + 'K max ' + x[2] + 'K').join('; '));
+    ok(/^Auto: the largest context that fits .* Max: all that fits the GPU's memory, up to /.test(await t.page.getAttribute('#o-ctx', 'title')), 'hovering says how each decides');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('AK. tools for the terminal: recommended packs, installed where it runs, what failed is told');
   {
     // WSL2: the list comes without starting anything; the recommended packs are ticked.
@@ -2389,8 +2480,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#term-tools > summary');
     await t.page.waitForSelector('#tools-list .tool');
     ok(JSON.stringify(await ticked()) === JSON.stringify(["build", "python", "node", "cli", "opencode", "re-core", "re-firmware", "re-android", "re-python"]), 'the recommended packs are ticked: ' + (await ticked()).join(' '));
-    ok(await t.page.locator('#tools-list .tools-g').allInnerTexts().then(a => a.join('|').toUpperCase() === 'PROGRAMMING|CODING AGENT|REVERSE ENGINEERING') && await t.page.locator('#tools-list .tool').count() === 13 &&
-       await stOf('ghidra') === 'large' && await stOf('build') === 'recommended' && await stOf('go') === '', 'three groups, thirteen packs, large and recommended marked');
+    ok(await t.page.locator('#tools-list .tools-g').allInnerTexts().then(a => a.join('|').toUpperCase() === 'PROGRAMMING|CODING AGENT|REVERSE ENGINEERING') && await t.page.locator('#tools-list .tool').count() === 14 &&
+       await stOf('ghidra') === 'large' && await stOf('build') === 'recommended' && await stOf('go') === '', 'three groups, fourteen packs, large and recommended marked');
     ok(/^Installed in WSL2 \(Ubuntu\) with apt, .*VastDeck runs apt as WSL2's root, so no password is asked\. The model is told which packs are there\.$/.test(await t.text('tools-how')) &&
        await t.text('btn-tools-install') === 'Install ticked (9)' && await t.page.evaluate(() => document.getElementById('oc-box').hidden), 'says where and how: ' + await t.text('tools-how'));
     // Untick all but two, install: one is complete, one misses a package and stays ticked.
@@ -2411,8 +2502,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // Windows: fewer packs, winget, and the note about WSL2.
     await t.page.selectOption('#sel-term-where', 'windows');
     await t.page.waitForFunction(() => /with winget/.test(document.getElementById('tools-how').textContent));
-    ok(await t.page.locator('#tools-list .tool').count() === 9 && /More reverse engineering tools are offered in WSL2/.test(await t.text('tools-how')) &&
-       await stOf('build') === 'recommended', 'Windows: its own list (9 packs), nothing there yet');
+    ok(await t.page.locator('#tools-list .tool').count() === 11 && /More reverse engineering tools are offered in WSL2/.test(await t.text('tools-how')) &&
+       await stOf('build') === 'recommended', 'Windows: its own list (11 packs), nothing there yet');
     // OpenCode in Windows: installed, then pointed at the Deck's model through the tunnel, with the add-ons ticked.
     for(const id of await ticked()) if(id !== 'opencode') await t.page.click('#tools-list input[data-pack="' + id + '"]');
     await t.page.click('#btn-tools-install'); await done();
@@ -2449,7 +2540,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     t = await open(browser, {os: "macos", term: {versions: {local: "0.19.1"}}, toolsNeed: "Homebrew (brew.sh)"});
     await t.page.click('.tabs button[data-tab="presets"]');
     await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
-    ok(/^Installed in your account with Homebrew/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 12, 'a Mac: Homebrew, twelve packs');
+    ok(/^Installed in your account with Homebrew/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 13, 'a Mac: Homebrew, thirteen packs');
     await t.page.click('#btn-tools-check'); await done();
     o = await toolsOut();
     ok(o[1] === 'The tools are installed with Homebrew, which is not there: it needs Homebrew (brew.sh).', 'no Homebrew: ' + o[1]);
@@ -2458,7 +2549,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     t = await open(browser, {os: "android", term: {versions: {termux: {ubuntu: "0.19.1"}}, termux: {installed: true, distros: ["ubuntu"], allowed: true}}});
     await t.page.click('.tabs button[data-tab="presets"]');
     await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
-    ok(/^Installed in Ubuntu in Termux with apt/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 13, 'the phone: apt in Ubuntu in Termux');
+    ok(/^Installed in Ubuntu in Termux with apt/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 14, 'the phone: apt in Ubuntu in Termux');
     await t.page.click('#btn-tools-rec'); await t.page.click('#btn-tools-install'); await done();
     o = await toolsOut();
     ok(/^Installed: Compilers and build tools, Python, /.test(o[1]) && (await ticked()).length === 0, 'installed there: ' + o[1]);

@@ -628,6 +628,77 @@ try:
        "a bid out of range is refused")
     del ENV["VASTDECK_DOWNLOADS"]
 
+    print("7a. add-ons for the chat: the trim filter, the limit for a tool result, Ghidra's bridge")
+    # A stand-in Open WebUI (functions, admin settings, connectors) that is also a stand-in
+    # ReVa (an MCP server at /mcp/message).
+    OW = {"fn": None, "admin": {"SHOW_ADMIN_DETAILS": True, "WEBUI_URL": "", "TOOL_OUTPUT_MAX_CHARS": 100000, "JWT_EXPIRES_IN": "4w"}, "conns": [{"url": "x", "info": {"id": "other"}}], "log": []}
+    class FakeOW(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def send(self, code, body, headers=None):
+            self.send_response(code); self.send_header("content-type", "application/json")
+            for k, v in (headers or {}).items(): self.send_header(k, v)
+            self.end_headers(); self.wfile.write(json.dumps(body).encode())
+        def body(self):
+            n = int(self.headers.get("content-length") or 0)
+            return json.loads(self.rfile.read(n) or b"null") if n else None
+        def do_GET(self):
+            OW["log"].append("GET " + self.path)
+            if self.headers.get("authorization") != "Bearer admin-tok": return self.send(401, {"detail": "no"})
+            if self.path == "/api/v1/functions/id/vastdeck_trim_tools": return self.send(200, OW["fn"]) if OW["fn"] else self.send(401, {"detail": "not found"})
+            if self.path == "/api/v1/auths/admin/config": return self.send(200, OW["admin"])
+            if self.path == "/api/v1/configs/connectors": return self.send(200, {"TOOL_SERVER_CONNECTIONS": OW["conns"]})
+            self.send(404, {})
+        def do_POST(self):
+            b = self.body(); OW["log"].append("POST " + self.path)
+            if self.path == "/mcp/message":
+                if b.get("method") == "initialize": return self.send(200, {"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "ReVa", "version": "7.3.2"}}}, {"Mcp-Session-Id": "s1"})
+                if b.get("method") == "tools/list": return self.send(200, {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "t%d" % i} for i in range(7)]}})
+                return self.send(202, {})
+            if self.headers.get("authorization") != "Bearer admin-tok": return self.send(401, {"detail": "no"})
+            base = "/api/v1/functions/id/vastdeck_trim_tools"
+            if self.path == "/api/v1/functions/create":
+                OW["fn"] = {"id": b["id"], "name": b["name"], "content": "# upgraded by Open WebUI\n" + b["content"], "is_active": False, "is_global": False, "valves": {}}
+                return self.send(200, OW["fn"])
+            if self.path == base + "/update": OW["fn"]["content"] = b["content"]; return self.send(200, OW["fn"])
+            if self.path == base + "/toggle": OW["fn"]["is_active"] = not OW["fn"]["is_active"]; return self.send(200, OW["fn"])
+            if self.path == base + "/toggle/global": OW["fn"]["is_global"] = not OW["fn"]["is_global"]; return self.send(200, OW["fn"])
+            if self.path == base + "/valves/update": OW["fn"]["valves"] = b; return self.send(200, b)
+            if self.path == "/api/v1/auths/admin/config": OW["admin"] = b; return self.send(200, b)
+            if self.path == "/api/v1/configs/connectors": OW["conns"] = b["TOOL_SERVER_CONNECTIONS"]; return self.send(200, b)
+            self.send(404, {})
+    ow = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeOW); OWP = ow.server_address[1]
+    threading.Thread(target=ow.serve_forever, daemon=True).start()
+    A = {"port": OWP, "token": "admin-tok", "trim": True, "keep": 3, "old": 2000, "limit": 20000}
+    r = call("webui_addons", A)["ok"]
+    ok(r["filter"] == "created" and r["limit"] == 20000 and not r["filterError"] and not r["limitError"], "the filter is created and the limit set: " + json.dumps(r))
+    fn = OW["fn"]
+    ok(fn["is_active"] and fn["is_global"] and fn["valves"] == {"keep_recent": 3, "old_max_chars": 2000} and "class Filter:" in fn["content"], "it is on, for every model, with its numbers")
+    ok(OW["admin"]["TOOL_OUTPUT_MAX_CHARS"] == 20000 and OW["admin"]["JWT_EXPIRES_IN"] == "4w", "the admin settings keep everything else")
+    n = len(OW["log"]); r = call("webui_addons", A)["ok"]
+    ok(r["filter"] == "same" and r["limit"] is None and [l for l in OW["log"][n:] if l.startswith("POST")] == ["POST /api/v1/functions/id/vastdeck_trim_tools/valves/update"],
+       "the same again changes nothing (Open WebUI's rewrite of the source is not a difference): " + json.dumps(OW["log"][n:]))
+    fn["content"] = fn["content"].replace("version: 1.0.0", "version: 0.9.0")
+    ok(call("webui_addons", A)["ok"]["filter"] == "updated" and "version: 1.0.0" in OW["fn"]["content"], "an older filter is brought up to date")
+    r = call("webui_addons", dict(A, trim=False, limit=0))["ok"]
+    ok(r["filter"] == "off" and OW["fn"]["is_active"] is False and OW["admin"]["TOOL_OUTPUT_MAX_CHARS"] == 20000, "off switches it off and leaves the limit")
+    ok(call("webui_addons", dict(A, trim=False, limit=0))["ok"]["filter"] == "absent" or OW["fn"]["is_active"] is False, "off again changes nothing")
+    r = call("webui_addons", dict(A, keep=99))["ok"]
+    ok(r["filterError"] == "The trim settings are out of range." and r["filter"] is None, "numbers out of range are refused")
+    r = call("webui_addons", dict(A, token="kid"))["ok"]
+    ok(r["filterError"] == "Adding a filter needs an admin account in Open WebUI." and r["limitError"] == "The limit for a tool result needs an admin account in Open WebUI.", "not an admin: said for each part")
+    # Ghidra: ReVa answers; the connection is added beside the others and taken out again.
+    r = call("ghidra_check", {"gport": OWP})
+    ok(r.get("ok", {}).get("server") == "ReVa" and r["ok"]["tools"] == 7, "ReVa answers with its tools: " + json.dumps(r))
+    ok(call("ghidra_check", {"gport": 1}).get("err", "").startswith("Nothing answers on port 1 of this device. Open Ghidra with a project"), "no Ghidra: said")
+    r = call("webui_ghidra", {"port": OWP, "token": "admin-tok", "on": True, "gport": 8765})["ok"]
+    ok(r == {"on": True, "changed": True, "tool": "server:mcp:vastdeck-ghidra"} and [c["info"]["id"] for c in OW["conns"]] == ["other", "vastdeck-ghidra"] and
+       OW["conns"][1]["url"] == "http://127.0.0.1:8765/mcp/message" and OW["conns"][1]["auth_type"] == "none", "Ghidra is added beside the other connections")
+    ok(call("webui_ghidra", {"port": OWP, "token": "admin-tok", "on": True, "gport": 8765})["ok"]["changed"] is False, "the same again changes nothing")
+    ok(call("webui_ghidra", {"port": OWP, "token": "admin-tok", "on": True, "gport": OWP}).get("err", "").startswith("Ghidra's port cannot be %d: that is Open WebUI's." % OWP), "Open WebUI's own port is refused")
+    r = call("webui_ghidra", {"port": OWP, "token": "admin-tok", "on": False, "gport": 0})["ok"]
+    ok(r["changed"] is True and [c["info"]["id"] for c in OW["conns"]] == ["other"], "off takes only VastDeck's out")
+    ow.shutdown()
+
     print("7b. the terminal for the chat: Termux runs it in a distribution, the module only asks")
     # A stand-in Termux: its bash, a proot-distro that runs the command with the
     # distribution's root home, and an `am` that runs the script the way Termux's
@@ -672,14 +743,14 @@ try:
     s = call("terminal_status")["ok"]
     ok(s["running"] and "OPEN_TERMINAL_START_DIR='~/work'" in open(os.path.join(W, "server.sh")).read(), "at boot it starts again when chosen, in the folder set")
     # Tools for the terminal: Termux runs apt in the distribution (a stand-in apt-get that
-    # has no ghidra), then the check; the model is told what is there at the next start.
-    script(os.path.join(FAKE, "apt-get"), '#!/bin/bash\nfor a in "$@"; do [ "$a" = ghidra ] && exit 100; done\nexit 0\n')
+    # has no jadx), then the check; the model is told what is there at the next start.
+    script(os.path.join(FAKE, "apt-get"), '#!/bin/bash\nfor a in "$@"; do [ "$a" = jadx ] && exit 100; done\nexit 0\n')
     r = call("terminal_tools", {"action": "list", "ids": []})["ok"]
-    ok(r["manager"] == "apt" and r["place"] == "termux" and len(r["packs"]) == 13 and r["opencode"]["plugins"][0]["on"] is True and not any(p["have"] for p in r["packs"]), "tools: the list, nothing there yet")
+    ok(r["manager"] == "apt" and r["place"] == "termux" and len(r["packs"]) == 14 and r["opencode"]["plugins"][0]["on"] is True and not any(p["have"] for p in r["packs"]), "tools: the list, nothing there yet")
     ok(call("terminal_tools", {"action": "install", "ids": ["nope"]}).get("err") == "There is no tool pack called nope.", "tools: an unknown pack is refused")
-    r = call("terminal_tools", {"action": "install", "ids": ["cli", "ghidra"]})
+    r = call("terminal_tools", {"action": "install", "ids": ["cli", "re-android"]})
     have = {p["id"]: p["have"] for p in r.get("ok", {}).get("packs", [])}
-    ok(r.get("ok", {}).get("missing") == ["ghidra"] and have.get("cli") is True and have.get("ghidra") is False and r["ok"]["restarted"] is True, "tools: installed in the distribution, what failed is told: " + json.dumps(r)[:300])
+    ok(r.get("ok", {}).get("missing") == ["jadx"] and have.get("cli") is True and have.get("re-android") is False and r["ok"]["restarted"] is True, "tools: installed in the distribution, what failed is told: " + json.dumps(r)[:300])
     ins = open(os.path.join(W, "tools-in.sh")).read()
     ok("inst cli curl wget" in ins and "</dev/null" in ins and "--force-confold" in ins, "tools: apt is not left waiting for an answer")
     ok("OPEN_TERMINAL_EXECUTE_DESCRIPTION='Installed here and ready to use" in open(os.path.join(W, "server.sh")).read() and call("terminal_status")["ok"]["running"],

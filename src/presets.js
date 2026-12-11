@@ -26,6 +26,7 @@ const GH_SETS = [["context", "Who you are"], ["repos", "Repositories"], ["issues
                  ["actions", "Actions (CI runs)"], ["code_security", "Code security"], ["discussions", "Discussions"], ["gists", "Gists"],
                  ["notifications", "Notifications"], ["orgs", "Organizations"], ["users", "Users"], ["projects", "Projects"]];
 const GH_TOOL = "server:mcp:vastdeck-github";
+const GHIDRA_TOOL = "server:mcp:vastdeck-ghidra";
 // A presets file is read here and saved by the program; the Android module's page
 // hands it over as one argument, so it stays small (as PRESETS_MAX in basics.rs).
 const PS_MAX_FILE = 64 * 1024;
@@ -278,9 +279,19 @@ function psFillValues(ctx){
           build: p.build || (p.s === "vllm" ? String(p.prec).toUpperCase() : "GGUF"),
           gpu: p.n + "× " + p.g.name, vram: p.vram > 0 ? p.vram + " GB" : "unknown", context: kOf(ctx) + " tokens", date: "{{CURRENT_DATE}}"};
 }
+// {tools}: how to use each tool pack that is installed where the terminal runs (the
+// catalog's toolGuides, in the order of the packs), for the reverse engineering prompt.
+// Ghidra's bridge is named only when the chat gets it (Add-ons).
+function psToolsText(){
+  const guides = CAT.toolGuides || {}, packs = toolsSt && Array.isArray(toolsSt.packs) ? toolsSt.packs : [];
+  const have = packs.filter(p => p.have && guides[p.id] && (p.id !== "ghidra-mcp" || adGet().ghidra));
+  if(!have.length) return guides.none || "No tool packs are installed yet.";
+  const where = toolsSt.place === "windows" ? guides.windows : guides.unix;
+  return (where ? where + "\n\n" : "") + have.map(p => "### " + p.name + "\n" + guides[p.id]).join("\n\n");
+}
 function psFill(text, ctx){
   const v = psFillValues(ctx);
-  return String(text || "").replace(/\{(model|kind|build|gpu|vram|context|date)\}/g, (_, k) => v[k]);
+  return String(text || "").replace(/\{(model|kind|build|gpu|vram|context|date)\}/g, (_, k) => v[k]).replace(/\{tools\}/g, () => psToolsText());
 }
 // The prompt a chat preset uses for the Deck's model: its own for uncensored models
 // when it names one.
@@ -774,6 +785,31 @@ async function psApply(){
       termLoad();
     }
 
+    // Add-ons (addons.rs, admins only): the trim filter and the limit for one tool result,
+    // and Ghidra's bridge. ghidraOn: whether the chat model gets Ghidra (null: as it is).
+    const ad = adGet();
+    let ghidraOn = null;
+    if(!admin) say("Add-ons skipped: they need an admin account.", "dim");
+    else{
+      await step("Add-ons", async () => {
+        const r = await inv("webui_addons", {port, token: tok, trim: !!ad.trim, keep: ad.keep, old: ad.old, limit: ad.limit});
+        if(r.filterError) throw r.filterError;
+        if(ad.trim) say("Trim old tool output " + (r.filter === "created" ? "added" : r.filter === "updated" ? "updated" : "on") + ": the " + ad.keep + " newest tool result" + (ad.keep === 1 ? "" : "s") +
+                        " stay whole, older ones are cut to " + ad.old.toLocaleString("en-US") + " characters.", "good");
+        else say(r.filter === "off" ? "Trim old tool output off: VastDeck's filter was switched off." : "Trim old tool output off.", "dim");
+        if(r.limitError) throw r.limitError;
+        if(r.limit) say("One tool result is cut at " + r.limit.toLocaleString("en-US") + " characters now.", "good");
+      });
+      await step("Ghidra", async () => {
+        const r = await inv("webui_ghidra", {port, token: tok, on: !!ad.ghidra, gport: ad.gport});
+        ghidraOn = !!ad.ghidra;
+        if(ad.ghidra) say("Ghidra added: the chat reaches ReVa on port " + ad.gport + " while Ghidra is open with a project.", "good");
+        else if(r.changed) say("Ghidra off: the one VastDeck added was taken out.", "dim");
+      });
+    }
+    // The tool packs installed, for a prompt that names them ({tools}).
+    if(inApp && !toolsBusy){ try{ toolsSt = await inv("terminal_tools", {action: "list", ids: []}); }catch(e){} }
+
     // 4. The chat model: VastDeck's own model entry, based on the model the Deck loads.
     const c = psUsed("chat"), pu = psPromptFor(c), pr = pu.p, want = plan.id;
     await step("Chat model", async () => {
@@ -796,8 +832,9 @@ async function psApply(){
       const there = ex.status === 200 && ex.body && ex.body.id === id;
       // Its tools: the ones added by hand in Open WebUI stay; GitHub's only when set
       // just now (Open WebUI refuses a model whose tool server is gone).
-      const om = there && ex.body.meta || {}, tools = (Array.isArray(om.toolIds) ? om.toolIds : []).filter(x => x !== GH_TOOL);
+      const om = there && ex.body.meta || {}, tools = (Array.isArray(om.toolIds) ? om.toolIds : []).filter(x => x !== GH_TOOL && (ghidraOn === null || x !== GHIDRA_TOOL));
       if(ghOn) tools.push(GH_TOOL);
+      if(ghidraOn) tools.push(GHIDRA_TOOL);
       let r;
       if(there){
         // Keep what was changed by hand in Open WebUI; replace what the preset sets.
@@ -813,7 +850,7 @@ async function psApply(){
       }
       if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")" + (!admin && [401, 403].includes(r.status) ? ". Adding models may need an admin account" : "");
       say("Chat model “" + shown + "” " + (there ? "updated" : "created") + ": " + base + ", " + kOf(form.params.num_ctx) + " context, prompt “" + pr.name + "”" +
-          (pu.unc ? " (the model is uncensored)" : "") + ", filled in for " + plan.n + "× " + plan.g.name + (ghOn ? ", with GitHub's tools" : "") + ".", "good");
+          (pu.unc ? " (the model is uncensored)" : "") + ", filled in for " + plan.n + "× " + plan.g.name + (ghOn ? ", with GitHub's tools" : "") + (ghidraOn ? ", with Ghidra" : "") + ".", "good");
     });
     // 5. Context compaction for the whole chat (admins only), from the program: the chat
     // settings hold other things, keys among them, that never come to the page.
@@ -1037,6 +1074,40 @@ function termRender(){
   $("btn-term-start").hidden = !s || s.running || !s.version;
   $("btn-term-stop").hidden = !s || !s.running;
 }
+// ---------------------------------------------------------------- add-ons for the chat
+// Kept on this device (vd.addons): the trim filter with its numbers, Open WebUI's limit
+// for one tool result, and Ghidra's bridge with ReVa's port. Apply sets them (addons.rs).
+const AD_DEF = {trim: true, keep: 2, old: 1500, limit: 20000, ghidra: false, gport: 8080};
+function adGet(){ const a = store.get("vd.addons", {}); return Object.assign({}, AD_DEF, a && typeof a === "object" ? a : {}); }
+function adNote(text, warn){ const n = $("ad-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
+function adRender(){
+  const a = adGet();
+  $("opt-ad-trim").checked = !!a.trim; $("opt-ad-ghidra").checked = !!a.ghidra;
+  $("sel-ad-keep").value = String(a.keep); $("sel-ad-old").value = String(a.old); $("sel-ad-limit").value = String(a.limit);
+  $("sel-ad-keep").disabled = $("sel-ad-old").disabled = !a.trim;
+  $("in-ad-gport").value = String(a.gport);
+  $("ad-limit-how").textContent = a.limit > 0 ? "A tool result longer than " + a.limit.toLocaleString("en-US") + " characters (about " + kOf(Math.round(a.limit / 4)) +
+    " tokens) is cut by Open WebUI itself, which saves the whole result as a file for the model to read in parts. As it comes, Open WebUI allows 100,000." :
+    "Open WebUI's own limit for one tool result is left as it is (100,000 characters as it comes).";
+  $("btn-ad-gcheck").disabled = !inApp;
+}
+function adSave(){
+  const gp = parseInt($("in-ad-gport").value, 10);
+  store.set("vd.addons", {trim: $("opt-ad-trim").checked, keep: parseInt($("sel-ad-keep").value, 10) || 2, old: parseInt($("sel-ad-old").value, 10) || 1500,
+    limit: parseInt($("sel-ad-limit").value, 10) || 0, ghidra: $("opt-ad-ghidra").checked, gport: gp >= 1 && gp <= 65535 ? gp : 8080});
+  adRender();
+}
+async function adCheck(){
+  if(!inApp) return;
+  adSave(); const a = adGet(), b = $("btn-ad-gcheck");
+  b.disabled = true; adNote("Asking Ghidra on port " + a.gport + "…");
+  try{
+    const r = await inv("ghidra_check", {gport: a.gport});
+    adNote("ReVa answers in Ghidra on port " + a.gport + (r.tools != null ? " with " + r.tools + " tools" : "") + ". Tick the box and apply presets to give them to the chat.");
+  }catch(e){ adNote(msg(e), true); }
+  finally{ b.disabled = false; }
+}
+
 // Tools for programming and reverse engineering, installed where the terminal runs.
 let toolsSt = null, toolsTicked = null, toolsBusy = false;
 const TOOLS_WITH = {apt: "apt", Homebrew: "Homebrew", winget: "winget"};
@@ -1109,10 +1180,12 @@ async function ocApply(){
       r.config === "unreadable" ? "Your opencode.json could not be read (it may have comments), so VastDeck left it alone." :
       "You have an opencode.json already, and adding to it needs python3 there: install the Python pack, then press again.";
     const ok = r.config === "new" || r.config === "merged";
-    const reach = !ok || r.reach ? "" : r.place === "wsl" ?
-      " From WSL2 the model did not answer: WSL2 has its own network and cannot reach the tunnel on Windows' 127.0.0.1. For now, run OpenCode in Windows (Runs in: Windows)." :
+    // WSL2 has its own network: VastDeck listens on Windows' address there and passes it on.
+    const via = ok && r.bridge ? " WSL2 reaches the model at " + r.host + ":" + r.port + ", which VastDeck passes on to the tunnel while it is open." : "";
+    const reach = !ok || r.reach ? "" : r.bridge ?
+      " The model does not answer there yet: open the tunnel on the Deck. If it still does not, Windows' firewall may be in the way (allow the rule VastDeck-WSL when asked)." :
       " The model does not answer on port " + r.port + " yet: open the tunnel on the Deck and it will.";
-    ocNote(done + reach, !ok || !!reach);
+    ocNote(done + via + reach, !ok || !!reach);
   }catch(e){ ocNote(msg(e), true); }
   finally{ toolsBusy = false; toolsRender(); }
 }
@@ -1249,6 +1322,9 @@ function psInit(){
   $("btn-tools-install").onclick = () => toolsRun(true);
   $("btn-tools-check").onclick = () => toolsRun(false);
   $("btn-oc-apply").onclick = ocApply;
+  ["opt-ad-trim", "opt-ad-ghidra", "sel-ad-keep", "sel-ad-old", "sel-ad-limit", "in-ad-gport"].forEach(i => $(i).addEventListener("change", () => { adSave(); adNote(""); }));
+  $("btn-ad-gcheck").onclick = adCheck;
+  adRender();
   $("btn-tools-rec").onclick = () => { if(toolsSt){ toolsTicked.ids = toolsSt.packs.filter(p => p.rec && !p.have).map(p => p.id); toolsRender(); } };
   ["sel-term-where", "in-term-dir", "chk-term-chat", "chk-term-auto"].forEach(id => $(id).addEventListener("change", termSave));
   $("in-term-dir").addEventListener("keydown", e => { if(e.key === "Enter") $("in-term-dir").blur(); });

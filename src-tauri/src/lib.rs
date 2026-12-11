@@ -21,9 +21,12 @@ mod cloudflared;
 mod desktop;
 #[cfg(feature = "desktop")]
 mod drawing;
+mod addons;
 mod devtools;
 #[cfg(feature = "desktop")]
 mod terminal;
+#[cfg(feature = "desktop")]
+mod wslbridge;
 mod terminal_core;
 #[cfg(feature = "cli")]
 mod termux;

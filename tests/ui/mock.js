@@ -295,6 +295,36 @@
                            installs: st.ghInstalls === undefined ? [{account: "octo-me", all: false, count: 2, repos: ["octo-me/one", "octo-me/two"]}] : st.ghInstalls};
       return Object.assign({login: "octo-me", name: "Octo Me", kind: ghKind(t), expires: "2027-03-01 00:00:00 UTC", scopes: [], writes: [], mcp}, st.ghCheck || {});
     },
+    // Add-ons (addons.rs): st.ow.addons = {filter: {on, keep, old, version}, limit}; st.ow.tools holds
+    // the connections. st.adFail makes the filter fail; st.reva = {tools} is a Ghidra with ReVa.
+    webui_addons: a => {
+      const g = owCall({port: a.port, method: "GET", path: "/api/v1/configs/connectors", token: a.token});
+      if(g.status === 401 || g.status === 403) throw "Adding a filter needs an admin account in Open WebUI.";
+      const ad = (st.ow.addons = st.ow.addons || {limit: 100000}), had = ad.filter;
+      let filter = null, filterError = null;
+      if(st.adFail) filterError = "Open WebUI refused the filter (400: boom).";
+      else if(a.trim){ filter = !had ? "created" : !had.on ? "on" : "same"; ad.filter = {on: true, keep: a.keep, old: a.old}; }
+      else{ filter = had && had.on ? "off" : "absent"; if(had) had.on = false; }
+      const changed = a.limit > 0 && ad.limit !== a.limit; if(changed) ad.limit = a.limit;
+      return {filter, filterError, limit: changed ? a.limit : null, limitError: null};
+    },
+    webui_ghidra: a => {
+      if(a.on && a.gport === a.port) throw "Ghidra's port cannot be " + a.port + ": that is Open WebUI's. In Ghidra, set ReVa's Server Port to another one (Edit > Tool Options > ReVa Server Options) and type it here.";
+      const path = "/api/v1/configs/connectors", g = owCall({port: a.port, method: "GET", path, token: a.token});
+      if(g.status === 401 || g.status === 403) throw "Adding Ghidra needs an admin account in Open WebUI.";
+      const all = g.body.TOOL_SERVER_CONNECTIONS, list = all.filter(c => (c.info || {}).id !== "vastdeck-ghidra"), tool = "server:mcp:vastdeck-ghidra";
+      const url = "http://127.0.0.1:" + a.gport + "/mcp/message";
+      if(!a.on && list.length === all.length) return {on: false, changed: false, tool};
+      if(a.on && all.some(c => (c.info || {}).id === "vastdeck-ghidra" && c.url === url)) return {on: true, changed: false, tool};
+      if(a.on) list.push({url, path: "", type: "mcp", auth_type: "none", key: "", headers: null, config: {enable: true}, info: {id: "vastdeck-ghidra", name: "Ghidra", description: "Set by VastDeck."}});
+      owCall({port: a.port, method: "POST", path, token: a.token, body: {TOOL_SERVER_CONNECTIONS: list}});
+      return {on: !!a.on, changed: true, tool};
+    },
+    ghidra_check: a => new Promise((res, rej) => realST(() => {
+      if(st.reva && (st.reva.port || 8080) === a.gport) return res({ok: true, server: "ReVa", version: "7.3.2", tools: st.reva.tools});
+      if(a.gport === 3000) return rej("Port 3000 answers, but not as ReVa does (404). Another program may use that port (Open WebUI often uses 8080): set ReVa's Server Port in Ghidra to a free one and type it here.");
+      rej("Nothing answers on port " + a.gport + " of this device. Open Ghidra with a project, switch the ReVa plugins on (File > Configure, in the project window and in the Code Browser), and check ReVa's Server Port.");
+    }, 20)),
     webui_github: a => {
       const kept = st.gh || {}, relay = !st.relayOff, has = !!(kept.signin || kept.token);
       if(a.on && !has) throw "Sign in to GitHub or paste a token first (Keys for the chat, in Presets).";
@@ -352,8 +382,9 @@
                    ["opencode", "OpenCode", "agent", 1, 0, "the open-source coding agent for the terminal", ["opencode"]],
                    ["re-core", "Disassemble and debug", "re", 1, 0, "radare2, binutils, gdb", ["radare2"]], ["re-firmware", "Firmware and packers", "re", 1, 0, "binwalk and UPX", ["binwalk"]],
                    ["re-android", "Android apps", "re", 1, 0, "apktool, jadx and adb", ["apktool", "jadx"]], ["re-python", "Python reversing libraries", "re", 1, 0, "capstone, pwntools and more", ["pwntools"]],
-                   ["ghidra", "Ghidra", "re", 0, 1, "the NSA's reverse engineering suite", ["ghidra"]]]
-        .filter(p => mgr === "winget" ? !["re-core", "re-firmware", "re-android", "ghidra"].includes(p[0]) : mgr === "Homebrew" ? p[0] !== "java" : true);
+                   ["ghidra", "Ghidra", "re", 0, 1, "the NSA's reverse engineering suite", ["ghidra"]],
+                   ["ghidra-mcp", "Ghidra bridge (ReVa)", "re", 0, 0, "the ReVa extension for Ghidra", ["ghidra-mcp"]]]
+        .filter(p => mgr === "winget" ? !["re-core", "re-firmware", "re-android"].includes(p[0]) : mgr === "Homebrew" ? p[0] !== "java" : true);
       const tl = (st.tools = st.tools || {}), have = (tl[s.place] = tl[s.place] || {});
       const ocs = (st.opencode = st.opencode || {});
       const listed = () => ({packs: all.map(p => ({id: p[0], name: p[1], group: p[2], rec: !!p[3], big: !!p[4], about: p[5], have: !!have[p[0]]})), manager: mgr, place: s.place,
@@ -373,13 +404,15 @@
     }, 30)),
     terminal_stop: () => { delete tm().running; return termStatus(); },
     // OpenCode's config (devtools.rs): st.opencode = {plugins, model: {<place>: id}, calls}.
-    // st.ocConfig answers another outcome than "new"; st.ocReach: the model answers (never from WSL2).
+    // st.ocConfig answers another outcome than "new"; st.ocReach: the model answers.
     terminal_opencode: a => new Promise((res, rej) => realST(() => {
       const s = termStatus(), o = (st.opencode = st.opencode || {}), how = st.ocConfig || (o.calls ? "merged" : "new");
       if(!/^[A-Za-z0-9._:\/@-]{1,200}$/.test(a.model || "")) return rej("Choose a model on the Deck first.");
       o.calls = (o.calls || []).concat([a]); o.plugins = a.plugins.slice();
       if(how === "new" || how === "merged") o.model = Object.assign({}, o.model, {[s.place]: a.model});
-      res({config: how, reach: !!st.ocReach && s.place !== "wsl", place: s.place, model: a.model, port: a.port});
+      // WSL2: VastDeck listens on Windows' address there (st.wslShared: a mirrored network, 127.0.0.1 works).
+      const host = s.place === "wsl" && !st.wslShared ? "172.25.208.1" : "127.0.0.1";
+      res({config: how, reach: !!st.ocReach, place: s.place, model: a.model, port: a.port, host, bridge: host !== "127.0.0.1"});
     }, 20)),
     webui_terminal: a => {
       const t = tm(), place = termStatus().place;

@@ -100,9 +100,136 @@ pub(crate) const PACKS: &[Pack] = &[
         apt: &["python3", "python3-venv"], brew: &["python"], cask: NONE, winget: NONE,
         pip: &["capstone", "keystone-engine", "unicorn", "pwntools", "lief", "pefile", "frida-tools"], check: &["@venv"], wcheck: &["@venv"] },
     Pack { id: "ghidra", name: "Ghidra", group: "re", rec: false, big: true,
-        about: "the NSA's reverse engineering suite, with its headless mode (a large download)",
-        apt: &["ghidra"], brew: NONE, cask: &["ghidra"], winget: NONE, pip: NONE, check: &["ghidra"], wcheck: NONE },
+        about: "the NSA's reverse engineering suite, with its headless mode and a JDK (a large download, from Ghidra's GitHub releases)",
+        apt: &["unzip", "curl", "ca-certificates"], brew: NONE, cask: &["ghidra"], winget: NONE, pip: NONE, check: &["@ghidra"], wcheck: &["@ghidra"] },
+    Pack { id: "ghidra-mcp", name: "Ghidra bridge (ReVa)", group: "re", rec: false, big: false,
+        about: "the ReVa extension for Ghidra: lets the chat's model work in your open Ghidra window (needs the Ghidra pack)",
+        apt: &["unzip", "curl", "ca-certificates"], brew: NONE, cask: NONE, winget: NONE, pip: NONE, check: &["@reva"], wcheck: &["@reva"] },
 ];
+
+/// Shell: `ghidra_home` prints the folder of the Ghidra in use: the one VastDeck
+/// downloaded (~/.vastdeck/ghidra/current), else the one behind a ghidra or ghidraRun
+/// command, else the usual places of a package.
+const GH_FN: &str = r#"GH="$HOME/.vastdeck/ghidra"
+ghidra_home() {
+  if [ -x "$GH/current/ghidraRun" ]; then echo "$GH/current"; return 0; fi
+  for c in ghidraRun ghidra; do
+    p=$(command -v "$c" 2>/dev/null) || continue
+    d=$(dirname "$(readlink -f "$p" 2>/dev/null || echo "$p")")
+    if [ -f "$d/Ghidra/application.properties" ]; then echo "$d"; return 0; fi
+  done
+  for d in /usr/share/ghidra /opt/ghidra /usr/lib/ghidra; do
+    if [ -f "$d/Ghidra/application.properties" ]; then echo "$d"; return 0; fi
+  done
+  return 1
+}
+"#;
+
+/// Shell, as root (apt): a JDK for Ghidra. The newest Ghidra needs Java 25, the ones
+/// before it Java 21, so 25 is tried first.
+const GH_JDK: &str = r#"if ! command -v java >/dev/null 2>&1; then
+  $S apt-get $O install -y openjdk-25-jdk </dev/null >/dev/null 2>&1 || $S apt-get $O install -y openjdk-21-jdk </dev/null >/dev/null 2>&1 || echo 'VD_MISSING=openjdk-21-jdk'
+fi
+"#;
+
+/// Shell, as the person's own user: Ghidra from its GitHub releases into
+/// ~/.vastdeck/ghidra, when no Ghidra is there: the newest release the Java on this
+/// system can run (12.2 and later need Java 25, earlier ones 21), with `ghidra` and
+/// `analyzeHeadless` commands in ~/.local/bin.
+const GH_GET: &str = r#"echo '== ghidra =='
+if ghidra_home >/dev/null; then echo 'VD_OK=ghidra'; else
+  J=$(java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1); J=${J:-0}
+  U=$(curl -fsSL -m 60 'https://api.github.com/repos/NationalSecurityAgency/ghidra/releases?per_page=20' 2>/dev/null | grep -o 'https://[^"]*/ghidra_[0-9.]*_PUBLIC_[0-9]*\.zip' | while read -r u; do
+    v=${u##*/ghidra_}; v=${v%%_PUBLIC*}; maj=${v%%.*}; r=${v#*.}; min=${r%%.*}
+    need=21; if [ "$maj" -gt 12 ] || { [ "$maj" -eq 12 ] && [ "$min" -ge 2 ]; }; then need=25; fi
+    if [ "$J" -ge "$need" ]; then echo "$u"; break; fi
+  done)
+  if [ "$J" -lt 21 ]; then echo 'VD_MISSING=ghidra (it needs a JDK 21 or newer, which could not be installed)'
+  elif [ -z "$U" ]; then echo 'VD_MISSING=ghidra (no release was found: GitHub did not answer)'
+  else
+    mkdir -p "$GH" && curl -fL --retry 2 -o "$GH/dl.zip" "$U" </dev/null >/dev/null 2>&1 && unzip -q -o "$GH/dl.zip" -d "$GH" >/dev/null 2>&1
+    rm -f "$GH/dl.zip"
+    D=$(ls -d "$GH"/ghidra_*_PUBLIC 2>/dev/null | sort -V | tail -1)
+    if [ -n "$D" ] && [ -f "$D/ghidraRun" ]; then
+      chmod +x "$D/ghidraRun" "$D/support/analyzeHeadless" 2>/dev/null
+      ln -sfn "$D" "$GH/current"; mkdir -p "$HOME/.local/bin"
+      printf '#!/bin/sh\nexec "%s/current/ghidraRun" "$@"\n' "$GH" > "$HOME/.local/bin/ghidra"
+      printf '#!/bin/sh\nexec "%s/current/support/analyzeHeadless" "$@"\n' "$GH" > "$HOME/.local/bin/analyzeHeadless"
+      chmod +x "$HOME/.local/bin/ghidra" "$HOME/.local/bin/analyzeHeadless"
+      echo 'VD_OK=ghidra'
+    else echo 'VD_MISSING=ghidra (the download did not finish)'; fi
+  fi
+fi
+"#;
+
+/// Shell, as the person's own user: the ReVa extension, built for exactly the Ghidra
+/// found, from ReVa's GitHub releases into that Ghidra's Extensions folder.
+const REVA_GET: &str = r#"echo '== ghidra-mcp =='
+G=$(ghidra_home) || G=
+if [ -z "$G" ]; then echo 'VD_MISSING=ghidra-mcp (install the Ghidra pack first)'
+elif [ ! -w "$G/Ghidra/Extensions" ]; then echo "VD_MISSING=ghidra-mcp (you cannot write in $G: install ReVa from Ghidra itself, File > Install Extensions)"
+else
+  V=$(sed -n 's/^application.version=//p' "$G/Ghidra/application.properties" | tr -d '\r' | head -1)
+  U=$(curl -fsSL -m 60 'https://api.github.com/repos/cyberkaida/reverse-engineering-assistant/releases?per_page=10' 2>/dev/null | grep -o 'https://[^"]*/ghidra_'"$V"'_PUBLIC_[^"/]*\.zip' | head -1)
+  if [ -z "$U" ]; then echo "VD_MISSING=ghidra-mcp (ReVa has no build for Ghidra $V, or GitHub did not answer)"
+  else
+    Z="$G/Ghidra/Extensions/vastdeck-reva.zip"
+    if curl -fL --retry 2 -o "$Z" "$U" </dev/null >/dev/null 2>&1 && unzip -q -o "$Z" -d "$G/Ghidra/Extensions" >/dev/null 2>&1 && [ -d "$G/Ghidra/Extensions/ReVa" ]; then echo 'VD_OK=ghidra-mcp'
+    else echo 'VD_MISSING=ghidra-mcp (the download did not finish)'; fi
+    rm -f "$Z"
+  fi
+fi
+"#;
+
+/// PowerShell: the same for Windows. Ghidra goes into the user's .vastdeck\ghidra, with
+/// a JDK from winget (Temurin 25, else 21).
+const GH_WIN: &str = r#"function GhidraHome { Get-ChildItem (Join-Path $HOME '.vastdeck\ghidra') -Directory -Filter 'ghidra_*_PUBLIC' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { $_.FullName } }
+function JavaMajor { try { $l = (cmd /c "java -version 2>&1" | Select-Object -First 1); if ("$l" -match '"(\d+)') { return [int]$Matches[1] } } catch {}; return 0 }
+$ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+"#;
+const GH_WIN_GET: &str = r#"Write-Output '== ghidra =='
+if (GhidraHome) { Write-Output 'VD_OK=ghidra' } else {
+  if ((JavaMajor) -lt 21) {
+    foreach ($i in @('EclipseAdoptium.Temurin.25.JDK', 'EclipseAdoptium.Temurin.21.JDK')) {
+      cmd /c "winget install -e --id $i --accept-package-agreements --accept-source-agreements --silent 2>&1" | Out-Null
+      Refresh
+      if ((JavaMajor) -ge 21) { break }
+    }
+  }
+  $j = JavaMajor; $u = $null
+  try { $rels = Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/NationalSecurityAgency/ghidra/releases?per_page=20' -Headers @{ 'User-Agent' = 'VastDeck' } } catch { $rels = @() }
+  foreach ($r in $rels) { foreach ($a in $r.assets) {
+    if (-not $u -and $a.name -match '^ghidra_(\d+)\.(\d+)[0-9.]*_PUBLIC_\d+\.zip$') {
+      $need = 21; if ([int]$Matches[1] -gt 12 -or ([int]$Matches[1] -eq 12 -and [int]$Matches[2] -ge 2)) { $need = 25 }
+      if ($j -ge $need) { $u = $a.browser_download_url }
+    } } }
+  if ($j -lt 21) { Write-Output 'VD_MISSING=ghidra (it needs a JDK 21 or newer, which could not be installed)' }
+  elseif (-not $u) { Write-Output 'VD_MISSING=ghidra (no release was found: GitHub did not answer)' }
+  else {
+    $d = Join-Path $HOME '.vastdeck\ghidra'; New-Item -ItemType Directory -Force $d | Out-Null; $z = Join-Path $d 'dl.zip'
+    try { Invoke-WebRequest -UseBasicParsing $u -OutFile $z; cmd /c "tar -xf `"$z`" -C `"$d`" 2>&1" | Out-Null } catch {}
+    Remove-Item $z -ErrorAction SilentlyContinue
+    if (GhidraHome) { Write-Output 'VD_OK=ghidra' } else { Write-Output 'VD_MISSING=ghidra (the download did not finish)' }
+  }
+}
+"#;
+const REVA_WIN_GET: &str = r#"Write-Output '== ghidra-mcp =='
+$g = GhidraHome
+if (-not $g) { Write-Output 'VD_MISSING=ghidra-mcp (install the Ghidra pack first)' } else {
+  $v = ''; foreach ($l in Get-Content (Join-Path $g 'Ghidra\application.properties')) { if ($l -match '^application\.version=(.+)$') { $v = $Matches[1].Trim() } }
+  $u = $null
+  try { $rels = Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/cyberkaida/reverse-engineering-assistant/releases?per_page=10' -Headers @{ 'User-Agent' = 'VastDeck' } } catch { $rels = @() }
+  foreach ($r in $rels) { foreach ($a in $r.assets) { if (-not $u -and $a.name.StartsWith("ghidra_${v}_PUBLIC_") -and $a.name.EndsWith('.zip')) { $u = $a.browser_download_url } } }
+  if (-not $u) { Write-Output "VD_MISSING=ghidra-mcp (ReVa has no build for Ghidra $v, or GitHub did not answer)" }
+  else {
+    $e = Join-Path $g 'Ghidra\Extensions'; $z = Join-Path $e 'vastdeck-reva.zip'
+    try { Invoke-WebRequest -UseBasicParsing $u -OutFile $z; cmd /c "tar -xf `"$z`" -C `"$e`" 2>&1" | Out-Null } catch {}
+    Remove-Item $z -ErrorAction SilentlyContinue
+    if (Test-Path (Join-Path $e 'ReVa')) { Write-Output 'VD_OK=ghidra-mcp' } else { Write-Output 'VD_MISSING=ghidra-mcp (the download did not finish)' }
+  }
+}
+"#;
 
 /// The Python environment of the reversing libraries, under the home of the user.
 pub(crate) const VENV: &str = "$HOME/.vastdeck/re-venv";
@@ -117,7 +244,7 @@ fn packages(p: &Pack, k: Kind) -> &'static [&'static str] {
 
 /// Whether the pack has anything to install with this package manager.
 fn offered(p: &Pack, k: Kind) -> bool {
-    !packages(p, k).is_empty() || (k == Kind::Brew && !p.cask.is_empty()) || !p.pip.is_empty() && k != Kind::Winget || p.id == "opencode"
+    !packages(p, k).is_empty() || (k == Kind::Brew && !p.cask.is_empty()) || !p.pip.is_empty() && k != Kind::Winget || matches!(p.id, "opencode" | "ghidra" | "ghidra-mcp")
 }
 
 /// What the page lists for a package manager: each pack, and whether it was there at the
@@ -182,6 +309,9 @@ pub(crate) fn system_script(k: Kind, ids: &[String]) -> Result<String, String> {
             );
             for p in packs.iter().filter(|p| !p.apt.is_empty()) {
                 s.push_str(&format!("inst {} {}\n", p.id, p.apt.join(" ")));
+                if p.id == "ghidra" {
+                    s.push_str(GH_JDK);
+                }
             }
         }
         Kind::Brew => {
@@ -214,9 +344,20 @@ pub(crate) fn system_script(k: Kind, ids: &[String]) -> Result<String, String> {
 
 /// The part that stays with the person's own user: the reversing libraries in a Python
 /// environment of their own (not the system's Python, which refuses packages).
-pub(crate) fn user_script(ids: &[String]) -> Result<String, String> {
+pub(crate) fn user_script(k: Kind, ids: &[String]) -> Result<String, String> {
     let packs = select(ids)?;
     let mut s = String::new();
+    let (ghidra, reva) = (packs.iter().any(|p| p.id == "ghidra"), packs.iter().any(|p| p.id == "ghidra-mcp"));
+    if ghidra || reva {
+        s.push_str(GH_FN);
+    }
+    // On a Mac, Homebrew's cask brings Ghidra and its JDK.
+    if ghidra && k == Kind::Apt {
+        s.push_str(GH_GET);
+    }
+    if reva {
+        s.push_str(REVA_GET);
+    }
     if let Some(p) = packs.iter().find(|p| p.id == "re-python") {
         let all = p.pip.join(" ");
         s.push_str(&format!(
@@ -247,9 +388,14 @@ pub(crate) fn user_script(ids: &[String]) -> Result<String, String> {
 
 /// Says which packs are there: a `VD_HAVE=<pack>` line for each one whose programs are all found.
 pub(crate) fn check_script() -> String {
-    let mut s = String::from("export PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$PATH\"\n");
+    let mut s = String::from("export PATH=\"$HOME/.opencode/bin:$HOME/.local/bin:$PATH\"\n") + GH_FN;
     for p in PACKS {
-        let t: Vec<String> = p.check.iter().map(|c| if *c == "@venv" { format!("[ -x \"{VENV}/bin/python\" ]") } else { format!("command -v {} >/dev/null 2>&1", c.trim_start_matches('@')) }).collect();
+        let t: Vec<String> = p.check.iter().map(|c| match *c {
+            "@venv" => format!("[ -x \"{VENV}/bin/python\" ]"),
+            "@ghidra" => "ghidra_home >/dev/null".to_string(),
+            "@reva" => "G=$(ghidra_home) && [ -d \"$G/Ghidra/Extensions/ReVa\" ]".to_string(),
+            c => format!("command -v {} >/dev/null 2>&1", c.trim_start_matches('@')),
+        }).collect();
         s.push_str(&format!("if {}; then echo VD_HAVE={}; fi\n", t.join(" && "), p.id));
     }
     s
@@ -259,7 +405,7 @@ pub(crate) fn check_script() -> String {
 /// the Python environment, then the check. In WSL2 the first part runs as root, so
 /// these are asked for one by one.
 pub(crate) fn unix_script(k: Kind, ids: &[String]) -> Result<String, String> {
-    Ok(system_script(k, ids)? + &user_script(ids)? + &check_script())
+    Ok(system_script(k, ids)? + &user_script(k, ids)? + &check_script())
 }
 
 /// For Windows: winget for each package (already installed counts as done), then the
@@ -288,6 +434,13 @@ pub(crate) fn windows_script(ids: &[String]) -> Result<String, String> {
         }
     }
     s.push_str("Refresh\n");
+    s.push_str(GH_WIN);
+    if packs.iter().any(|p| p.id == "ghidra") {
+        s.push_str(GH_WIN_GET);
+    }
+    if packs.iter().any(|p| p.id == "ghidra-mcp") {
+        s.push_str(REVA_WIN_GET);
+    }
     if let Some(p) = packs.iter().find(|p| p.id == "re-python") {
         let all = p.pip.join(" ");
         s.push_str(&format!(
@@ -319,7 +472,12 @@ pub(crate) fn windows_script(ids: &[String]) -> Result<String, String> {
     for p in PACKS {
         let c: Vec<String> = if p.wcheck.is_empty() { p.check.to_vec() } else { p.wcheck.to_vec() }
             .iter()
-            .map(|c| if *c == "@venv" { "(Test-Path (Join-Path $HOME '.vastdeck\\re-venv\\Scripts\\python.exe'))".to_string() } else { format!("[bool](Get-Command {c} -ErrorAction SilentlyContinue)") })
+            .map(|c| match *c {
+                "@venv" => "(Test-Path (Join-Path $HOME '.vastdeck\\re-venv\\Scripts\\python.exe'))".to_string(),
+                "@ghidra" => "[bool](GhidraHome)".to_string(),
+                "@reva" => "((GhidraHome) -and (Test-Path (Join-Path (GhidraHome) 'Ghidra\\Extensions\\ReVa')))".to_string(),
+                c => format!("[bool](Get-Command {c} -ErrorAction SilentlyContinue)"),
+            })
             .collect();
         if offered(p, Kind::Winget) || !p.wcheck.is_empty() || !p.pip.is_empty() {
             s.push_str(&format!("if ({}) {{ Write-Output 'VD_HAVE={}' }}\n", c.join(" -and "), p.id));
@@ -350,6 +508,14 @@ pub(crate) fn model_ok(m: &str) -> bool {
 /// ("vastdeck", OpenAI-compatible, Ollama's /v1 on this device), the model with its
 /// context, and the add-ons chosen.
 pub(crate) fn opencode_config(port: u16, model: &str, context: u64, plugins: &[String]) -> Result<Value, String> {
+    opencode_config_at("127.0.0.1", port, model, context, plugins)
+}
+
+/// The same with the model at another address of this PC (from WSL2: Windows' address there).
+pub(crate) fn opencode_config_at(host: &str, port: u16, model: &str, context: u64, plugins: &[String]) -> Result<Value, String> {
+    if host.parse::<std::net::Ipv4Addr>().is_err() {
+        return Err("That is not an address.".into());
+    }
     if !model_ok(model) {
         return Err("Choose a model on the Deck first.".into());
     }
@@ -368,7 +534,7 @@ pub(crate) fn opencode_config(port: u16, model: &str, context: u64, plugins: &[S
         "$schema": "https://opencode.ai/config.json",
         "model": format!("vastdeck/{model}"),
         "provider": { "vastdeck": { "npm": "@ai-sdk/openai-compatible", "name": "VastDeck (your rented GPU)",
-            "options": { "baseURL": format!("http://127.0.0.1:{port}/v1") }, "models": models } },
+            "options": { "baseURL": format!("http://{host}:{port}/v1") }, "models": models } },
         "plugin": plugins,
     }))
 }
@@ -382,8 +548,13 @@ fn oc_names() -> String {
 /// VastDeck's add-ons change (with python3; a file it cannot read, for example one with
 /// comments, is left alone). Then says whether the model answers from there.
 /// `VD_CONFIG=new|merged|kept|unreadable`, `VD_REACH=1|0`.
+#[allow(dead_code)]
 pub(crate) fn opencode_unix(port: u16, model: &str, context: u64, plugins: &[String]) -> Result<String, String> {
-    let cfg = serde_json::to_string_pretty(&opencode_config(port, model, context, plugins)?).map_err(|e| e.to_string())?;
+    opencode_unix_at("127.0.0.1", port, model, context, plugins)
+}
+
+pub(crate) fn opencode_unix_at(host: &str, port: u16, model: &str, context: u64, plugins: &[String]) -> Result<String, String> {
+    let cfg = serde_json::to_string_pretty(&opencode_config_at(host, port, model, context, plugins)?).map_err(|e| e.to_string())?;
     Ok(format!(
         "D=\"$HOME/.config/opencode\"; F=\"$D/opencode.json\"; N=\"$D/.vastdeck-new.json\"\n\
          mkdir -p \"$D\" || exit 1\n\
@@ -406,7 +577,7 @@ pub(crate) fn opencode_unix(port: u16, model: &str, context: u64, plugins: &[Str
          VDPY\n\
          rm -f \"$N\"\n\
          else rm -f \"$N\"; echo VD_CONFIG=kept; fi\n\
-         if command -v curl >/dev/null 2>&1; then curl -fsS -m 5 http://127.0.0.1:{port}/v1/models >/dev/null 2>&1 && echo VD_REACH=1 || echo VD_REACH=0; fi\n",
+         if command -v curl >/dev/null 2>&1; then curl -fsS -m 5 --noproxy '*' http://{host}:{port}/v1/models >/dev/null 2>&1 && echo VD_REACH=1 || echo VD_REACH=0; fi\n",
         names = oc_names()
     ))
 }
@@ -490,7 +661,8 @@ pub(crate) fn have_json(a: &Answer) -> Value {
 /// does not spend turns finding out: the packs found at the last check. Plain text
 /// without quotes (it travels in a shell variable). Empty when nothing was found.
 pub(crate) fn note(have: &Value, windows: bool) -> String {
-    let v: Vec<String> = PACKS.iter().filter(|p| have[p.id].as_bool().unwrap_or(false)).map(|p| {
+    // The bridge is for the chat's Ghidra tools, not for the terminal.
+    let v: Vec<String> = PACKS.iter().filter(|p| p.id != "ghidra-mcp" && have[p.id].as_bool().unwrap_or(false)).map(|p| {
         if p.id == "re-python" {
             let py = if windows { "%USERPROFILE%\\.vastdeck\\re-venv\\Scripts\\python.exe" } else { "~/.vastdeck/re-venv/bin/python" };
             format!("Python reversing libraries (capstone, keystone, unicorn, pwntools, lief, pefile, frida-tools): run scripts with {py}")
@@ -498,7 +670,11 @@ pub(crate) fn note(have: &Value, windows: bool) -> String {
             "OpenCode: a coding agent that uses the same model; opencode run followed by a task in quotes works on it by itself in the current folder".to_string()
         } else if p.id == "ghidra" {
             // Ghidra is used without its window: the headless script reads a program and runs scripts that print.
-            "Ghidra: use it without its window, through its support/analyzeHeadless script (locate it with: find / -name analyzeHeadless), which imports a binary, analyzes it and runs Ghidra scripts that print results such as decompiled code".to_string()
+            if windows {
+                "Ghidra: use it without its window, through support\\analyzeHeadless.bat in the newest folder under %USERPROFILE%\\.vastdeck\\ghidra, which imports a binary, analyzes it and runs Ghidra scripts that print results such as decompiled code".to_string()
+            } else {
+                "Ghidra: use it without its window, through the analyzeHeadless command (in ~/.local/bin; else locate it with: find / -name analyzeHeadless), which imports a binary, analyzes it and runs Ghidra scripts that print results such as decompiled code".to_string()
+            }
         } else {
             format!("{}: {}", p.name, p.about.split(" (").next().unwrap_or(p.about))
         }
@@ -527,8 +703,8 @@ mod tests {
     #[test]
     fn a_pack_without_packages_for_the_system_is_not_listed() {
         let names = |k| list(k, &json!({})).as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert!(names(Kind::Apt).contains(&"ghidra".to_string()));
-        assert!(!names(Kind::Winget).contains(&"ghidra".to_string()));
+        assert!(names(Kind::Apt).contains(&"ghidra".to_string()) && names(Kind::Winget).contains(&"ghidra-mcp".to_string()));
+        assert!(!names(Kind::Winget).contains(&"re-core".to_string()));
         assert!(!names(Kind::Brew).contains(&"java".to_string()));
         assert!(names(Kind::Winget).contains(&"re-python".to_string()));
         let l = list(Kind::Apt, &json!({"build": true}));
@@ -543,7 +719,8 @@ mod tests {
         // dpkg asks about changed config files on stdin, whatever the frontend: answer for it.
         assert!(s.contains("--force-confold") && s.contains("\"$@\" </dev/null"));
         assert!(s.contains("VD_MISSING=$p") && s.contains("VD_SUDO=1") && s.contains("sudo -n true"));
-        assert!(!s.contains("ghidra"));
+        assert!(!s.contains("openjdk"));
+        assert!(system_script(Kind::Apt, &ids(&["ghidra"])).unwrap().contains("openjdk-25-jdk </dev/null >/dev/null 2>&1 || $S apt-get $O install -y openjdk-21-jdk"));
     }
 
     #[test]
@@ -554,8 +731,8 @@ mod tests {
 
     #[test]
     fn the_python_environment_is_the_users_and_only_when_asked() {
-        assert_eq!(user_script(&ids(&["build"])).unwrap(), "");
-        let s = user_script(&ids(&["re-python"])).unwrap();
+        assert_eq!(user_script(Kind::Apt, &ids(&["build"])).unwrap(), "");
+        let s = user_script(Kind::Apt, &ids(&["re-python"])).unwrap();
         assert!(s.contains("python3 -m venv \"$HOME/.vastdeck/re-venv\"") && s.contains("pwntools"));
     }
 
@@ -571,7 +748,9 @@ mod tests {
     fn windows_uses_winget_and_counts_installed_as_done() {
         let s = windows_script(&ids(&["build", "re-python"])).unwrap();
         assert!(s.contains("Inst 'build' @('Git.Git','Kitware.CMake')") && s.contains("-1978335189") && s.contains("re-venv"));
-        assert!(s.contains("Write-Output 'VD_HAVE=build'") && !s.contains("VD_HAVE=ghidra"));
+        assert!(s.contains("Write-Output 'VD_HAVE=build'") && s.contains("if ([bool](GhidraHome)) { Write-Output 'VD_HAVE=ghidra' }") && !s.contains("VD_HAVE=re-core"));
+        let g = windows_script(&ids(&["ghidra", "ghidra-mcp"])).unwrap();
+        assert!(g.contains("EclipseAdoptium.Temurin.25.JDK") && g.contains("NationalSecurityAgency/ghidra/releases") && g.contains("cyberkaida/reverse-engineering-assistant/releases"));
         assert!(windows_check().contains("$false -and"));
     }
 
@@ -587,18 +766,31 @@ mod tests {
     }
 
     #[test]
+    fn ghidra_comes_from_its_releases_and_reva_matches_it() {
+        let u = user_script(Kind::Apt, &ids(&["ghidra", "ghidra-mcp"])).unwrap();
+        assert!(u.contains("api.github.com/repos/NationalSecurityAgency/ghidra/releases") && u.contains("ln -sfn \"$D\" \"$GH/current\"") && u.contains("analyzeHeadless"));
+        assert!(u.contains("ghidra_'\"$V\"'_PUBLIC_") && u.contains("install the Ghidra pack first") && !u.contains("sudo"));
+        // On a Mac the cask brings Ghidra; ReVa is still fetched.
+        let m = user_script(Kind::Brew, &ids(&["ghidra", "ghidra-mcp"])).unwrap();
+        assert!(!m.contains("== ghidra ==") && m.contains("== ghidra-mcp =="));
+        let c = check_script();
+        assert!(c.contains("if ghidra_home >/dev/null; then echo VD_HAVE=ghidra; fi") && c.contains("[ -d \"$G/Ghidra/Extensions/ReVa\" ]; then echo VD_HAVE=ghidra-mcp"));
+        assert!(!note(&json!({"ghidra-mcp": true}), false).contains("bridge"));
+    }
+
+    #[test]
     fn the_model_is_told_what_is_installed() {
         assert_eq!(note(&json!({}), false), "");
         let n = note(&json!({"build": true, "re-python": true, "go": false}), false);
         assert!(n.starts_with("Installed here") && n.contains("Compilers and build tools: git, make") && n.contains("~/.vastdeck/re-venv/bin/python") && !n.contains("Go"));
         assert!(!n.contains('\'') && !n.contains('$'));
         assert!(note(&json!({"re-python": true}), true).contains("Scripts\\python.exe"));
-        assert!(note(&json!({"ghidra": true}), false).contains("support/analyzeHeadless"));
+        assert!(note(&json!({"ghidra": true}), false).contains("analyzeHeadless command") && note(&json!({"ghidra": true}), true).contains("analyzeHeadless.bat"));
     }
 
     #[test]
     fn opencode_is_installed_without_root_and_pointed_at_the_tunnel() {
-        let u = user_script(&ids(&["opencode"])).unwrap();
+        let u = user_script(Kind::Apt, &ids(&["opencode"])).unwrap();
         assert!(u.contains("https://opencode.ai/install") && u.contains("npm install -g --prefix \"$HOME/.local\" opencode-ai") && !u.contains("sudo"));
         assert!(check_script().contains("if command -v opencode >/dev/null 2>&1; then echo VD_HAVE=opencode; fi"));
         let c = opencode_config(11434, "hf.co/u/Qwen-GGUF:Q4_K_M", 131072, &ids(&["@tarquinen/opencode-dcp"])).unwrap();
@@ -607,6 +799,9 @@ mod tests {
         assert_eq!(c["provider"]["vastdeck"]["models"]["hf.co/u/Qwen-GGUF:Q4_K_M"]["limit"], json!({"context": 131072, "output": 16384}));
         assert_eq!(c["plugin"], json!(["@tarquinen/opencode-dcp"]));
         assert!(opencode_config(11434, "x'; rm -rf ~", 0, &[]).is_err() && opencode_config(11434, "m", 0, &ids(&["evil"])).is_err());
+        let w = opencode_unix_at("172.25.208.1", 11434, "m:1", 0, &[]).unwrap();
+        assert!(w.contains("\"baseURL\": \"http://172.25.208.1:11434/v1\"") && w.contains("http://172.25.208.1:11434/v1/models"));
+        assert!(opencode_unix_at("evil.example", 11434, "m:1", 0, &[]).is_err());
         let s = opencode_unix(11434, "m:1", 0, &[]).unwrap();
         assert!(s.contains("<<'VDJSON'") && s.contains("VD_CONFIG=merged") && s.contains("old['provider']['vastdeck']") && s.contains("http://127.0.0.1:11434/v1/models"));
         assert!(opencode_windows(11434, "m:1", 0, &[]).unwrap().contains("ConvertFrom-Json"));

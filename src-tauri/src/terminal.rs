@@ -391,7 +391,7 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
                 if code == 3 {
                     first
                 } else {
-                    first + &run(&(devtools::user_script(&ids)? + &devtools::check_script()), None, limit)?.1
+                    first + &run(&(devtools::user_script(k, &ids)? + &devtools::check_script()), None, limit)?.1
                 }
             }
             (_, true) => run(&devtools::unix_script(k, &ids)?, None, limit)?.1,
@@ -439,9 +439,11 @@ pub async fn terminal_opencode(app: AppHandle, port: u16, model: String, context
     blocking(move || {
         let place = Place::here(&saved(&app));
         let limit = Duration::from_secs(120);
+        // From WSL2 the model is at Windows' address there, where VastDeck passes it on.
+        let host = if place == Place::Wsl { wsl_host(&app, port)? } else { "127.0.0.1".to_string() };
         let out = match place {
             Place::Windows => run_ps(&devtools::opencode_windows(port, &model, context, &plugins)?, limit)?.1,
-            _ => run(&devtools::opencode_unix(port, &model, context, &plugins)?, None, limit)?.1,
+            _ => run(&devtools::opencode_unix_at(&host, port, &model, context, &plugins)?, None, limit)?.1,
         };
         let how = field(&out, "VD_CONFIG");
         if how.is_empty() {
@@ -452,12 +454,57 @@ pub async fn terminal_opencode(app: AppHandle, port: u16, model: String, context
         t["opencode"]["plugins"] = json!(plugins);
         if how == "new" || how == "merged" {
             t["opencode"]["model"][place.key()] = json!(model);
+            // Kept so that the address can be set again when WSL2's changes (it does at each start of Windows).
+            t["opencode"]["last"][place.key()] = json!({ "port": port, "model": model, "context": context, "plugins": plugins, "host": host });
         }
         save(&app, t)?;
         log(&app, false, format!("terminal: OpenCode's config ({}) {how}, model {model}", place.key()));
-        Ok(json!({ "config": how, "reach": field(&out, "VD_REACH") == "1", "place": place.key(), "model": model, "port": port }))
+        Ok(json!({ "config": how, "reach": field(&out, "VD_REACH") == "1", "place": place.key(), "model": model, "port": port,
+                   "host": host, "bridge": host != "127.0.0.1" }))
     })
     .await
+}
+
+/// Where a program in WSL2 finds the tunnel's `port`: Windows' address on the WSL
+/// network, with VastDeck listening there and passing connections on (wslbridge.rs),
+/// or 127.0.0.1 when WSL2 shares Windows' network.
+fn wsl_host(app: &AppHandle, port: u16) -> Result<String, String> {
+    use crate::wslbridge::{self, Listen};
+    let (_, out) = run("ip -4 route show default", None, Duration::from_secs(60))?;
+    let Some(ip) = wslbridge::gateway(&out) else { return Ok("127.0.0.1".into()) };
+    match wslbridge::listen(ip, port)? {
+        Listen::Shared => Ok("127.0.0.1".into()),
+        Listen::On(ip) => {
+            wslbridge::allow(port)?;
+            log(app, false, format!("WSL2 reaches the model at {ip}:{port}, passed on to the tunnel"));
+            Ok(ip.to_string())
+        }
+    }
+}
+
+/// After the terminal started in WSL2: listens for WSL2 again where OpenCode was
+/// pointed at the model, and writes the new address into its config when WSL2's
+/// changed. In the background; a failure is only logged.
+fn wsl_again(app: &AppHandle) {
+    let last = saved(app)["opencode"]["last"]["wsl"].clone();
+    let (Some(port), Some(model)) = (last["port"].as_u64().and_then(|p| u16::try_from(p).ok()), last["model"].as_str().map(str::to_string)) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let r = (|| -> Result<(), String> {
+            let host = wsl_host(&app, port)?;
+            if last["host"].as_str() == Some(host.as_str()) {
+                return Ok(());
+            }
+            let plugins: Vec<String> = last["plugins"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            run(&devtools::opencode_unix_at(&host, port, &model, last["context"].as_u64().unwrap_or(0), &plugins)?, None, Duration::from_secs(120))?;
+            let mut t = saved(&app);
+            t["opencode"]["last"]["wsl"]["host"] = json!(host);
+            save(&app, t)
+        })();
+        if let Err(e) = r {
+            log(&app, false, format!("terminal: OpenCode in WSL2 was not pointed at the model again: {e}"));
+        }
+    });
 }
 
 fn home() -> Result<PathBuf, String> {
@@ -623,6 +670,9 @@ fn start(app: &AppHandle) -> Result<u16, String> {
         *g = Some((child, port, place));
     }
     log(app, false, format!("terminal: Open Terminal runs on 127.0.0.1:{port} ({})", place.key()));
+    if place == Place::Wsl {
+        wsl_again(app);
+    }
     Ok(port)
 }
 

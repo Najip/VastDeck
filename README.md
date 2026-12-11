@@ -76,7 +76,11 @@ recommended values. **Context** is **Auto** by default: the largest context that
 the chosen GPU's memory beside the model, up to the model's own limit, so a bigger GPU
 gets a bigger context and a smaller one gets less. A model found by search stays at
 32K when Hugging Face does not tell its limit; pick a larger value by hand if you know
-the model takes it. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
+the model takes it. **Max** takes all the context the GPU's memory holds beside the
+model, past those usual limits: up to the model's own limit when Hugging Face tells it,
+else up to 256K. The dropdown shows both numbers for the GPU you chose (for example
+*Auto (128K)* and *Max (256K)*), and hovering over it says how each was worked out. A
+bigger context uses more memory and makes long chats slower. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
 bid, choosing how far over the lowest bid that wins now: cheaper, but Vast pauses the
 instance when someone bids more, and it starts again by itself with its disk kept) or
 *Reserved* (VastDeck rents on demand and prepays 1, 3 or 6 months to the instance for
@@ -235,13 +239,18 @@ runs, with that system's own package manager:
 | Disassemble and debug | radare2, binutils (objdump, readelf, strings), gdb, strace, ltrace, nasm, patchelf |
 | Firmware and packers · Android apps | binwalk, UPX · apktool, jadx, adb |
 | Python reversing libraries | capstone, keystone, unicorn, pwntools, lief, pefile and frida-tools, in their own environment (`~/.vastdeck/re-venv`) |
-| Ghidra | the reverse engineering suite, a large download (not ticked at first) |
+| Ghidra | the reverse engineering suite with a JDK, a large download (not ticked at first) |
+| Ghidra bridge (ReVa) | the ReVa extension for Ghidra, so the chat's model can work in your open Ghidra window (see Add-ons for the chat) |
 
 The recommended packs are ticked; **Install ticked** installs them, **Check what is
 installed** looks without installing. In WSL2 and in Termux's distribution VastDeck uses
 apt (in WSL2 as its root, so no password is asked), on a Mac Homebrew, in Windows
-winget. Windows itself gets the programming packs and the Python libraries; the other
-reverse engineering packs are offered in WSL2. On Linux, apt needs `sudo` without a
+winget. Windows itself gets the programming packs, the Python libraries and Ghidra; the
+other reverse engineering packs are offered in WSL2. **Ghidra** is downloaded from its
+own GitHub releases into `~/.vastdeck/ghidra` (apt has it on few systems), with a JDK
+from apt or winget and the commands `ghidra` and `analyzeHeadless`; VastDeck takes the
+newest Ghidra the Java on your system can run (Ghidra 12.2 and later need Java 25,
+earlier ones 21). On a Mac it comes from Homebrew. On Linux, apt needs `sudo` without a
 password; when it asks for one, VastDeck shows the command to run yourself. A package
 your system does not have is named, and the rest still installs. Open Terminal then
 tells the chat's model which packs are there, so it uses them without looking first.
@@ -259,9 +268,48 @@ provider, the model in use and these add-ons change. Tick the add-ons to use:
 - **oh-my-opencode**: a large set of extra agents and tools; it changes how OpenCode works.
 
 Then run `opencode` in a folder (the tunnel must be open), or let the chat's model start
-it with `opencode run "…"`. OpenCode works best with a context of 64K or more. In
-**WSL2** OpenCode cannot reach the tunnel, because WSL2 has its own network and the
-tunnel listens on Windows' 127.0.0.1 only: for now, use it with **Runs in: Windows**.
+it with `opencode run "…"`. OpenCode works best with a context of 64K or more.
+
+In **WSL2** the tunnel's 127.0.0.1 is not reachable, because WSL2 is another machine to
+Windows. So VastDeck listens on Windows' address on the WSL network and passes
+connections on to the tunnel; OpenCode's config gets that address. Windows asks once
+for permission to add a firewall rule (*VastDeck-WSL*: that one port, private addresses
+only), and VastDeck takes connections from WSL2's own network only. This works while
+VastDeck is open; the address changes when Windows restarts, and VastDeck writes the
+new one into OpenCode's config when the terminal starts. With WSL2's mirrored
+networking (Windows 11) none of this is needed and nothing is added.
+
+### Add-ons for the chat
+
+A card on the Presets tab; **Apply** sets them in Open WebUI with an admin account.
+
+- **Trim old tool output** (on as it comes): a filter of VastDeck's own in Open WebUI.
+  Before a chat goes to the model, the output of earlier tool calls is cut to its start
+  and end (1,500 characters as it comes); the newest two results stay whole. You choose
+  both numbers. **One tool result, at most** sets Open WebUI's own limit for a single
+  result (20,000 characters here; Open WebUI allows 100,000 as it comes, about 25K
+  tokens, which fills a small context at once). Open WebUI saves a result it cuts as a
+  file the model can read in parts. Turned off, the filter is switched off and stays in
+  Open WebUI's Functions, where you can delete it.
+- **Give Ghidra to the chat (ReVa)**: the chat's model works in the Ghidra window open
+  on this PC through [ReVa](https://github.com/cyberkaida/reverse-engineering-assistant),
+  a Ghidra extension with an MCP server: it lists programs and functions, reads
+  decompiled code, renames and comments. Install **Ghidra bridge (ReVa)** from the
+  terminal's tools, then in Ghidra switch it on in two places: File > Configure in the
+  project window (*ReVa Application Plugin*) and in the Code Browser (*ReVa Plugin*).
+  ReVa listens on port 8080, which Open WebUI often uses too: if so, change ReVa's
+  *Server Port* in Ghidra (Edit > Tool Options > ReVa Server Options) and type it in
+  VastDeck. **Check Ghidra** says whether ReVa answers. Ghidra and Open WebUI must run
+  on the same system (both in Windows, or both in WSL2).
+
+**The reverse engineering prompt.** The built-in system prompt *Reverse engineer, with
+your tools* (used by the chat preset *Reverse engineering*) tells the model how to work
+and ends with a section for each tool pack that is installed where the terminal runs:
+the commands worth knowing for radare2 and gdb, binwalk, apktool and jadx, the Python
+libraries, Ghidra's headless mode, the Ghidra bridge and the rest. Packs that are not
+installed are left out, so the model is never told about a tool it does not have. The
+sections are filled in when presets are applied (`{tools}` in a prompt of your own does
+the same); install a pack, then apply again.
 
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed
@@ -399,6 +447,7 @@ Tests that run without a Vast account, SSH or any cost:
 ```sh
 npm i -g playwright && npx playwright install chromium     # once
 NODE_PATH=$(npm root -g) node tests/ui/run.js              # the page against a fake back end
+python3 tests/addons/test_trim.py                           # the Open WebUI filter (needs pydantic)
 bash tests/android/module-scripts.sh                        # the module's installer scripts
 python3 tests/android/cli-e2e.py                            # the phone program (see the file's header)
 NODE_PATH=$(npm root -g) node tests/android/bridge-test.js  # the KernelSU bridge (same)
