@@ -22,7 +22,7 @@ const FORMAT: &str = "vastdeck-backup";
 /// Raise it only when a change means an older VastDeck could misread the file.
 const VERSION: u64 = 1;
 /// PBKDF2 rounds for a new backup (a backup names its own, so this can rise).
-const ROUNDS: u32 = 600_000;
+pub(crate) const ROUNDS: u32 = 600_000;
 /// Bound into the encryption: the keys of a backup only open as a VastDeck backup.
 const AAD: &[u8] = b"vastdeck-backup-1";
 /// A backup is a few KB. The cap keeps every backup small enough for the Android
@@ -123,10 +123,13 @@ fn stamp() -> (String, String) {
 }
 
 /// What a backup of this device holds of its keys and tokens.
-fn gather_secrets(app: &AppHandle) -> Value {
+pub(crate) fn gather_secrets(app: &AppHandle) -> Value {
     let mut s = json!({});
     if let Ok(k) = crate::basics::api_key(app) {
         s["vastApiKey"] = json!(k);
+    }
+    if let Some(t) = crate::basics::github_token(app) {
+        s["githubToken"] = json!(t);
     }
     let cf = crate::cloudflare::load(app);
     if cf.as_object().is_some_and(|o| !o.is_empty()) {
@@ -262,11 +265,15 @@ fn restore_ssh(app: &AppHandle, private: &str, public: &str) -> Result<(), Strin
 }
 
 /// Puts the backup's keys and tokens in place. Returns what was restored.
-fn apply_secrets(app: &AppHandle, s: &Value) -> Result<Vec<&'static str>, String> {
+pub(crate) fn apply_secrets(app: &AppHandle, s: &Value) -> Result<Vec<&'static str>, String> {
     let mut done = Vec::new();
     if let Some(k) = s["vastApiKey"].as_str().filter(|k| !k.trim().is_empty()) {
         crate::basics::set_api_key(app, k)?;
         done.push("Vast API key");
+    }
+    if let Some(t) = s["githubToken"].as_str().filter(|t| crate::github::token_ok(t.trim())) {
+        crate::basics::set_github_token(app, t)?;
+        done.push("GitHub token");
     }
     if let Some(private) = s["sshKey"]["private"].as_str() {
         restore_ssh(app, private, s["sshKey"]["public"].as_str().unwrap_or(""))?;

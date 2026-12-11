@@ -20,6 +20,7 @@ mod cloudflared;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod basics;
+mod github;
 mod host;
 mod models;
 mod ssh;

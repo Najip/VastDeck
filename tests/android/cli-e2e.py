@@ -557,6 +557,46 @@ try:
     ok("not a Google client ID" in call("gdrive_connect", {"clientId": "nope", "clientSecret": "x"}).get("err", ""), "a wrong client ID is refused")
     ok("Paste the client ID" in call("gdrive_connect", {"clientId": "", "clientSecret": ""}).get("err", ""), "connecting with no client asks for one")
     ok(call("cloud_peek").get("err") == "Google Drive is not connected.", "nothing to sync before connecting")
+    # Keys sync: a sync code typed (any way), shown with the link for its QR code, made anew.
+    PCC = "ABCDE-FGHJK-MNPQR-STVWX-YZ010"
+    k = call("cloud_keys", {"on": True, "code": "abcde fghjk mnpqr stvwx yz0lo"})["ok"]
+    ok(k["keys"] is True and k["hasCode"] is True and len(k["keysHash"] or "") == 16, "keys sync on with a typed code, read any way: " + json.dumps(k))
+    c = call("cloud_code")["ok"]
+    ok(c == {"code": PCC, "link": "http://127.0.0.1:47213/vastdeck-pair?code=" + PCC}, "the code, and the link for its QR code: " + json.dumps(c))
+    ok(oct(os.stat(os.path.join(HOME, "cloud.json")).st_mode & 0o777) == "0o600", "cloud.json is readable by root only")
+    ok("not a sync code" in call("cloud_keys", {"on": True, "code": "ABCDE"}).get("err", ""), "a short code is refused")
+    n = call("cloud_keys", {"on": True, "code": "new"})["ok"]
+    c2 = call("cloud_code")["ok"]["code"]
+    ok(c2 != PCC and len(c2) == 29 and n["keysHash"] != k["keysHash"], "a new code; the keys' fingerprint changes with it")
+    off = call("cloud_keys", {"on": False, "code": ""})["ok"]
+    ok(off["keys"] is False and off["hasCode"] is True and off.get("keysHash") is None, "off: the code stays for the next time")
+    ok(json.load(open(os.path.join(HOME, "cloud.json"))).get("drop") is True, "and the next sync takes the keys out of the cloud")
+    # Scanned: the phone's camera opens the QR code's link in the phone's browser, and
+    # VastDeck on the phone, waiting for it, takes the code.
+    res = {}
+    th = threading.Thread(target=lambda: res.update(call("cloud_pair_wait")))
+    th.start()
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    page = None
+    for _ in range(100):
+        try:
+            page = direct.open("http://127.0.0.1:47213/vastdeck-pair?code=" + PCC.lower(), timeout=5)
+            break
+        except Exception:
+            time.sleep(0.1)
+    ok(page is not None and page.status == 200 and "VastDeck" in page.read().decode(), "the scanned link reaches VastDeck on the phone")
+    th.join(20)
+    ok(res.get("ok", {}).get("keys") is True and call("cloud_code")["ok"]["code"] == PCC, "the code is taken, and keys sync is on: " + json.dumps(res)[:160])
+    ok(json.load(open(os.path.join(HOME, "cloud.json"))).get("drop") is False, "turned on again: nothing is taken out of the cloud")
+    # GitHub: the token is checked for its form, kept in settings.json, never shown whole.
+    ok(call("github_status")["ok"] == {"hasToken": False}, "GitHub: no token yet")
+    ok("not a GitHub token" in call("github_set_token", {"token": "hello"}).get("err", ""), "something else is refused")
+    tok = "github_pat_11AAAAAAA0" + "x" * 72 + "Wq9Z"
+    g = call("github_set_token", {"token": tok})["ok"]
+    ok(g == {"hasToken": True, "hint": "Wq9Z", "kind": "fine-grained"}, "a fine-grained token saved; only its last 4 shown: " + json.dumps(g))
+    log_text = "\n".join(call("log_since", {"from": 0})["ok"]["lines"])
+    ok(tok not in log_text and "GitHub token saved" in log_text, "the token is not logged")
+    ok(call("github_set_token", {"token": ""})["ok"] == {"hasToken": False}, "an empty token removes it")
     del ENV["VASTDECK_DOWNLOADS"]
 
     if os.environ.get("VD_CLI_GATE"):

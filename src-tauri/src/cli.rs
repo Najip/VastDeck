@@ -30,7 +30,7 @@
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
 use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_candidates, url_ok_to_open};
 use crate::basics::{local_http_ready, presets_save, settings_set_key, settings_status, webui_call};
-use crate::{api_key, backup, build_label, cloud, cloudflare, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
+use crate::{api_key, backup, build_label, cloud, cloudflare, github, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -186,6 +186,11 @@ fn decode_args(b64: Option<&str>) -> Result<Value, String> {
     }
 }
 
+/// A list of strings argument; anything else in it is left out.
+fn str_list(a: &Value, k: &str) -> Vec<String> {
+    a[k].as_array().map(|l| l.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
 fn arg_str(a: &Value, k: &str) -> Result<String, String> {
     a[k].as_str().map(str::to_string).ok_or_else(|| format!("Missing argument: {k}"))
 }
@@ -297,6 +302,21 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
             a["force"].as_bool().unwrap_or(false),
         ))),
         "cloud_pull" => to_json(block_on(cloud::cloud_pull(h()))),
+        "cloud_keys" => to_json(block_on(cloud::cloud_keys(h(), a["on"].as_bool().unwrap_or(false), a["code"].as_str().unwrap_or("").to_string()))),
+        "cloud_code" => to_json(block_on(cloud::cloud_code(h()))),
+        "cloud_take_keys" => to_json(block_on(cloud::cloud_take_keys(h()))),
+        "cloud_pair_wait" => to_json(block_on(cloud::cloud_pair_wait(h()))),
+        "github_status" => to_json(block_on(github::github_status(h()))),
+        "github_set_token" => to_json(block_on(github::github_set_token(h(), arg_str(a, "token")?))),
+        "github_check" => to_json(block_on(github::github_check(h(), str_list(a, "toolsets"), a["readonly"].as_bool().unwrap_or(true)))),
+        "webui_github" => to_json(block_on(github::webui_github(
+            h(),
+            arg_u16(a, "port")?,
+            arg_str(a, "token")?,
+            a["on"].as_bool().unwrap_or(false),
+            str_list(a, "toolsets"),
+            a["readonly"].as_bool().unwrap_or(true),
+        ))),
         "vast_user" => to_json(block_on(vast::vast_user(h()))),
         "vast_instances" => to_json(block_on(vast::vast_instances(h()))),
         "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),

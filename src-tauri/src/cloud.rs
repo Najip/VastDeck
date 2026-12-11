@@ -7,6 +7,13 @@
 //! keys and tokens (backup.rs): the settings a backup holds, minus what belongs to
 //! one device. Keys and tokens never go to the cloud.
 //!
+//! Keys and tokens go to the cloud only when the person turns on "Sync keys too":
+//! then they are locked with the sync code (the same encryption as a backup with a
+//! passphrase) before they leave the device, and a device opens them with the same
+//! code. The code itself never goes to the cloud: it is typed on the other device,
+//! or scanned there from a QR code whose link goes to VastDeck on that device itself
+//! (127.0.0.1), so no server ever sees it.
+//!
 //! Signing in follows Google's flow for desktop apps: the browser opens Google's
 //! consent page, and Google sends the browser back to http://127.0.0.1:<port>, where
 //! VastDeck waits for it, with PKCE. On Android the module's program does the same
@@ -42,7 +49,7 @@ const MAX_FILE: usize = 64 << 10;
 
 // ---------- cloud.json ----------
 
-/// { gdrive: { clientId, clientSecret, refreshToken, account } }
+/// { gdrive: { clientId, clientSecret, refreshToken, account }, keys: bool, code, drop: bool }
 fn load(app: &AppHandle) -> Value {
     data_dir(app)
         .ok()
@@ -134,6 +141,60 @@ pub(crate) fn google_error(v: &Value, status: u16) -> String {
     }
     let what: String = if !message.is_empty() { message.chars().take(160).collect() } else if !code.is_empty() { code.into() } else { "no details".into() };
     format!("Google Drive answered {status}: {what}")
+}
+
+// ---------- the sync code ----------
+
+/// Crockford's base32: no I, L, O or U, so a code read aloud or typed is not mistaken.
+const CODE_ABC: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// The port VastDeck on a phone waits on for a scanned sync code (cloud_pair_wait).
+pub(crate) const PAIR_PORT: u16 = 47213;
+
+/// 125 random bits as 25 characters in five groups: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX.
+pub(crate) fn code_new() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| format!("Could not make a random value: {e}"))?;
+    let bits = u128::from_be_bytes(b);
+    let raw: String = (0..25).map(|i| CODE_ABC[((bits >> (5 * i)) & 31) as usize] as char).collect();
+    Ok(code_group(&raw))
+}
+
+fn code_group(raw: &str) -> String {
+    raw.as_bytes().chunks(5).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join("-")
+}
+
+/// A sync code as typed or scanned: any case, with or without dashes and spaces, and
+/// O, I and L read as 0, 1 and 1. None when it is not one.
+pub(crate) fn code_norm(s: &str) -> Option<String> {
+    let mut raw = String::new();
+    for c in s.trim().chars() {
+        let c = match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            '-' | ' ' => continue,
+            c => c,
+        };
+        if !c.is_ascii() || !CODE_ABC.contains(&(c as u8)) {
+            return None;
+        }
+        raw.push(c);
+    }
+    (raw.len() == 25).then(|| code_group(&raw))
+}
+
+/// The link in the QR code: opened by the phone's camera app, it reaches VastDeck
+/// on that phone, which waits for it (cloud_pair_wait).
+pub(crate) fn pair_link(code: &str) -> String {
+    format!("http://127.0.0.1:{PAIR_PORT}/vastdeck-pair?code={code}")
+}
+
+/// A short fingerprint of this device's keys and its sync code, so the page can tell
+/// they changed: a new code is a change too, as the keys must be locked with it.
+fn keys_hash(app: &AppHandle, code: &str) -> String {
+    let mut plain = serde_json::to_vec(&backup::gather_secrets(app)).unwrap_or_default();
+    plain.push(0);
+    plain.extend_from_slice(code.as_bytes());
+    Sha256::digest(&plain).as_slice()[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // ---------- calls to Google ----------
@@ -351,14 +412,18 @@ fn open_browser(url: &str) -> Result<(), String> {
 
 // ---------- commands ----------
 
-fn status_of(s: &Value) -> Value {
+fn status_of(app: &AppHandle, s: &Value) -> Value {
     let g = &s["gdrive"];
+    let keys = s["keys"] == json!(true) && text(&s["code"]).is_some();
     json!({
         "provider": "gdrive",
         "hasClient": text(&g["clientId"]).is_some() && text(&g["clientSecret"]).is_some(),
         "clientId": text(&g["clientId"]),
         "connected": text(&g["refreshToken"]).is_some(),
         "account": text(&g["account"]),
+        "keys": keys,
+        "hasCode": text(&s["code"]).is_some(),
+        "keysHash": if keys { json!(keys_hash(app, text(&s["code"]).unwrap_or(""))) } else { Value::Null },
     })
 }
 
@@ -366,7 +431,7 @@ fn status_of(s: &Value) -> Value {
 /// the person sees which one is in use; the secret and the tokens never leave here.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn cloud_status(app: AppHandle) -> Result<Value, String> {
-    blocking(move || Ok(status_of(&load(&app)))).await
+    blocking(move || Ok(status_of(&app, &load(&app)))).await
 }
 
 /// Signs in to Google in the browser and keeps the refresh token. With an empty
@@ -428,7 +493,7 @@ pub async fn gdrive_connect(app: AppHandle, client_id: String, client_secret: St
         s["gdrive"] = json!({ "clientId": id, "clientSecret": secret, "refreshToken": refresh, "account": account });
         save(&app, &s)?;
         log(&app, false, format!("cloud sync: Google Drive connected{}", if account.is_empty() { String::new() } else { format!(" ({account})") }));
-        Ok(status_of(&s))
+        Ok(status_of(&app, &s))
     })
     .await
 }
@@ -450,7 +515,7 @@ pub async fn gdrive_disconnect(app: AppHandle) -> Result<Value, String> {
         }
         save(&app, &s)?;
         log(&app, false, "cloud sync: Google Drive disconnected");
-        Ok(status_of(&s))
+        Ok(status_of(&app, &s))
     })
     .await
 }
@@ -477,24 +542,47 @@ pub async fn cloud_peek(app: AppHandle) -> Result<Value, String> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn cloud_push(app: AppHandle, settings: Value, base: String, force: bool) -> Result<Value, String> {
     blocking(move || {
-        // A backup document without a passphrase: no keys or tokens in it.
-        let doc = backup::make(&app, &settings, "", 1)?;
-        let body = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
-        if body.len() > MAX_FILE {
-            return Err("These settings are over 64 KB, too large to sync. Remove some of your own models, GPUs or presets.".into());
-        }
+        // A backup document: with "Sync keys too", the keys locked with the sync code.
+        let mut st = load(&app);
+        let code = if st["keys"] == json!(true) { text(&st["code"]).unwrap_or("").to_string() } else { String::new() };
+        let mut doc = backup::make(&app, &settings, &code, if code.is_empty() { 1 } else { backup::ROUNDS })?;
         let token = access_token(&app)?;
         let found = find_file(&token)?;
-        if let Some(f) = &found {
+        let id = match &found {
+            Some(f) => Some(text(&f["id"]).ok_or("Google Drive listed the sync file without its id.")?.to_string()),
+            None => None,
+        };
+        if let (Some(f), Some(id)) = (&found, &id) {
             if !force && f["version"].as_str() != Some(base.as_str()) {
-                let id = text(&f["id"]).ok_or("Google Drive listed the sync file without its id.")?;
                 let mut v = remote_info(f, &download(&token, id)?);
                 v["conflict"] = json!(true);
                 return Ok(v);
             }
         }
-        let up = upload(&token, found.as_ref().and_then(|f| text(&f["id"])), &body)?;
-        log(&app, true, format!("cloud sync: settings put in the cloud (version {})", up["version"].as_str().unwrap_or("?")));
+        // Without "Sync keys too", the keys another device put in the cloud stay there as
+        // they are (locked with a code this device may not have). Only turning it off
+        // here (`drop`) takes them out, at this push.
+        let drop = st["drop"] == json!(true);
+        if code.is_empty() && !drop {
+            if let Some(id) = &id {
+                if let Ok(old) = backup::parse(&download(&token, id)?) {
+                    if old["secrets"].is_object() {
+                        doc["secrets"] = old["secrets"].clone();
+                    }
+                }
+            }
+        }
+        let body = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+        if body.len() > MAX_FILE {
+            return Err("These settings are over 64 KB, too large to sync. Remove some of your own models, GPUs or presets.".into());
+        }
+        let up = upload(&token, id.as_deref(), &body)?;
+        if drop {
+            st["drop"] = json!(false);
+            save(&app, &st)?;
+        }
+        log(&app, true, format!("cloud sync: settings put in the cloud (version {}){}", up["version"].as_str().unwrap_or("?"),
+            if !code.is_empty() { ", with the keys locked" } else if drop { ", keys taken out" } else { "" }));
         Ok(json!({ "conflict": false, "version": up["version"], "modified": up["modifiedTime"] }))
     })
     .await
@@ -510,15 +598,222 @@ pub async fn cloud_pull(app: AppHandle) -> Result<Value, String> {
         let id = text(&f["id"]).ok_or("Google Drive listed the sync file without its id.")?;
         let body = download(&token, id)?;
         let doc = backup::parse(&body).map_err(|_| "The file in the cloud is not VastDeck's sync file.".to_string())?;
-        log(&app, true, format!("cloud sync: settings taken from the cloud (version {})", f["version"].as_str().unwrap_or("?")));
-        Ok(json!({ "settings": backup::page_settings(&doc["settings"]), "version": f["version"], "modified": f["modifiedTime"], "info": backup::info(&doc) }))
+        // Its keys: opened with this device's sync code when "Sync keys too" is on.
+        let st = load(&app);
+        let keys = if !doc["secrets"].is_object() {
+            Value::Null
+        } else if let (true, Some(code)) = (st["keys"] == json!(true), text(&st["code"])) {
+            match backup::open(&doc["secrets"], code) {
+                Ok(plain) => {
+                    let secrets: Value = serde_json::from_slice(&plain).map_err(|_| "The keys in the cloud are damaged.".to_string())?;
+                    json!({ "restored": backup::apply_secrets(&app, &secrets)? })
+                }
+                Err(_) => {
+                    forget_code(&app)?;
+                    json!({ "wrong": true })
+                }
+            }
+        } else {
+            json!({ "locked": true })
+        };
+        log(&app, true, format!("cloud sync: settings taken from the cloud (version {}){}", f["version"].as_str().unwrap_or("?"),
+            if keys["restored"].is_array() { ", with its keys" } else { "" }));
+        Ok(json!({ "settings": backup::page_settings(&doc["settings"]), "version": f["version"], "modified": f["modifiedTime"], "info": backup::info(&doc), "keys": keys }))
     })
     .await
+}
+
+/// This device's code does not open the keys in the cloud (another device made a new
+/// one): it is forgotten and keys sync turned off, without taking the cloud's keys
+/// out, so this device never puts its keys back locked with the old code.
+fn forget_code(app: &AppHandle) -> Result<(), String> {
+    let mut s = load(app);
+    s["keys"] = json!(false);
+    s["drop"] = json!(false);
+    if let Some(o) = s.as_object_mut() {
+        o.remove("code");
+    }
+    save(app, &s)?;
+    log(app, false, "cloud sync: this device's sync code does not open the keys in the cloud; keys sync off");
+    Ok(())
+}
+
+/// "Sync keys too": on with the given code (typed or scanned), or with the code this
+/// device has, or a new one; off keeps the code for the next time. A new code means
+/// the next sync puts the keys in the cloud locked with it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn cloud_keys(app: AppHandle, on: bool, code: String) -> Result<Value, String> {
+    blocking(move || {
+        let mut s = load(&app);
+        if on {
+            let code = if code.trim() == "new" {
+                code_new()?
+            } else if !code.trim().is_empty() {
+                code_norm(&code).ok_or("That is not a sync code: it has 25 letters and digits, in five groups.")?
+            } else if let Some(c) = text(&s["code"]) {
+                c.to_string()
+            } else {
+                code_new()?
+            };
+            s["code"] = json!(code);
+        }
+        s["keys"] = json!(on);
+        // Turned off here: the next push takes the keys out of the cloud (cloud_push).
+        s["drop"] = json!(!on);
+        save(&app, &s)?;
+        log(&app, false, if on { "cloud sync: keys sync on" } else { "cloud sync: keys sync off" });
+        Ok(status_of(&app, &s))
+    })
+    .await
+}
+
+/// Takes the keys in the cloud, opened with this device's sync code, and leaves the
+/// settings as they are: when a device joins (its code typed or scanned), the cloud's
+/// keys are taken before its own go up. { restored } or { wrong } or { none }. A code
+/// that does not open them is forgotten and keys sync turned off again, so this
+/// device's keys never go over the cloud's locked with it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn cloud_take_keys(app: AppHandle) -> Result<Value, String> {
+    blocking(move || {
+        let st = load(&app);
+        let code = text(&st["code"]).ok_or("This device has no sync code yet.")?.to_string();
+        let token = access_token(&app)?;
+        let Some(f) = find_file(&token)? else { return Ok(json!({ "none": true })) };
+        let id = text(&f["id"]).ok_or("Google Drive listed the sync file without its id.")?;
+        let doc = backup::parse(&download(&token, id)?).map_err(|_| "The file in the cloud is not VastDeck's sync file.".to_string())?;
+        if !doc["secrets"].is_object() {
+            return Ok(json!({ "none": true }));
+        }
+        match backup::open(&doc["secrets"], &code) {
+            Ok(plain) => {
+                let secrets: Value = serde_json::from_slice(&plain).map_err(|_| "The keys in the cloud are damaged.".to_string())?;
+                let done = backup::apply_secrets(&app, &secrets)?;
+                log(&app, false, format!("cloud sync: keys taken from the cloud: {}", done.join(", ")));
+                Ok(json!({ "restored": done }))
+            }
+            Err(_) => {
+                forget_code(&app)?;
+                Ok(json!({ "wrong": true }))
+            }
+        }
+    })
+    .await
+}
+
+/// This device's sync code and the link for its QR code, to set up another device.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn cloud_code(app: AppHandle) -> Result<Value, String> {
+    blocking(move || {
+        let s = load(&app);
+        let code = text(&s["code"]).ok_or("This device has no sync code yet.")?;
+        Ok(json!({ "code": code, "link": pair_link(code) }))
+    })
+    .await
+}
+
+const PAIR_OK: &str = "VastDeck has the sync code now. Go back to VastDeck.";
+const PAIR_BAD: &str = "That is not a VastDeck sync code. Scan the QR code on your other device again.";
+
+/// Waits up to 3 minutes for the phone's browser to open the QR code's link
+/// (pair_link), then takes its sync code and turns "Sync keys too" on. The page the
+/// browser gets drops the code from its address at once.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn cloud_pair_wait(app: AppHandle) -> Result<Value, String> {
+    blocking(move || {
+        let listener = TcpListener::bind(("127.0.0.1", PAIR_PORT))
+            .map_err(|_| format!("Port {PAIR_PORT} is busy on this device, so a scan cannot reach VastDeck now. Type the code instead."))?;
+        let code = pair_code_from(&listener)?;
+        let mut s = load(&app);
+        s["code"] = json!(code);
+        s["keys"] = json!(true);
+        s["drop"] = json!(false);
+        save(&app, &s)?;
+        log(&app, false, "cloud sync: sync code taken from a scan; keys sync on");
+        Ok(status_of(&app, &s))
+    })
+    .await
+}
+
+/// Answers the browser until it brings a sync code (the QR code's link), or for up
+/// to 3 minutes. Other requests are answered and ignored.
+fn pair_code_from(listener: &TcpListener) -> Result<String, String> {
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let end = Instant::now() + WAIT;
+    let code = loop {
+        if Instant::now() > end {
+            return Err("No scan came within 3 minutes. Press Scan to try again, or type the code.".into());
+        }
+        let mut st = match listener.accept() {
+            Ok((st, _)) => st,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(150));
+                continue;
+            }
+            Err(e) => return Err(format!("Could not wait for the scan: {e}")),
+        };
+        let _ = st.set_nonblocking(false);
+        let _ = st.set_read_timeout(Some(Duration::from_secs(5)));
+        let line = request_line(&mut st);
+        let target = line.split_whitespace().nth(1).unwrap_or("");
+        let got = target
+            .strip_prefix("/vastdeck-pair?")
+            .and_then(|q| Url::parse(&format!("http://127.0.0.1/?{q}")).ok())
+            .and_then(|u| u.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.into_owned()))
+            .and_then(|c| code_norm(&c));
+        match got {
+            Some(c) => {
+                answer_pair(&mut st, "200 OK", PAIR_OK);
+                break c;
+            }
+            None => answer_pair(&mut st, if target.starts_with("/vastdeck-pair") { "400 Bad Request" } else { "404 Not Found" }, PAIR_BAD),
+        }
+    };
+    Ok(code)
+}
+
+fn answer_pair(s: &mut TcpStream, status: &str, words: &str) {
+    // The code is in this page's address: the page takes it out of the browser's
+    // address bar and history entry at once.
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>VastDeck</title>\
+         <script>try{{history.replaceState(null,'','/vastdeck-paired')}}catch(e){{}}</script>\
+         <body style=\"font:17px system-ui;margin:2em;background:#0b0f17;color:#e6e9ef\"><p>{words}</p>"
+    );
+    let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
+    let _ = s.flush();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_codes_are_made_and_read_back() {
+        let c = code_new().unwrap();
+        assert_eq!(c.len(), 29);
+        assert_eq!(c.split('-').count(), 5);
+        assert_eq!(code_norm(&c).unwrap(), c);
+        assert_eq!(code_norm(&c.to_lowercase().replace('-', " ")).unwrap(), c);
+        assert_ne!(code_new().unwrap(), c, "each code is new");
+        // O, I and L are read as 0, 1 and 1; U is not a code character.
+        assert_eq!(code_norm("ooooo-iiiii-lllll-00000-11111").unwrap(), "00000-11111-11111-00000-11111");
+        assert!(code_norm("UUUUU-00000-00000-00000-00000").is_none());
+        assert!(code_norm("00000-00000").is_none());
+        assert!(code_norm("00000-00000-00000-00000-0000é").is_none());
+        assert_eq!(pair_link("ABCDE-FGHJK-MNPQR-STVWX-YZ012"), "http://127.0.0.1:47213/vastdeck-pair?code=ABCDE-FGHJK-MNPQR-STVWX-YZ012");
+    }
+
+    #[test]
+    fn a_scanned_code_comes_back_to_vastdeck() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || (browser(port, "/favicon.ico"), browser(port, "/vastdeck-pair?code=nope"),
+            browser(port, "/vastdeck-pair?code=abcde-fghjk-mnpqr-stvwx-yz012")));
+        assert_eq!(pair_code_from(&l).unwrap(), "ABCDE-FGHJK-MNPQR-STVWX-YZ012");
+        let (a, b, c) = t.join().unwrap();
+        assert!(a.starts_with("HTTP/1.1 404") && b.starts_with("HTTP/1.1 400") && c.starts_with("HTTP/1.1 200"), "{a} / {b} / {c}");
+        assert!(c.contains("has the sync code") && c.contains("replaceState") && c.contains("no-store"), "{c}");
+    }
 
     #[test]
     fn pkce_matches_the_rfc_example() {

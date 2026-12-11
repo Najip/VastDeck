@@ -49,6 +49,42 @@ pub async fn settings_status(app: AppHandle) -> Result<SettingsStatus, String> {
     .await
 }
 
+/// Writes settings.json, readable by its owner only (it holds the keys).
+fn settings_write(app: &AppHandle, s: &Value) -> Result<(), String> {
+    let path = data_dir(app)?.join("settings.json");
+    std::fs::write(&path, serde_json::to_string_pretty(s).unwrap_or_default()).map_err(|e| format!("Could not save settings: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// The GitHub token for the chat's GitHub tools, kept beside the Vast API key.
+pub(crate) fn github_token(app: &AppHandle) -> Option<String> {
+    settings_read(app)["github_token"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+/// Saves (or, with an empty string, removes) the GitHub token. Never logged.
+pub(crate) fn set_github_token(app: &AppHandle, token: &str) -> Result<(), String> {
+    let token = token.trim();
+    if !token.is_empty() && !crate::github::token_ok(token) {
+        return Err("That is not a GitHub token: a fine-grained one starts with github_pat_, a classic one with ghp_.".into());
+    }
+    let mut s = settings_read(app);
+    if token.is_empty() {
+        if let Some(o) = s.as_object_mut() {
+            o.remove("github_token");
+        }
+    } else {
+        s["github_token"] = json!(token);
+    }
+    settings_write(app, &s)?;
+    log(app, false, if token.is_empty() { "GitHub token removed" } else { "GitHub token saved" });
+    Ok(())
+}
+
 /// Saves (or, with an empty string, removes) the Vast API key. The key is kept in
 /// settings.json on this device and is never written to the log.
 pub(crate) fn set_api_key(app: &AppHandle, key: &str) -> Result<(), String> {
@@ -108,9 +144,46 @@ pub(crate) fn webui_path_ok(path: &str) -> bool {
         && path.chars().all(|c| c.is_ascii_graphic())
 }
 
+/// One request to the chat (Open WebUI) on this device: only 127.0.0.1, only its API
+/// (webui_path_ok). Logs the method, the path and the status; never the sign-in or
+/// the bodies (prompts, memories, tokens). Answers the status and the parsed JSON,
+/// or { raw } when the answer is not JSON.
+pub(crate) fn webui_req(app: &AppHandle, port: u16, method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> Result<(u16, Value), String> {
+    if port == 0 {
+        return Err("No port given for the chat.".into());
+    }
+    if !webui_path_ok(path) {
+        return Err("That is not an address of the chat's API.".into());
+    }
+    // no_proxy: a system-wide proxy must never be asked for a localhost address.
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Could not start the HTTP client: {e}"))?;
+    let url = format!("http://127.0.0.1:{port}{path}");
+    let mut req = match method {
+        "GET" => client.get(&url),
+        "POST" => client.post(&url),
+        _ => return Err("Unsupported method.".into()),
+    };
+    if let Some(t) = token.filter(|t| !t.is_empty()) {
+        req = req.bearer_auth(t);
+    }
+    if let Some(b) = body.filter(|b| !b.is_null()) {
+        req = req.json(&b);
+    }
+    let shown = path.split('?').next().unwrap_or("").to_string();
+    let resp = req.send().map_err(|_| format!("Nothing answered on port {port} of this device. Is the chat running there?"))?;
+    let status = resp.status().as_u16();
+    let text = resp.text().unwrap_or_default();
+    log(app, true, format!("chat api: {method} {shown} -> {status}"));
+    let body: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text.chars().take(300).collect::<String>() }));
+    Ok((status, body))
+}
+
 /// One call to the chat (Open WebUI) on this device, used to apply presets to it.
-/// It only ever goes to 127.0.0.1. The page keeps the sign-in token only while it
-/// applies; the token and the bodies (prompts, memories) are never logged.
+/// The page keeps the sign-in token only while it applies.
 /// Answers { status, body }: body is the parsed JSON, or { raw } when it is not JSON.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn webui_call(
@@ -122,39 +195,7 @@ pub async fn webui_call(
     body: Option<Value>,
 ) -> Result<Value, String> {
     blocking(move || {
-        if port == 0 {
-            return Err("No port given for the chat.".into());
-        }
-        if !webui_path_ok(&path) {
-            return Err("That is not an address of the chat's API.".into());
-        }
-        // no_proxy: a system-wide proxy must never be asked for a localhost address.
-        let client = reqwest::blocking::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| format!("Could not start the HTTP client: {e}"))?;
-        let url = format!("http://127.0.0.1:{port}{path}");
-        let mut req = match method.as_str() {
-            "GET" => client.get(&url),
-            "POST" => client.post(&url),
-            _ => return Err("Unsupported method.".into()),
-        };
-        if let Some(t) = token.as_deref().filter(|t| !t.is_empty()) {
-            req = req.bearer_auth(t);
-        }
-        if let Some(b) = body.filter(|b| !b.is_null()) {
-            req = req.json(&b);
-        }
-        let shown = path.split('?').next().unwrap_or("").to_string();
-        let resp = req
-            .send()
-            .map_err(|_| format!("Nothing answered on port {port} of this device. Is the chat running there?"))?;
-        let status = resp.status().as_u16();
-        let text = resp.text().unwrap_or_default();
-        log(&app, true, format!("chat api: {method} {shown} -> {status}"));
-        let body: Value = serde_json::from_str(&text)
-            .unwrap_or_else(|_| json!({ "raw": text.chars().take(300).collect::<String>() }));
+        let (status, body) = webui_req(&app, port, &method, &path, token.as_deref(), body)?;
         Ok(json!({ "status": status, "body": body }))
     })
     .await
