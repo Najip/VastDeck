@@ -282,14 +282,12 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
 
   console.log('J. outside the app (plain browser)');
   {
-    // A Windows browser: the guide must still not guess the system from it.
+    // A Windows browser: the fixes must still not guess the system from it.
     const t = await open(browser, null, null, {userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0'});
     ok((await t.page.locator('#seg-model button').count()) === 2 && (await t.page.locator('#sum .pill2').count()) === 5, 'Deck renders the chooser and summary');
-    await t.page.click('[data-tab="manual"]');
-    ok((await t.page.locator('#plan .row').count()) === 7, 'Manual shows the plan table');
-    ok((await t.page.locator('#steps .gstep').count()) >= 10, 'Manual shows the guide steps');
-    const general = await t.page.locator('#steps').innerText();
-    ok(!/PowerShell/.test(general) && /This PC · Terminal/.test(general), 'with no app to ask, the general text, nothing guessed from the browser');
+    await t.page.click('[data-tab="log"]');
+    const general = await t.page.locator('#fixes').innerText();
+    ok((await t.page.locator('#fixes .fix').count()) >= 10 && !/Install OpenSSH/.test(general), 'with no app to ask, the general fixes, nothing guessed from the browser');
     await t.page.click('[data-tab="deck"]');
     await t.page.click('#btn-launch');
     ok((await t.page.locator('#toast').innerText()).includes('inside the VastDeck app'), 'explains it needs the app');
@@ -369,7 +367,6 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#model-results .offer', {hasText: 'Q4_K_M'}).locator('button').click();
     await t.page.waitForFunction(() => document.querySelectorAll('#seg-model button').length === 3);
     ok((await t.page.locator('#seg-model button[aria-pressed="true"]').innerText()).includes('Huihui-Qwen3.8-27B-abliterated · Q4_K_M'), 'chosen model became a selected chip');
-    ok((await t.page.locator('#seg-model-m button').count()) === 3, 'the chip also shows on the Manual tab');
     ok((await t.text('sum')).includes('17.5 GB') && (await t.text('sum')).includes('65,536'), 'summary uses the confirmed size and a capped context: ' + await t.text('sum'));
     // rent with it
     await t.page.click('#btn-launch'); await t.page.waitForSelector('#offers .offer'); await t.idle();
@@ -650,134 +647,6 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(f.firewall.filter(x => x === 'remove').length === 1, 'no rule, no removal prompt: ' + JSON.stringify(f.firewall));
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
-  }
-
-  console.log('O. Manual tab: guide values, copy guard, views, progress, stacks, fixes');
-  {
-    const t = await open(browser, {});
-    await t.page.click('[data-tab="manual"]');
-    const nSteps = () => t.page.locator('#steps .gstep').count();
-    ok((await nSteps()) === 18, 'full setup shows 18 steps for the Ollama stack: ' + await nSteps());
-    ok((await t.text('prog')) === '0 of 18 steps done', 'progress starts at zero');
-    const layout = () => t.page.evaluate(() => { const l = document.querySelector('.cols.manual > .col:first-child').getBoundingClientRect(),
-      g = document.getElementById('guide-col'), r = g.getBoundingClientRect();
-      return {left: Math.round(l.bottom), guide: Math.round(r.bottom), inner: g.scrollHeight > g.clientHeight + 100, overflow: getComputedStyle(g).overflowY}; });
-    const wide = await layout();
-    ok(wide.left === wide.guide && wide.inner && wide.overflow === 'auto', 'the guide scrolls in its own box, which ends with the left column: ' + JSON.stringify(wide));
-    await t.page.setViewportSize({width: 700, height: 900});
-    ok((await layout()).overflow === 'visible', 'on a narrow window the guide follows the page instead');
-    await t.page.setViewportSize({width: 1040, height: 900});
-    const tunnel = t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'});
-    ok((await tunnel.locator('pre').innerText()).includes('‹sshPort›') && (await tunnel.locator('.val.missing').count()) === 2, 'missing values are marked in the command');
-    await tunnel.locator('.copy').click();
-    ok((await tunnel.locator('.status').innerText()) === 'Fill in the SSH line first' && await t.page.evaluate(() => document.activeElement.id === 'in-line-m'), 'copy is refused and the field gets focus');
-    await t.page.fill('#in-line-m', 'ssh -p 22022 root@ssh9.vast.ai -L 8080:localhost:8080');
-    await t.page.fill('#m-ollama', '21434'); await t.page.dispatchEvent('#m-ollama', 'change');
-    ok((await tunnel.locator('pre').innerText()) === 'ssh -i "$env:USERPROFILE\\.ssh\\vastdeck_ed25519" -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'tunnel command filled in, for PowerShell with VastDeck\'s key: ' + await tunnel.locator('pre').innerText());
-    ok((await tunnel.locator('.where').innerText()) === 'This PC · PowerShell', 'Windows commands are marked as PowerShell');
-    ok((await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('pre').innerText()) === 'curl.exe -s http://localhost:11434/api/tags', 'PowerShell gets curl.exe');
-    const partC = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).innerText();
-    ok(/winget install --id=astral-sh\.uv -e/.test(partC) && /open-webui serve --host 127\.0\.0\.1 --port 3000/.test(partC) && !/docker|WSL/i.test(partC), 'Open WebUI on Windows runs from PowerShell, without WSL or Docker');
-    ok((await t.page.locator('#steps .gstep', {hasText: 'Start Open WebUI on your PC'}).locator('pre').innerText()).startsWith('$dir = "$HOME\\open-webui"'), 'the PowerShell block keeps its backslash');
-    await tunnel.locator('.copy').click();
-    ok((await tunnel.locator('.copy').innerText()) === 'Copied', 'complete command can be copied');
-    await t.page.click('[data-tab="deck"]');
-    ok((await t.text('i-addr')) === 'ssh9.vast.ai:22022' && (await t.page.inputValue('#p-ollama')) === '21434', 'the same values show on the Deck tab');
-    await t.page.click('[data-tab="manual"]');
-    const pull = t.page.locator('#steps .gstep', {hasText: 'Download the model'});
-    ok((await pull.locator('pre').first().innerText()).startsWith('ollama pull orcarouter/qwen4-35b-a3b-abliterated'), 'model comes from the choice');
-    const rent = t.page.locator('#steps .gstep', {hasText: 'Rent the instance'});
-    ok(/RTX PRO 6000, quantity 1/.test(await rent.innerText()) && /50 GB\. It cannot be enlarged later/.test(await rent.innerText()) && /OLLAMA_CONTEXT_LENGTH = 131072/.test(await rent.innerText()), 'rent table uses GPU, disk and context');
-    // public key: the app's own by default, typed one wins, a private key is refused
-    const sshd = t.page.locator('#steps .gstep', {hasText: 'Make SSH work'});
-    ok((await sshd.innerText()).includes("echo 'ssh-ed25519 AAAAKEY vastdeck' >> /root/.ssh/authorized_keys"), "this PC's public key is filled in");
-    await t.page.fill('#m-pubkey', 'ssh-ed25519 AAAAMINE me@wsl');
-    ok((await sshd.innerText()).includes("echo 'ssh-ed25519 AAAAMINE me@wsl'"), 'a typed public key replaces it');
-    ok((await tunnel.locator('pre').innerText()) === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:21434', 'with a key of your own the tunnel command names no key file');
-    await t.page.fill('#m-pubkey', '-----BEGIN OPENSSH PRIVATE KEY----- abc');
-    ok((await t.page.inputValue('#m-pubkey')) === '' && /looks like a key or token/.test(await t.text('txt-guard')), 'a private key is cleared at once');
-    // part D: the chat on the web, by hand
-    const d1 = t.page.locator('#steps .gstep', {hasText: 'Install cloudflared'});
-    ok((await d1.locator('pre').innerText()) === 'winget install --id Cloudflare.cloudflared', 'part D installs cloudflared with winget');
-    const d2 = t.page.locator('#steps .gstep', {hasText: 'Your own address: set it up'});
-    await d2.locator('.copy').click();
-    ok((await d2.locator('.status').innerText()) === 'Fill in the web address first' && await t.page.evaluate(() => document.activeElement.id === 'm-web'), 'the own address waits for its web address');
-    await t.page.fill('#m-web', 'https://Chat.Example.com/');
-    ok((await d2.locator('pre').innerText()).endsWith('cloudflared tunnel route dns vastdeck-chat chat.example.com'), 'a pasted link is trimmed to its host name and filled in');
-    const d3 = await t.page.locator('#steps .gstep', {hasText: 'Put the chat on the web'}).locator('pre').allInnerTexts();
-    ok(d3[0] === 'cloudflared tunnel --url http://127.0.0.1:3000' && d3[1] === 'cloudflared tunnel run --url http://127.0.0.1:3000 vastdeck-chat',
-       'the quick link and the own address lead to the chat app on port 3000: ' + d3.join(' | '));
-    ok(/https:\/\/chat\.example\.com/.test(await t.page.locator('#steps .gstep', {hasText: 'Put the chat on the web'}).innerText()), 'and say where the chat is then');
-    await t.page.fill('#m-web', 'cfut_abcdefghijklmnopqrstuvwxyz0123456789');
-    ok((await t.page.inputValue('#m-web')) === '' && /looks like a key or token/.test(await t.text('txt-web-m')), 'a token pasted as the address is cleared at once');
-    // ticks, views, resets
-    await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('.tick input').check();
-    await t.page.locator('#steps .gstep', {hasText: 'Rent the instance'}).locator('.tick input').check();
-    ok((await t.text('prog')) === '2 of 18 steps done', 'ticks are counted');
-    await t.page.locator('#seg-view button', {hasText: 'Daily session'}).click();
-    ok((await nSteps()) === 7 && (await t.text('prog')) === '1 of 7 steps done', 'Daily session shows the 7 session steps (with starting Open WebUI and the web)');
-    await t.page.locator('#seg-view button', {hasText: 'New instance'}).click();
-    ok((await nSteps()) === 13, 'New instance hides the one-time steps: ' + await nSteps());
-    await t.page.click('#reset-session');
-    ok((await t.text('prog')) === '1 of 13 steps done', 'Untick session steps keeps the instance ticks');
-    await t.page.click('#reset-instance');
-    ok((await t.text('prog')) === '0 of 13 steps done' && (await t.page.inputValue('#m-addr')) === '', 'Reset for a new instance unticks and clears the pasted address');
-    await t.page.locator('#seg-view button', {hasText: 'Full setup'}).click();
-    // vLLM stack
-    await t.page.locator('#seg-stack button', {hasText: 'vLLM'}).click();
-    ok((await nSteps()) === 16 && (await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).count()) === 1, 'vLLM swaps the Ollama steps for its own: ' + await nSteps());
-    ok((await t.page.locator('#steps .gstep', {hasText: 'Start the model server'}).locator('pre').innerText()).startsWith('vllm serve OBLITERATUS/Qwen4-35B-A3B-OBLITERATED'), 'vLLM command filled in');
-    ok((await t.text('cmd')).startsWith('vllm serve') && (await t.page.locator('#plan .row').first().innerText()).includes('safetensors'), 'plan card follows the stack');
-    await t.page.click('#btn-copy-cmd'); ok((await t.page.locator('#toast').innerText()) === 'Commands copied.', 'Copy commands works');
-    await t.page.locator('#seg-stack button', {hasText: 'Ollama'}).click();
-    // fixes and rules
-    let fixes = await t.page.locator('#fixes .fix').allInnerTexts();
-    ok(fixes.length === 20 && (await t.page.locator('#rules li').count()) === 5, 'fixes and safety rules are listed: ' + fixes.length);
-    ok(fixes.some(x => /The term 'ssh' is not recognized/.test(x)) && !fixes.some(x => /docker/i.test(x)), 'Windows gets PowerShell fixes and no Docker ones');
-    await t.page.fill('#in-fix', 'tools');
-    const fx = await t.page.locator('#fixes .fix').allInnerTexts();
-    ok(fx.length >= 1 && fx.every(x => /tool/i.test(x)), 'fix search narrows the list (' + fx.length + ')');
-    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
-    await t.ctx.close();
-  }
-
-  console.log('O2. Manual tab on Linux, macOS and Android: each system its own terminal');
-  {
-    for(const [osName, label] of [["linux", "This PC · Terminal"], ["macos", "This Mac · Terminal"], ["android", "This phone · Termux"]]){
-      const t = await open(browser, {os: osName});
-      await t.page.waitForTimeout(100);
-      // The page names the device: this PC, this Mac or this phone.
-      const word = {linux: "PC", macos: "Mac", android: "phone"}[osName];
-      await t.page.waitForFunction(w => document.getElementById('tab-deck').textContent.includes('This ' + w), word, {timeout: 5000}).catch(() => {});
-      const deck = await t.text('tab-deck');
-      ok(deck.includes('2 · This ' + word) && (word === 'PC' || !/this PC/i.test(deck)), osName + ': the page speaks of this ' + word);
-      await t.page.click('[data-tab="manual"]');
-      await t.page.fill('#in-line-m', 'ssh -p 22022 root@ssh9.vast.ai');
-      const tunnel = t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'});
-      const cmd = await tunnel.locator('pre').innerText(), where = await tunnel.locator('.where').innerText();
-      const steps = await t.page.locator('#steps .gstep').count(), partC = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).count();
-      const test = await t.page.locator('#steps .gstep', {hasText: 'Test the tunnel'}).locator('pre').innerText();
-      const fixes = (await t.page.locator('#fixes .fix').allInnerTexts()).join(' | ');
-      if(osName === "android"){
-        ok(cmd === 'ssh -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:11434 -L 8080:localhost:8080' && where === label, osName + ': Termux tunnel also reaches the instance chat: ' + cmd);
-        ok(partC === 0 && steps === 15, osName + ': no "chat app on your own PC" part: ' + steps + ' steps');
-        ok(/pkg install openssh/.test(fixes) && !/docker|PowerShell|uv tool/i.test(fixes), osName + ': Termux fixes only');
-      }else{
-        ok(cmd === 'ssh -i ~/.ssh/vastdeck_ed25519 -p 22022 root@ssh9.vast.ai -N -L 11434:localhost:11434' && where === label, osName + ': ' + where + ': ' + cmd);
-        ok(test === 'curl -s http://localhost:11434/api/tags' && partC === 1 && steps === 18, osName + ': plain curl and its own part C');
-        const c = await t.page.locator('#steps .part', {hasText: 'Chat app on your own PC'}).innerText();
-        if(osName === "linux") ok(/docker run/.test(c) && /-e HOST=127\.0\.0\.1 -e PORT=3000/.test(c) && /docker API/.test(fixes) && !/PowerShell/.test(fixes), 'linux: Open WebUI in Docker on port 3000, Docker fixes');
-        else ok(/uv tool install --python 3\.11 open-webui/.test(c) && /--port 3000/.test(c) && !/docker/i.test(c + fixes), 'macos: Open WebUI through uv, no Docker');
-      }
-      // part D: cloudflared installed the system's own way, serving the chat on this device
-      const cfd = await t.page.locator('#steps .gstep', {hasText: 'Install cloudflared'}).locator('pre').innerText();
-      const web = await t.page.locator('#steps .gstep', {hasText: 'Put the chat on the web'}).locator('pre').first().innerText();
-      const how = {linux: /cloudflared-linux-amd64\.deb\nsudo dpkg -i cloudflared\.deb$/, macos: /^brew install cloudflared$/, android: /^pkg install cloudflared$/}[osName];
-      ok(how.test(cfd) && web === 'cloudflared tunnel --url http://127.0.0.1:' + (osName === 'android' ? 8080 : 3000),
-         osName + ': part D: ' + cfd.split('\n').pop() + ' | ' + web);
-      ok(t.errors.length === 0, osName + ': no page errors ' + t.errors.join(' | '));
-      await t.ctx.close();
-    }
   }
 
   console.log('P. things learned from the runbook: tool support, Update Ollama, error tips');
@@ -1112,7 +981,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   }
 
   console.log('T. presets: built-in and your own, GPU tuning, rental template, files, the chat on this PC');
-  const owSeed = () => ({port: 8080,
+  const owSeed = () => ({port: 3000,
     users: {'me@example.com': {password: 'pw-123456', role: 'admin', name: 'Me'}, 'kid@example.com': {password: 'kid-pass-1', role: 'user', name: 'Kid'}},
     admin: {ENABLE_SIGNUP: true, ENABLE_MEMORIES: false, ENABLE_API_KEYS: true, DEFAULT_USER_ROLE: 'pending', JWT_EXPIRES_IN: '4w'},
     web: {ENABLE_WEB_SEARCH: false, WEB_SEARCH_ENGINE: ''},
@@ -1225,9 +1094,6 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const cr = calls(await t.fake(), 'vast_create')[0][1];
     ok(cr.image === 'ghcr.io/open-webui/open-webui:0.14.0-ollama' && cr.env.OLLAMA_KEEP_ALIVE === '24h' && cr.env.OLLAMA_FLASH_ATTENTION === '0' && cr.env.OLLAMA_NUM_PARALLEL === '1' && cr.env.OLLAMA_KV_CACHE_TYPE === kv2 && cr.label === 'vastdeck',
        'renting uses the template and the tuning: ' + JSON.stringify({image: cr.image, env: cr.env}));
-    await t.page.click('.tabs button[data-tab="manual"]');
-    const envRow = await t.page.evaluate(() => [...document.querySelectorAll('#steps tr')].map(r => r.textContent).find(x => /^Environment/.test(x)) || '');
-    ok(envRow.includes('OLLAMA_FLASH_ATTENTION = 0, OLLAMA_KV_CACHE_TYPE = ' + kv2 + ', OLLAMA_KEEP_ALIVE = 24h'), 'the Manual guide shows the same settings: ' + envRow);
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
@@ -1272,7 +1138,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
       'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
       'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
     ok((await out()).some(l => /^GitHub tools: VastDeck has no GitHub sign-in or token \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub sign-in or token: said, and nothing set');
-    ok(calls(f, 'webui_call').every(c => c[1].port === 8080) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 8080, signed in');
+    ok(calls(f, 'webui_call').every(c => c[1].port === 3000) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 3000 (the default), signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
     ok(o.web.ENABLE_WEB_SEARCH === true && o.web.WEB_SEARCH_ENGINE === 'duckduckgo' && o.web.WEB_SEARCH_RESULT_COUNT === 5 && o.web.WEB_SEARCH_CONCURRENT_REQUESTS === 1, 'web search set from the preset');
     ok(o.openai.ENABLE_OPENAI_API === false && o.openai.OPENAI_API_BASE_URLS[0] === 'https://api.openai.com/v1', 'the OpenAI connection off, its addresses kept');
@@ -1287,7 +1153,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
        m1.meta.defaultFeatureIds.length === 0, 'the chat model is made from the presets: ' + JSON.stringify(m1 && m1.params).slice(0, 160));
     ok(await t.page.inputValue('#ps-ow-pass') === '', 'the password field is emptied');
     const kept = await t.page.evaluate(() => Object.keys(localStorage).map(k => k + '=' + localStorage.getItem(k)).join('\n'));
-    ok(!kept.includes('pw-123456') && kept.includes('vd.webui={"port":8080,"email":"me@example.com"}'), 'the password is never kept; the port and email are');
+    ok(!kept.includes('pw-123456') && kept.includes('vd.webui={"port":3000,"email":"me@example.com"}'), 'the password is never kept; the port and email are');
     // Again, after a change by hand in Open WebUI: nothing twice, the hand change kept.
     await t.page.evaluate(() => { const F = window.__FAKE; F.ow.models['vd-vastdeck-chat'].params.temperature = 0.6; F.owLog = []; });
     await t.page.fill('#ps-ow-pass', 'pw-123456');
@@ -1320,9 +1186,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-ps-apply');
     ok(await waitText('ps-ow-out', /Nothing answered on port 9999/), 'nothing on the port: said so');
     await t.page.evaluate(() => { window.__FAKE.ow.name = 'Some other app'; window.__FAKE.owLog = []; });
-    await t.page.fill('#ps-ow-port', '8080'); await t.page.fill('#ps-ow-pass', 'x');
+    await t.page.fill('#ps-ow-port', '3000'); await t.page.fill('#ps-ow-pass', 'x');
     await t.page.click('#btn-ps-apply');
-    ok(await waitText('ps-ow-out', /No Open WebUI answers on port 8080/) && (await t.fake()).owLog.join() === 'GET /api/config', 'another program on the port gets no password');
+    ok(await waitText('ps-ow-out', /No Open WebUI answers on port 3000/) && (await t.fake()).owLog.join() === 'GET /api/config', 'another program on the port gets no password');
     ok(!(await t.activity()).join('\n').includes('pw-123456') && !(await out()).join('\n').includes('pw-123456'), 'the password shows nowhere');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
@@ -1381,7 +1247,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     let c = await C();
     ok(c.file && c.file.version === '1' && await t.page.inputValue('#sync-csec') === '' && (await t.fake()).opened.some(u => u.startsWith('https://accounts.google.com/')), 'version 1 in the cloud, the sign-in went through the browser, the secret field emptied');
     const pushed = JSON.parse(c.file.text).settings;
-    ok(Object.keys(pushed).every(k => ['vd.pick', 'vd.opt', 'vd.models', 'vd.gpus', 'vd.autochat', 'vd.log', 'vd.guide.view', 'vd.guide.done', 'vd.guide.pub', 'vd.guide.web', 'vd.web', 'vd.conn', 'vd.presets'].includes(k)), 'only what a backup holds went up: ' + Object.keys(pushed).join(','));
+    ok(Object.keys(pushed).every(k => ['vd.pick', 'vd.opt', 'vd.models', 'vd.gpus', 'vd.autochat', 'vd.log', 'vd.web', 'vd.conn', 'vd.presets'].includes(k)), 'only what a backup holds went up: ' + Object.keys(pushed).join(','));
     ok(await t.page.evaluate(() => !BK_KEYS.includes('vd.sync')) && (await mem()).base === '1', 'the sync state stays on this device');
     // A change here goes up by itself; the instance's status changing does not.
     await t.page.evaluate(() => { opt.count = 2; savePick(); render(); });
@@ -1630,8 +1496,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await t.page.evaluate(() => getComputedStyle(document.querySelector('#seg-gpu .sug')).borderTopColor) === 'rgb(61, 220, 151)', 'in the theme\'s green');
     await t.page.click('#seg-gpu .sug');
     ok(await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.replace(/×$/, '') === 'RTX A6000', null, {timeout: 5000}).then(() => true, () => false), 'one press adds it and uses it');
-    ok(JSON.stringify(await recChips('seg-gpu')) === '["RTX A6000"]' && !(await sug()).length && JSON.stringify(await recChips('seg-gpu-m')) === '["RTX A6000"]',
-       'now it is in the list, marked recommended (the Manual tab too)');
+    ok(JSON.stringify(await recChips('seg-gpu')) === '["RTX A6000"]' && !(await sug()).length, 'now it is in the list, marked recommended');
     await t.page.locator('#seg-model button', {hasText: 'Qwen3.8-27B'}).click();
     ok(JSON.stringify(await sug()) === '["A100 PCIE"]' && !(await recChips('seg-gpu')).length,
        'Qwen3.8-27B: on the A6000 it would take the 8-bit build and answer slowly; the A100 holds the 4-bit one with 64K context, cheaply: ' + JSON.stringify(await sug()) + ' / ' + await t.text('txt-gpurec'));
@@ -1982,6 +1847,54 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
        'a user account: compaction settings skipped');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
+  }
+
+  console.log('Z. no Manual tab: fixes and safety rules on the Log tab, the Open WebUI how-to in Presets');
+  {
+    const t = await open(browser, {os: 'windows'}, {'vd.guide.done': {a1: true}, 'vd.guide.view': 'session', 'vd.guide.pub': 'ssh-ed25519 AAAA x', 'vd.guide.web': 'chat.example.com'},
+                         {permissions: ['clipboard-read', 'clipboard-write']});
+    await t.page.waitForTimeout(200);
+    const tabs = await t.page.evaluate(() => [...document.querySelectorAll('.tabs button')].map(b => b.dataset.tab));
+    ok(JSON.stringify(tabs) === '["deck","presets","log"]' && !(await t.page.locator('#tab-manual').count()), 'three tabs: Deck, Presets, Log');
+    ok(await t.page.evaluate(() => ['vd.guide.done', 'vd.guide.view', 'vd.guide.pub', 'vd.guide.web'].every(k => localStorage.getItem(k) === null)), 'what the old Manual tab kept is cleared');
+    await t.page.click('[data-tab="log"]');
+    const fixes = await t.page.locator('#fixes .fix').allInnerTexts();
+    ok(fixes.length === 18 && (await t.page.locator('#rules li').count()) === 5, 'the fixes and the safety rules are on the Log tab: ' + fixes.length);
+    ok(!/step [A-D]\d|part [A-D]\b|Manual tab/.test(fixes.join('\n')), 'no fix points at the old guide');
+    ok(fixes.some(f => /ssh : The term 'ssh' is not recognized/.test(f) && /Press Install OpenSSH on the Deck/.test(f)), 'Windows gets its own fixes');
+    await t.page.fill('#in-fix', 'does not support tools');
+    const fx = await t.page.locator('#fixes .fix').allInnerTexts();
+    ok(fx.length === 1 && /Update Ollama/.test(fx[0]) && /Tool calling: Legacy/.test(fx[0]), 'the search finds a fix, in Deck and Presets words: ' + fx[0]);
+    await t.page.fill('#in-fix', 'tmux');
+    ok(JSON.stringify(await t.page.locator('#fixes .fix code').allInnerTexts()) === '["touch ~/.no_auto_tmux"]', 'a command in a fix shows as code');
+    await t.page.fill('#in-fix', 'nothing like this');
+    ok(/No fix listed for that/.test(await t.text('fixes')), 'nothing found: says what to do instead');
+    // The Open WebUI how-to, for Windows.
+    await t.page.click('[data-tab="presets"]');
+    await t.page.click('#ps-owui-how summary');
+    const pres = await t.page.locator('#ps-owui-steps pre').allInnerTexts();
+    ok(pres.length === 3 && pres[0] === 'winget install --id=astral-sh.uv -e' && pres[1] === 'uv tool install --python 3.11 open-webui\nuv tool update-shell' &&
+       pres[2].startsWith('$dir = "$HOME\\open-webui"') && pres[2].endsWith('open-webui serve --host 127.0.0.1 --port 3000'), 'the Windows commands: ' + JSON.stringify(pres));
+    ok(await t.page.inputValue('#ps-ow-port') === '3000' && /port 3000 above/.test(await t.text('ps-owui-steps')), 'it starts on port 3000, which is the port to apply to');
+    await t.page.locator('#ps-owui-steps button').nth(1).click();
+    await t.page.waitForTimeout(100);
+    ok(await t.page.evaluate(() => navigator.clipboard.readText()) === pres[1], 'each block can be copied');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // On a Mac the commands are a Terminal's; a phone gets no how-to.
+    const t = await open(browser, {os: 'macos'});
+    await t.page.click('[data-tab="presets"]');
+    await t.page.click('#ps-owui-how summary');
+    const pres = await t.page.locator('#ps-owui-steps pre').allInnerTexts();
+    ok(pres[0] === 'curl -LsSf https://astral.sh/uv/install.sh | sh' && pres[2] === 'mkdir -p ~/open-webui && cd ~/open-webui\nDATA_DIR=~/open-webui open-webui serve --host 127.0.0.1 --port 3000', 'macOS: ' + JSON.stringify(pres));
+    await t.ctx.close();
+    const ph = await open(browser, {os: 'android', edition: 'Android module'});
+    await ph.page.click('[data-tab="presets"]');
+    ok(await ph.page.locator('#ps-owui-how').isHidden(), 'a phone gets no Open WebUI how-to');
+    ok(ph.errors.length === 0, 'no page errors ' + ph.errors.join(' | '));
+    await ph.ctx.close();
   }
 
   await browser.close();

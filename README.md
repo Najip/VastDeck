@@ -47,8 +47,10 @@ search filters: CUDA, driver and Ubuntu versions, open ports, rental time, bandw
 costs, TFLOPS and DLPerf (also per dollar), GPU memory and bandwidth, PCIe and NVLink,
 CPU, RAM, disk and upload speed, unverified machines and a static IP.
 
-Prefer to do it by hand? The **Manual** tab is a step-by-step guide with every command
-filled in from your choice, each marked with where to run it.
+Rented an instance on vast.ai yourself? Paste its SSH line in step 4 of the Deck and
+VastDeck takes it from there. Fixes for common error messages, and the safety rules,
+are on the **Log** tab; the ones VastDeck recognises in what the instance prints show
+up in Activity by themselves.
 
 ## The chat on the web
 

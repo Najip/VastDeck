@@ -1,9 +1,8 @@
 // VastDeck front end.
 //   Deck   - automatic mode: choose a model and a GPU, VastDeck rents, prepares and connects.
-//   Manual - the same choice as a step-by-step guide with commands to run yourself (manual.js).
 //   Presets - prompts, chat settings, memories, GPU tuning and rental templates (presets.js).
 // Card 2 also syncs the settings through a cloud drive (sync.js).
-//   Log    - what the app did.
+//   Log    - what the app did, and fixes for common errors (help.js).
 // Choosing works anywhere; everything that talks to the backend (Vast API, system
 // ssh, model search, log) only works inside the app.
 
@@ -78,7 +77,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) 
 
 // The page's settings that a backup carries (as PAGE_KEYS in backup.rs): sharing on
 // this device's network (vd.lan) stays with the device.
-const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.guide.view","vd.guide.done","vd.guide.pub","vd.guide.web","vd.web","vd.conn","vd.presets"];
+const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.web","vd.conn","vd.presets"];
 // A restore starts the page again with the backup's settings in its address
 // (#vd-restore=…): settings written to localStorage just before a reload are not
 // always there yet when the new page reads them. They are written here, before
@@ -271,22 +270,19 @@ function modelBuild(m, g, n){
   }
   return big ? {id: m.ollamaBig, size: m.sizeGB.fp8, label: "Q8"} : {id: m.ollama, size: m.sizeGB.fp4, label: "Q4"};
 }
-// Everything that follows from the choice. `stack` is "ollama" for the automatic
-// mode; the Manual tab can also ask for "vllm" (built-in models only).
-function computePlan(stack){
+// Everything that follows from the choice. VastDeck runs the model with Ollama.
+function computePlan(){
   const m = curModel(), g = curGpu(), n = Math.max(1, parseInt(opt.count, 10) || 1);
-  const s = (stack === "vllm" && !m.custom && m.vllm) ? "vllm" : "ollama";
   const prec = g.opt.prec, b = modelBuild(m, g, n);
-  const need = s === "vllm" ? (m.sizeGB[prec] || m.sizeGB.fp8 || m.sizeGB.fp4) : b.size;   // GB to download
+  const need = b.size;   // GB to download
   const autoCtx = Math.min(m.defaultCtx || 32768, g.opt.maxCtx);
   let ctx = opt.ctx > 0 ? opt.ctx : autoCtx;
   if(m.maxCtx > 0) ctx = Math.min(ctx, m.maxCtx);
   const autoDisk = Math.max(40, roundUp10(need + 15));
   const disk = opt.disk > 0 ? opt.disk : autoDisk;
-  return {m, g, n, s, prec, ctx, autoCtx, disk, autoDisk, need, id: s === "vllm" ? m.vllm : b.id,
-          build: s === "vllm" ? prec.toUpperCase() : b.label, vram: (g.vram || 0) * n};
+  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n};
 }
-let plan = null, mplan = null, lastCmd = "";
+let plan = null;
 
 function seg(elId, items, sel, on, o){
   const box = $(elId); if(!box) return; box.innerHTML = "";
@@ -309,30 +305,17 @@ function setPick(k, v){ pick[k] = v; clearOffers(); render(); if(k === "model") 
 function removeModel(key){ custom.models = custom.models.filter(m => m.key !== key); if(pick.model === key) pick.model = CAT.models[0].key; savePick(); clearOffers(); render(); }
 function removeGpu(key){ custom.gpus = custom.gpus.filter(g => g.key !== key); if(pick.gpu === key) pick.gpu = CAT.gpus[0].key; savePick(); clearOffers(); render(); }
 const money = (range, n) => String(range).replace(/\d+(\.\d+)?/g, x => (parseFloat(x) * n).toFixed(2));
-const vllmCommand = p => {
-  const parts = ["vllm serve " + p.m.vllm, "  --max-model-len " + p.ctx];
-  if(p.prec === "fp4") parts.push("  --quantization modelopt_fp4");
-  if(p.n > 1) parts.push("  --tensor-parallel-size " + p.n);
-  parts.push("  --gpu-memory-utilization " + p.g.opt.mem, "  --kv-cache-dtype fp8");
-  return parts.join("\n");
-};
 
 function render(){
-  plan = computePlan("ollama"); mplan = computePlan(pick.stack);
+  plan = computePlan();
   const m = plan.m, g = plan.g;
-  // Choosers: the same model and GPU chips on both tabs.
   const other = el("button", "more", "Other GPU…"); other.type = "button"; other.onclick = toggleGpuList;
   seg("seg-model", allModels(), pick.model, k => setPick("model", k), {onRemove: removeModel});
   seg("seg-gpu", allGpus(), pick.gpu, k => setPick("gpu", k), {onRemove: removeGpu, extra: other});
-  seg("seg-model-m", allModels(), pick.model, k => setPick("model", k));
-  seg("seg-gpu-m", allGpus(), pick.gpu, k => setPick("gpu", k));
   renderGpuRec();
   seg("seg-kind", [{key:"abl", name:"Abliterated", title:"Models with their refusals removed (abliterated, uncensored)"},
                    {key:"reg", name:"Regular", title:"Models as their makers released them"}],
       pick.kind, k => { pick.kind = k; store.set("vd.pick", pick); render(); if(!$("model-results").hidden || $("in-model").value.trim()) searchModels(); });
-  const noVllm = !!m.custom || !m.vllm;
-  seg("seg-stack", [{key:"ollama", name:"Ollama"}, {key:"vllm", name:"vLLM", disabled:noVllm}], mplan.s, k => setPick("stack", k));
-  $("txt-stack").textContent = noVllm ? "Models added through the search are GGUF files, which Ollama runs. vLLM needs the built-in models." : "";
 
   // Options show what Auto currently means.
   $("o-count").value = String(plan.n);
@@ -367,34 +350,7 @@ function render(){
   if(moreCount()) f.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
   $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalLabel();
 
-  renderManualPlan(); guideDirty = true; if(tab === "manual") renderGuide();
   if(gpuView === "rank" && !$("gpu-results").hidden) renderGpuRank();
-}
-
-// The Manual tab's plan table and the server command for the chosen stack.
-function renderManualPlan(){
-  const p = mplan, g = p.g, box = $("plan"); box.innerHTML = "";
-  const row = (k, v, tag) => { const r = el("div", "row"); r.appendChild(el("span", "k", k)); const val = el("span", "v", v);
-    if(tag) val.appendChild(el("span", "pill", tag)); r.appendChild(val); box.appendChild(r); };
-  row("Model", p.m.name, p.s === "vllm" ? "safetensors" : "GGUF");
-  row("Context (num_ctx)", p.ctx.toLocaleString(), (p.ctx / 1024) + "K");
-  row("Recommended disk", p.disk + " GB");
-  row(p.s === "vllm" ? "Precision" : "Model build", p.build || "as chosen", p.s === "vllm" && g.fp4 && p.prec === "fp4" ? "Blackwell" : "");
-  row("KV-cache quant", g.opt.kv);
-  row("GPU memory util", Math.round(g.opt.mem * 100) + "%");
-  row("Est. cost", "$" + money(g.cost, p.n) + "/hr");
-  const c = $("cmd"); c.innerHTML = "";
-  const add = (text, cls) => { if(cls) c.appendChild(el("span", cls, text)); else c.appendChild(document.createTextNode(text)); };
-  if(p.s === "vllm"){
-    lastCmd = vllmCommand(p);
-    add("vllm", "flag"); add(" serve "); add(p.id, "str");
-    lastCmd.split("\n").slice(1).forEach(l => { const mm = /^(\s*)(--[\w-]+)(.*)$/.exec(l); add("\n" + mm[1]); add(mm[2], "flag"); add(mm[3]); });
-  }else{
-    lastCmd = "OLLAMA_KV_CACHE_TYPE=" + g.opt.kv + " OLLAMA_CONTEXT_LENGTH=" + p.ctx + " ollama serve\nollama run " + p.id;
-    add("OLLAMA_KV_CACHE_TYPE", "flag"); add("="); add(g.opt.kv, "str"); add(" ");
-    add("OLLAMA_CONTEXT_LENGTH", "flag"); add("="); add(String(p.ctx), "str"); add(" ollama serve\n");
-    add("ollama", "flag"); add(" run "); add(p.id, "str");
-  }
 }
 
 // ---------------------------------------------------------------- small helpers
@@ -414,10 +370,9 @@ function dot(id, state){ $(id).className = "dot" + (state ? " " + state : ""); }
 let tab = "deck";
 function showTab(name){
   tab = name;
-  ["deck","manual","presets","log"].forEach(t => { $("tab-" + t).hidden = t !== name; });
+  ["deck","presets","log"].forEach(t => { $("tab-" + t).hidden = t !== name; });
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
   if(name === "deck"){ refreshPc(); autoSync(); }
-  if(name === "manual" && guideDirty) renderGuide();
   if(name === "presets") psRenderAll();
 }
 function appendLine(box, text, cls){
@@ -434,10 +389,10 @@ function actProgress(text){
   else { act(text, "dim").dataset.prog = "1"; }
 }
 // A known error message in what ssh or the instance printed gets its fix shown at
-// once (the list is in manual.js), one time per job.
+// once (the list is in help.js), one time per job.
 let hinted = new Set();
 function hintFor(line){
-  for(const f of GUIDE_FIXES){
+  for(const f of FIXES){
     if(f.match && f.match.test(line) && !hinted.has(f.err)){ hinted.add(f.err); act("Tip: " + f.hint.replace(/`/g, ""), "step"); }
   }
 }
@@ -746,7 +701,7 @@ function gpuRec(){
 }
 function renderGpuRec(){
   const r = gpuRec(), line = $("txt-gpurec"), m = plan && plan.m;
-  ["seg-gpu", "seg-gpu-m"].forEach(id => {
+  ["seg-gpu"].forEach(id => {
     const box = $(id); if(!box) return;
     box.querySelectorAll(".sug").forEach(b => b.remove());
     const chips = [...box.querySelectorAll("button:not(.more)")], keys = allGpus().map(g => g.key);
@@ -1008,7 +963,6 @@ function renderConn(){
   if(credit != null && conn.dph > 0 && billing()) cr += " · about " + Math.max(0, credit / conn.dph).toFixed(1) + " h at this rate";
   $("i-credit").textContent = cr;
   $("p-ollama").value = conn.ollamaPort; $("p-chat").value = conn.chatPort; $("p-local").value = conn.localChat;
-  $("m-addr").value = addr; if(document.activeElement !== $("m-ollama")) $("m-ollama").value = conn.ollamaPort;
   // Everything that goes over SSH waits for the instance to run. An open tunnel can
   // always be closed (and its chat opened) whatever the instance's state.
   const up = instUp(), why = conn.id && !up ? "The instance is not running. Start it first." : "";
@@ -1023,7 +977,6 @@ function renderConn(){
   $("btn-i-refresh").disabled = !hasKey;
   $("btn-i-stop").textContent = conn.id && stoppedLike() ? "Start instance" : "Stop instance";
   renderLan();
-  guideDirty = true; if(tab === "manual") renderGuide();
   // While an instance bills, closing the window asks first (see lib.rs).
   const g = billing();
   if(inApp && g !== guardOn){ guardOn = g; inv("close_guard", {active: g}).catch(() => {}); }
@@ -1050,7 +1003,6 @@ async function refreshPc(){
     $("txt-key").textContent = pubkey ? "SSH key ready (made for VastDeck)" : "No VastDeck SSH key yet";
     $("btn-key-make").hidden = !!pubkey || !st.ssh;
     $("btn-key-copy").hidden = !pubkey;
-    guideDirty = true; if(tab === "manual") renderGuide();
   }catch(e){ $("txt-ssh").textContent = "Check failed: " + msg(e); }
   refreshApi();
 }
@@ -1704,7 +1656,7 @@ async function waitSsh(){
   let hint = "";
   if(/permission denied/i.test(err)) hint = conn.id
     ? " The instance does not accept this " + dev() + "'s key."
-    : " For an instance rented by hand, add this " + dev() + "'s key first: Copy public key (step 2), then follow steps A1 and A6 on the Manual tab.";
+    : " For an instance rented on vast.ai yourself, save your Vast API key (step 3) and follow it there, so VastDeck adds this " + dev() + "'s key by itself; or Copy public key (step 2) and add it under Keys in the Vast console before you rent.";
   throw "SSH did not come up after " + TRIES + " tries (" + clock(Date.now() - t0) + "): " + err + "." + hint;
 }
 
@@ -2186,171 +2138,37 @@ function wireSshLine(inputId, noteId){
   });
 }
 
-// ---------------------------------------------------------------- Manual: the guide
-// Steps, fixes and rules come from manual.js. Values in the commands are filled in
-// from the choice above and from "Your values"; a missing one is marked, and its
-// command cannot be copied until it is there.
-let guideDirty = true;
-const guide = {view: store.get("vd.guide.view", "all"), done: store.get("vd.guide.done", {})};
-// The system the guide is written for: the one this build is made for (the app
-// reports the system it was compiled for), so the Windows build always gets
-// PowerShell and the Android module Termux. Nothing is guessed from the browser; a
-// page opened outside the app shows the general text.
-const guideOs = () => os;
-// Text that differs per system (see manual.js): the system's own entry, then
-// "unix" for everything but Windows, then "other".
+// ---------------------------------------------------------------- Log tab: fixes and rules
+// From help.js. Text that differs per system: the system's own entry, then "unix"
+// for everything but Windows, then "other". A page opened outside the app (no system
+// known) shows the general text.
 function osText(x){
   if(x == null || typeof x !== "object") return x;
-  const o = guideOs();
-  if(x[o] != null) return x[o];
-  if(o !== "windows" && x.unix != null) return x.unix;
+  if(x[os] != null) return x[os];
+  if(os !== "windows" && x.unix != null) return x.unix;
   return x.other != null ? x.other : "";
 }
-const forOs = x => !x.os || x.os.includes(guideOs());
-// Values a command may leave empty (they are not "missing").
-const OPTIONAL = new Set(["keyOpt"]);
-const WHEN = {once:"one time", instance:"each new instance", session:"each session"};
-const NEEDS = {sshPort:["the SSH line", "in-line-m"], sshHost:["the SSH line", "in-line-m"], pubKey:["the public SSH key", "m-pubkey"],
-               ollamaPort:["the Ollama port", "m-ollama"], model:["a model", null], webHost:["the web address", "m-web"]};
-const manualPub = () => (store.get("vd.guide.pub", "") || pubkey || "").trim();
-function guideValues(){
-  const p = mplan || computePlan(pick.stack);
-  // When the key under Your values is VastDeck's own, the tunnel command names its
-  // file; with a key of the user's own, ssh finds that one by itself.
-  const own = !!pubkey && manualPub() === pubkey.trim(), o = guideOs();
-  const keyOpt = !own || o === "android" ? "" : o === "windows" ? ' -i "$env:USERPROFILE\\.ssh\\vastdeck_ed25519"' : " -i ~/.ssh/vastdeck_ed25519";
-  const r = rentalNow();   // the rental template in use (presets.js)
-  return {model: p.id || "", ctx: String(p.ctx), disk: String(p.disk), need: String(Math.round(p.need)), kv: p.g.opt.kv, gpuName: p.g.name, count: String(p.n),
-          flash: r.flash === false ? "0" : "1", keep: r.keep || "-1",
-          sshPort: conn.port ? String(conn.port) : "", sshHost: conn.host || "", ollamaPort: conn.ollamaPort ? String(conn.ollamaPort) : "",
-          pubKey: manualPub(), vllmCmd: p.s === "vllm" ? vllmCommand(p) : "", keyOpt,
-          // Part D: the chat on this device (part C's app on a PC, the instance's
-          // own chat through the tunnel on a phone), and the address it gets.
-          webPort: o === "android" ? "8080" : "3000", webHost: store.get("vd.guide.web", "")};
-}
-// Writes text into `node`: {name} becomes the value (marked when missing) and
-// `text` becomes code. Returns the names of the values that are still missing.
-function fill(node, text, vals, plain){
-  const missing = [];
+const forOs = x => !x.os || x.os.includes(os);
+// Text with `code` in backticks, as code.
+function codeText(node, text){
   String(text).split(/(`[^`]*`)/).forEach(part => {
-    const code = !plain && part.length > 1 && part[0] === "`" && part[part.length - 1] === "`";
-    const target = code ? node.appendChild(el("code")) : node;
-    (code ? part.slice(1, -1) : part).split(/(\{[A-Za-z]+\})/).forEach(bit => {
-      const k = /^\{([A-Za-z]+)\}$/.exec(bit);
-      if(k && Object.prototype.hasOwnProperty.call(vals, k[1])){
-        const v = vals[k[1]];
-        if(!v && OPTIONAL.has(k[1])) return;
-        target.appendChild(el("span", "val" + (v ? "" : " missing"), v || "‹" + k[1] + "›"));
-        if(!v && !missing.includes(k[1])) missing.push(k[1]);
-      }else if(bit) target.appendChild(document.createTextNode(bit));
-    });
+    if(part.length > 1 && part[0] === "`" && part[part.length - 1] === "`") node.appendChild(el("code", null, part.slice(1, -1)));
+    else if(part) node.appendChild(document.createTextNode(part));
   });
-  return missing;
-}
-const stepShown = s => (!s.stack || s.stack === mplan.s) && forOs(s) &&
-  (guide.view === "all" || (guide.view === "instance" && s.when !== "once") || (guide.view === "session" && s.when === "session"));
-let guideSig = "";
-function renderGuide(){
-  if(!osReady) return;  // drawn once the app has said which system it is built for
-  guideDirty = false;
-  const vals = guideValues(), root = $("steps");
-  // Nothing that the guide shows has changed: leave it (and any focus in it) alone.
-  const sig = JSON.stringify([vals, guide.view, guide.done, mplan.s, guideOs()]);
-  if(sig === guideSig && root.childNodes.length) return;
-  guideSig = sig; root.innerHTML = "";
-  let total = 0, got = 0;
-  GUIDE_PARTS.forEach(part => {
-    const steps = GUIDE_STEPS.filter(s => s.part === part.key && stepShown(s));
-    if(!steps.length) return;
-    const sec = el("section", "part"), head = el("header", "phead");
-    head.appendChild(el("span", "pletter", part.key.toUpperCase()));
-    const ht = el("div"); ht.appendChild(el("h2", null, part.title)); ht.appendChild(el("p", null, part.text)); head.appendChild(ht);
-    const done = steps.filter(s => guide.done[s.id]).length;
-    head.appendChild(el("span", "pcount", done + " / " + steps.length));
-    total += steps.length; got += done;
-    sec.appendChild(head);
-    steps.forEach(s => {
-      const art = el("article", "gstep" + (guide.done[s.id] ? " done" : "")), tick = el("label", "tick"), cb = document.createElement("input");
-      cb.type = "checkbox"; cb.checked = !!guide.done[s.id];
-      cb.onchange = () => { if(cb.checked) guide.done[s.id] = true; else delete guide.done[s.id]; store.set("vd.guide.done", guide.done); renderGuide(); };
-      tick.appendChild(cb); tick.appendChild(el("span", "num", s.id.replace(/v$/, "").toUpperCase()));
-      const body = el("div", "sbody"), sh = el("div", "shead");
-      sh.appendChild(el("h3", null, s.title)); sh.appendChild(el("span", "when wh-" + s.when, WHEN[s.when]));
-      body.appendChild(sh);
-      s.body.forEach(it => {
-        if((it.stack && it.stack !== mplan.s) || !forOs(it)) return;
-        if(it.p){ fill(body.appendChild(el("p")), osText(it.p), vals); }
-        else if(it.note){ fill(body.appendChild(el("p", "gnote")), osText(it.note), vals); }
-        else if(it.expect){ const p = body.appendChild(el("p", "expect")); p.appendChild(el("b", null, "You should see ")); fill(p, osText(it.expect), vals); }
-        else if(it.rows){
-          const wrap = body.appendChild(el("div", "kvwrap"));
-          if(it.where) wrap.appendChild(el("span", "where w-" + it.where, osText(GUIDE_WHERE[it.where])));
-          const tb = wrap.appendChild(el("table", "gkv"));
-          it.rows.forEach(r => { const tr = tb.appendChild(el("tr")); tr.appendChild(el("th", null, r[0])); fill(tr.appendChild(el("td")), osText(r[1]), vals); });
-        }else if(it.cmd){
-          const box = body.appendChild(el("div", "gcmd")), bar = box.appendChild(el("div", "cmdbar"));
-          bar.appendChild(el("span", "where w-" + it.where, osText(GUIDE_WHERE[it.where])));
-          const status = bar.appendChild(el("span", "status")), btn = bar.appendChild(el("button", "copy", "Copy")); btn.type = "button";
-          const pre = box.appendChild(el("pre")), missing = fill(pre, osText(it.cmd), vals, true);
-          btn.onclick = () => {
-            if(missing.length){
-              const need = NEEDS[missing[0]] || [missing[0], null];
-              status.textContent = "Fill in " + need[0] + " first"; if(need[1]){ $(need[1]).focus(); }
-              setTimeout(() => { status.textContent = ""; }, 4000); return;
-            }
-            copy(pre.textContent); btn.textContent = "Copied"; btn.classList.add("done");
-            setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1600);
-          };
-        }
-      });
-      art.appendChild(tick); art.appendChild(body); sec.appendChild(art);
-    });
-    root.appendChild(sec);
-  });
-  $("prog").textContent = got + " of " + total + " steps done";
-  $("bar").style.width = (total ? Math.round(got / total * 100) : 0) + "%";
-  seg("seg-view", [{key:"all", name:"Full setup"}, {key:"instance", name:"New instance"}, {key:"session", name:"Daily session"}], guide.view,
-      k => { guide.view = k; store.set("vd.guide.view", k); renderGuide(); $("guide-col").scrollTop = 0; });
+  return node;
 }
 function renderFixes(){
   if(!osReady) return;
-  const f = $("in-fix").value.trim().toLowerCase(), box = $("fixes"), vals = guideValues(); box.innerHTML = "";
-  GUIDE_FIXES.filter(x => forOs(x) && (!f || (x.err + " " + x.when + " " + osText(x.fix)).toLowerCase().includes(f))).forEach(x => {
+  const f = $("in-fix").value.trim().toLowerCase(), box = $("fixes"); box.innerHTML = "";
+  FIXES.filter(x => forOs(x) && (!f || (x.err + " " + x.when + " " + osText(x.fix)).toLowerCase().includes(f))).forEach(x => {
     const row = box.appendChild(el("div", "fix")), th = row.appendChild(el("div", "ferr", x.err));
-    th.appendChild(el("span", null, x.when)); fill(row.appendChild(el("div", "ffix")), osText(x.fix), vals);
+    th.appendChild(el("span", null, x.when)); codeText(row.appendChild(el("div", "ffix")), osText(x.fix));
   });
-  if(!box.childNodes.length) box.appendChild(el("p", "hint", "No fix listed for that. Turn on Diagnostic detail on the Log tab, repeat the step, and save the log."));
+  if(!box.childNodes.length) box.appendChild(el("p", "hint", "No fix listed for that. Turn on Diagnostic detail above, repeat the step, and save the log."));
 }
-function wireManual(){
-  wireSshLine("in-line-m", "txt-line-m");
-  $("m-ollama").addEventListener("change", () => { const v = parseInt($("m-ollama").value, 10); if(v > 0 && v < 65536){ conn.ollamaPort = v; saveConn(); } });
-  const pk = $("m-pubkey"); pk.value = store.get("vd.guide.pub", "");
-  pk.addEventListener("input", () => {
-    if(tookSecret(pk, "txt-guard")){ store.set("vd.guide.pub", ""); renderGuide(); return; }
-    const v = pk.value.replace(/[\r\n]+/g, " ").replace(/[^A-Za-z0-9+\/=@ ._\-]/g, "").trim();
-    note("txt-guard", v && !/^ssh-/.test(v) ? "A public key line starts with ssh-, for example ssh-ed25519 AAAA…" : "", "warn");
-    store.set("vd.guide.pub", v); renderGuide();
-  });
-  // Part D's address: a host name only (a pasted https://… link is trimmed to it).
-  const wh = $("m-web"); wh.value = store.get("vd.guide.web", "");
-  wh.addEventListener("input", () => {
-    if(tookSecret(wh, "txt-web-m")){ store.set("vd.guide.web", ""); renderGuide(); return; }
-    const v = wh.value.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[\/?#].*$/, "").replace(/[^a-z0-9.\-]/g, "");
-    note("txt-web-m", v && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v) ? "A web address looks like chat.your-domain.com." : "", "warn");
-    store.set("vd.guide.web", v); renderGuide();
-  });
+function wireHelp(){
   $("in-fix").addEventListener("input", renderFixes);
-  const untick = keep => { GUIDE_STEPS.forEach(s => { if(!keep(s)) delete guide.done[s.id]; }); store.set("vd.guide.done", guide.done); renderGuide(); };
-  $("reset-session").onclick = () => untick(s => s.when !== "session");
-  $("reset-instance").onclick = () => {
-    untick(s => s.when === "once");
-    // A new instance has a new address. One VastDeck follows keeps its own.
-    if(!conn.id && conn.host && !busy){ inv("tunnel_stop").catch(() => {}); clearConn(); $("in-line-m").value = ""; $("in-line").value = "";
-      note("txt-line-m", "Cleared the SSH address. Paste the new instance's SSH line."); }
-  };
-  confirmClick($("reset-all"), "Click again to untick all", () => untick(() => false));
-  $("btn-copy-cmd").onclick = () => { copy(lastCmd); toast("Commands copied."); };
-  GUIDE_RULES.forEach(r => $("rules").appendChild(el("li", null, r)));
+  RULES.forEach(r => $("rules").appendChild(el("li", null, r)));
   renderFixes();
 }
 
@@ -2419,7 +2237,7 @@ function wire(){
   wireOptions();
 
   const saveDefault = () => { savePick(); toast("Saved. VastDeck will start with this choice."); };
-  $("btn-save").onclick = saveDefault; $("btn-save-m").onclick = saveDefault;
+  $("btn-save").onclick = saveDefault;
   $("btn-launch").onclick = () => {
     if(!inApp){ toast("Provisioning runs inside the VastDeck app."); return; }
     $("activity").scrollIntoView({block: "nearest"});
@@ -2510,7 +2328,7 @@ function wire(){
   $("btn-cmd").onclick = runCmd;
   $("in-cmd").addEventListener("keydown", e => { if(e.key === "Enter") runCmd(); });
   $("in-cmd").addEventListener("input", () => { tookSecret($("in-cmd"), "txt-cmd"); });
-  wireManual(); wireQuit(); wireWeb();
+  wireHelp(); wireQuit(); wireWeb();
 
   // Log tab
   const logPrefs = Object.assign({on:true, diag:false}, store.get("vd.log", {}));
@@ -2542,6 +2360,8 @@ function showAdvisory(s){
 }
 
 async function init(){
+  // What the old Manual tab kept (its progress, values and view) is not used any more.
+  ["vd.guide.view", "vd.guide.done", "vd.guide.pub", "vd.guide.web"].forEach(k => { try{ localStorage.removeItem(k); }catch(e){} });
   psInit(); syncInit(); wire(); render(); renderConn(); setBusyUi();
   if(!inApp) return;
   T.event.listen("vd-log", e => appendLine($("log-out"), e.payload));
@@ -2571,7 +2391,7 @@ async function init(){
   try{
     const info = await inv("app_info"); os = info.os || ""; osReady = true;
     $("edtag").textContent = info.edition + " edition · v" + info.version;
-    guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); renderLan(); deviceWords();
+    renderFixes(); renderLan(); deviceWords();
     // A release build of the Android module only runs on supported kernels.
     if(info.supported === false) showUnsupported(info.unsupported || "VastDeck does not support this device.");
     if (info.edition === "Full") {
@@ -2579,8 +2399,8 @@ async function init(){
       if (specs && specs.recommend_lite) showAdvisory(specs);
     }
   } catch (e) {
-    // Not in the app, or it did not answer: show the guide with its general text.
-    if(!osReady){ osReady = true; guideDirty = true; if(tab === "manual") renderGuide(); renderFixes(); }
+    // Not in the app, or it did not answer: the fixes with their general text.
+    if(!osReady){ osReady = true; renderFixes(); }
   }
   // Pick up where the last session left off: this PC, instance status, then the tunnel.
   // Not awaited: a slow or unreachable Vast must not hold up the rest of the start.

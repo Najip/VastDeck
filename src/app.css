@@ -36,17 +36,11 @@ h1{font-size:20px;margin:0;letter-spacing:.2px}
   padding:7px 11px;border-radius:9px;font-size:12.5px;cursor:pointer;transition:.12s}
 .seg button:hover{border-color:#39466a}
 .seg button[aria-pressed="true"]{background:var(--chipOn);border-color:var(--accent);color:#fff}
-.plan .row,.kv .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;
+.kv .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;
   padding:9px 0;border-bottom:1px dashed var(--border);font-size:13.5px}
-.plan .row:last-child,.kv .row:last-child{border-bottom:0}
+.kv .row:last-child{border-bottom:0}
 .k{color:var(--muted)}
 .v{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere}
-.pill{display:inline-block;background:var(--panel2);border:1px solid var(--border);
-  border-radius:7px;padding:2px 7px;font-size:12px;color:var(--accent2);margin-left:6px}
-.cmd{margin-top:14px;background:#070a10;border:1px solid var(--border);border-radius:9px;
-  padding:11px 12px;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-  font-size:11.5px;color:#cdd6e6;line-height:1.55;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
-.cmd .flag{color:var(--accent)} .cmd .str{color:var(--accent2)}
 .foot{display:flex;gap:10px;margin-top:16px}
 .btn{flex:1;text-align:center;padding:11px;border-radius:10px;font-size:13.5px;font-weight:600;
   border:1px solid var(--border);cursor:pointer;user-select:none;background:transparent;color:var(--txt);font-family:inherit}
@@ -144,7 +138,6 @@ input[readonly]{color:var(--muted)}
 /* Fastest for AI: the same types as one ranked list */
 .gview{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 6px}
 .gview .seg button{padding:6px 10px;font-size:12px}
-.gnote{margin:0 0 8px}
 .gt-row.rk{align-items:flex-start;padding:7px 0;border-top:1px dashed var(--border)}
 .gt-row.rk:first-child{border-top:0}
 .gt-row.rk input{margin-top:1px}
@@ -214,65 +207,9 @@ details.sub[open]{padding-bottom:12px}
 .pill2 i{font-style:normal;font-weight:400;color:var(--muted);margin-right:6px}
 .ports.two{grid-template-columns:1.4fr 1fr}
 
-/* ---- Manual: the guide (layout after the runbook it came from) ---- */
-.cols.manual{grid-template-columns:minmax(0,340px) minmax(0,1fr)}
-@media (max-width:760px){.cols.manual{grid-template-columns:1fr}}
-/* Side by side, the guide column scrolls in its own box, which ends where the left
-   column ends (contain:size: its content does not make the row taller). The page is
-   then only as long as the left column, and scrolling the guide stays in the guide. */
-@media (min-width:761px){
-  .cols.manual{align-items:stretch}
-  .col.guide{contain:size;overflow-y:auto;overscroll-behavior:contain;padding-right:6px;
-    scrollbar-width:thin;scrollbar-color:#2c3850 transparent}
-  .col.guide::-webkit-scrollbar{width:8px}
-  .col.guide::-webkit-scrollbar-thumb{background:#2c3850;border-radius:8px}
-}
-.bar{height:8px;border-radius:99px;background:var(--panel2);border:1px solid var(--border);overflow:hidden;margin:12px 0 6px}
-.bar i{display:block;height:100%;width:0;background:var(--accent2);transition:width .2s}
-.prog{font-size:12px;color:var(--muted);margin:0;font-variant-numeric:tabular-nums}
-#steps{display:flex;flex-direction:column;gap:18px}
-.part{display:flex;flex-direction:column;gap:10px}
-.phead{display:flex;gap:12px;align-items:center;margin:0 0 2px;flex-wrap:nowrap}
-.pletter{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;background:var(--txt);color:var(--bg);font-weight:700;flex:none;
-  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-.phead h2{font-size:16px;margin:0}
-.phead p{color:var(--muted);font-size:12.5px;margin:2px 0 0}
-.pcount{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
-/* "gstep", not "step": Activity lines already use a class named step. */
-.gstep{display:grid;grid-template-columns:50px minmax(0,1fr);background:var(--panel);border:1px solid var(--border);border-radius:var(--radius)}
-.gstep.done{border-color:#2c6e52}
-.gstep.done .shead h3{color:var(--muted);text-decoration:line-through}
-.tick{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 0;border-right:1px solid var(--border);cursor:pointer}
-.tick input{width:18px;height:18px;accent-color:var(--accent2);cursor:pointer;margin:0}
-.num{font-size:11.5px;font-weight:700;color:var(--muted);font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-.sbody{padding:12px 14px 14px;display:flex;flex-direction:column;gap:9px;min-width:0;font-size:13px;line-height:1.5}
-.sbody p{margin:0}
-.shead{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
-.shead h3{font-size:14.5px;margin:0}
-.when{font-size:11px;padding:3px 7px;border-radius:99px;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
-.wh-session{border-color:#2c6e52;color:var(--accent2)}.wh-instance{border-color:#6b5a1f;color:var(--warn)}
-.where{display:inline-block;font-size:11px;font-weight:700;padding:4px 7px;border-radius:4px;color:#06141c;background:#aebccb;white-space:nowrap;
-  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-.w-pc{background:#4fb6dc}.w-inst{background:#f0a24a}.w-vast{background:#f0a24a}.w-chat{background:#58c88a}
-.gcmd{background:#070a10;border:1px solid var(--border);border-radius:9px;overflow:hidden}
-.cmdbar{display:flex;align-items:center;gap:10px;padding:7px 9px;border-bottom:1px solid var(--border)}
-.cmdbar .status{margin-left:auto;font-size:12px;color:var(--warn);text-align:right}
-.copy{background:transparent;border:1px solid #39466a;color:var(--txt);border-radius:6px;padding:4px 12px;font-size:12px;cursor:pointer;flex:none;font-family:inherit}
-.copy:hover{border-color:var(--accent)}
-.copy.done{background:#2c6e52;border-color:#2c6e52}
-.gcmd pre{margin:0;padding:11px 13px;overflow-x:auto;color:#cdd6e6;font:11.5px/1.55 ui-monospace,"SF Mono",Menlo,Consolas,monospace;tab-size:4}
-.val{color:#ffd479;font-weight:600}
-.val.missing{color:var(--bad);border-bottom:1px dashed var(--bad)}
-.gkv .val,.sbody > p .val,.ffix .val{color:inherit}
 code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em;background:var(--panel2);border-radius:4px;padding:1px 4px}
-.kvwrap{display:flex;flex-direction:column;gap:6px;align-items:flex-start;overflow-x:auto}
-.gkv{border-collapse:collapse;width:100%;font-size:12.5px}
-.gkv th,.gkv td{text-align:left;vertical-align:top;padding:6px 9px;border-top:1px solid var(--border)}
-.gkv tr:last-child th,.gkv tr:last-child td{border-bottom:1px solid var(--border)}
-.gkv th{width:30%;font-weight:500;color:var(--muted)}
-.expect{border-left:3px solid var(--accent2);padding-left:10px}
-.expect b{color:var(--accent2);font-weight:600}
 .gnote{color:var(--muted);border-left:3px solid var(--border);padding-left:10px}
+/* Fixes and rules (Log tab, help.js). */
 .fix{display:grid;grid-template-columns:minmax(0,34%) minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid var(--border);font-size:12.5px;line-height:1.5}
 .fix:first-child{border-top:0}
 #fixes{margin-top:10px}
@@ -320,3 +257,7 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 /* The sign-in code, to read off and type on GitHub's page. */
 .gh-code{font-size:22px;letter-spacing:3px;font-weight:600}
 #gh-out:empty{display:none}
+/* The Open WebUI commands under "No Open WebUI on this PC yet?". */
+.owui-cmd{display:flex;gap:8px;align-items:flex-start;margin:4px 0 10px}
+.owui-cmd pre{flex:1;margin:0;background:#070a10;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;
+  white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}

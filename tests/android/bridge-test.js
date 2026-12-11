@@ -89,13 +89,12 @@ async function open(browser, env) {
   ok(act.includes('hello-from-instance') && act.includes('to-stderr'), 'its output streams into Activity');
   ok(act.some(l => l === '(exit code 4)'), 'and its exit code arrives');
 
-  console.log('3. log and Manual tab');
+  console.log('3. log and fixes');
   await t.page.click('[data-tab="log"]');
   await t.page.waitForFunction(() => /finished with exit code 4/.test(document.getElementById('log-out').textContent), null, {timeout: 15000});
   ok(true, 'the Log tab follows the log file');
-  await t.page.click('[data-tab="manual"]');
-  const where = await t.page.locator('#steps .gstep', {hasText: 'Open the tunnel'}).locator('.where').innerText();
-  ok(where === 'This phone · Termux', 'the Manual tab writes for Termux: ' + where);
+  const fixes = await t.page.locator('#fixes .fix').allInnerTexts();
+  ok(fixes.length > 0 && !fixes.some(f => /PowerShell|Open WebUI on this PC/.test(f)), 'the fixes are the phone\'s: none for Windows or the chat on a PC (' + fixes.length + ')');
   ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
 
   console.log('4. backup and restore through the bridge');

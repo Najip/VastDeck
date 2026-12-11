@@ -37,10 +37,7 @@ const EDITION: &str = "Android module";
 
 /// The page's own settings that a backup carries. Sharing the chat on this
 /// device's network (vd.lan) belongs to the device and stays behind.
-const PAGE_KEYS: [&str; 13] = [
-    "vd.pick", "vd.opt", "vd.models", "vd.gpus", "vd.autochat", "vd.log", "vd.guide.view", "vd.guide.done", "vd.guide.pub",
-    "vd.guide.web", "vd.web", "vd.conn", "vd.presets",
-];
+const PAGE_KEYS: [&str; 9] = ["vd.pick", "vd.opt", "vd.models", "vd.gpus", "vd.autochat", "vd.log", "vd.web", "vd.conn", "vd.presets"];
 
 /// The page's settings as a backup keeps them: the keys above only, and nothing of
 /// the running state of the device they came from (its tunnel, its ports, the chat

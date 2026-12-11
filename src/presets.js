@@ -561,7 +561,7 @@ function psRenderGpu(){
   const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
   note.id = "ps-gpu-note"; box.appendChild(note);
 }
-function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); }
+function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); skLoad(); psOwuiHow(); }
 
 // ---------------------------------------------------------------- save and load presets
 function psIoNote(text, warn){ const n = $("ps-io-note"); n.textContent = text; n.className = "hint" + (warn ? " warn" : ""); }
@@ -937,6 +937,32 @@ async function skCheck(){
     skNote(skName(skShown) + " takes it" + (r.results != null ? ": " + r.results + " result" + (r.results === 1 ? "" : "s") + " for a test search" : "") + ".");
   }catch(e){ skNote(msg(e), true); }
   finally{ skRender(); }
+}
+
+// "No Open WebUI on this PC yet?": installing it with uv (no Docker, no WSL) and
+// starting it from its own folder on port 3000, per system. Not on a phone.
+function psOwuiHow(){
+  const box = $("ps-owui-steps"); if(!box) return;
+  $("ps-owui-how").hidden = dev() === "phone";
+  if(box.dataset.os === os) return;
+  box.dataset.os = os; box.innerHTML = "";
+  const win = os === "windows";
+  const steps = [
+    ["Install uv, which fetches the right Python and Open WebUI for you" + (win ? ", then open a new PowerShell window:" : ":"),
+     win ? "winget install --id=astral-sh.uv -e" : "curl -LsSf https://astral.sh/uv/install.sh | sh"],
+    ["Install Open WebUI (a few minutes the first time), then open a new " + (win ? "PowerShell window" : "terminal") + ":",
+     "uv tool install --python 3.11 open-webui\nuv tool update-shell"],
+    ["Start it from its own folder, and leave the window open while you chat. Your chats and settings stay in that folder:",
+     win ? '$dir = "$HOME\\open-webui"\nNew-Item -ItemType Directory -Force $dir | Out-Null\nSet-Location $dir\n$env:DATA_DIR = $dir\nopen-webui serve --host 127.0.0.1 --port 3000'
+         : "mkdir -p ~/open-webui && cd ~/open-webui\nDATA_DIR=~/open-webui open-webui serve --host 127.0.0.1 --port 3000"],
+  ];
+  steps.forEach(([words, cmd], i) => {
+    box.appendChild(el("p", "hint", (i + 1) + ". " + words));
+    const row = el("div", "owui-cmd"), pre = el("pre", null, cmd), b = el("button", "btn sm", "Copy");
+    b.type = "button"; b.onclick = () => { copy(cmd); toast("Copied."); };
+    row.append(pre, b); box.appendChild(row);
+  });
+  box.appendChild(el("p", "hint", "4. Open http://localhost:3000 and make your account there: the first one becomes the admin. Then use port 3000 above and press Apply presets."));
 }
 
 // ---------------------------------------------------------------- start

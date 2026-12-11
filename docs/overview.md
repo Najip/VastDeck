@@ -38,8 +38,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   for listed email addresses, through a Cloudflare Tunnel run on this device.
 - **Sharing** — an optional switch lets other devices on the local network open the
   chat; the model API always stays on this PC.
-- **Manual** — the same choice as a step-by-step guide with every command filled in,
-  fixes for common errors and the safety rules.
+- **Fixes** — fixes for common errors and the safety rules, on the Log tab; known
+  errors get their fix in Activity by themselves.
 - **Chat** — Open WebUI, started on the rented machine and opened in your own browser.
 
 ## Editions

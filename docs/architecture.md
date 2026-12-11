@@ -2,10 +2,9 @@
 
 ## Pieces
 
-- **Frontend** (`src/`) — the GUI, plain HTML/CSS/JS. `app.js` holds the chooser, the
-  automatic workflow and the Manual tab's logic; `manual.js` holds the Manual tab's
-  guide (steps, fixes, safety rules) as data; `presets.js` holds the Presets tab and
-  `sync.js` the cloud sync.
+- **Frontend** (`src/`) — the GUI, plain HTML/CSS/JS. `app.js` holds the chooser and
+  the automatic workflow; `help.js` the fixes for common errors and the safety rules
+  (Log tab); `presets.js` the Presets tab; `sync.js` the cloud sync.
 - **Backend** (`src-tauri/`) — Rust / Tauri commands: SSH tunnel, Vast API calls, local
   config/DB, dependency checks, and launching the chat frontend.
 - **catalog.json** — the living data model (models, GPUs with per-GPU tuning, stacks,
@@ -181,27 +180,22 @@ carries one, built from Cloudflare's source at the commit pinned in the same fil
 against GitHub's and Cloudflare's own checksums and the release tag, and reports
 newer releases; `tools/cloudflared_pin.py bump` moves the pin.
 
-## Manual tab
+## Fixes and safety rules
 
-The step-by-step guide this app grew out of: every command filled in from the choice
-and the instance's values, each labelled with where it is run, with a copy button that
-refuses while a value is missing. It also lists fixes for known error messages; the
-ones VastDeck can recognise in what the instance prints are shown in Activity as tips.
+The Log tab lists fixes for common error messages (`help.js`, `FIXES`) with a search,
+and the safety rules (`RULES`). Fixes that only apply to some systems say so (`os`),
+and a fix may differ per system; the system is the one the build is made for (the
+app reports it; nothing is guessed from the browser). A fix with a `match` pattern is
+also shown in Activity by itself, once per job, when its error turns up in what ssh
+or the instance prints.
 
-Each system uses its own terminal, the one of the system the build is made for
-(the app reports the system it was compiled for; nothing is guessed from the
-browser): commands for this device are written for PowerShell on Windows, the
-Terminal on Linux and macOS, and Termux on Android, and the optional chat app on
-the PC is set up without WSL (Open WebUI through uv on Windows and macOS, Docker on
-Linux, on port 3000 so it never clashes with the tunnel's 8080). Steps, items and
-fixes that only apply to some systems say so in `manual.js`.
-
-Part D puts the chat on the web by hand, with cloudflared on this device (winget,
-Homebrew, Cloudflare's .deb or Termux's package): a quick link, optionally for listed
-email addresses, or an address on the user's own domain through `cloudflared tunnel
-login`, `create` and `route dns`. It serves the chat app from part C (port 3000) on a
-PC and the instance's own chat through the tunnel (8080) on a phone. No command
-holds a token: the login keeps its key file in the user's `.cloudflared` folder.
+The step-by-step Manual tab this app grew out of (the Qwen on Vast runbook) is gone:
+the Deck does each of its steps, an instance rented by hand is taken over by pasting
+its SSH line in step 4, and what it kept (`vd.guide.*`) is cleared at start and no
+longer in backups. Until VastDeck installs Open WebUI on this PC by itself, the Presets
+tab's **No Open WebUI on this PC yet?** shows the commands, per system: uv (no Docker,
+no WSL), started from its own folder (its secret key lives there) on port 3000, which
+is also the port Apply presets uses by default.
 
 ## Android module
 
