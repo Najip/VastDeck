@@ -797,6 +797,47 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
+  {
+    // models and disk on the instance: read when opened or on Refresh, delete one;
+    // a download that would not fit is not started, and the list opens
+    const inst = {id: 41, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]};
+    const G = 1e9, models = [
+      {name: "orcarouter/qwen4-35b-a3b-abliterated:latest", size: 33 * G, modified_at: "2026-12-10T08:00:00Z", details: {parameter_size: "35B", quantization_level: "Q4_K_M"}},
+      {name: "llama3.3:70b", size: 43 * G, modified_at: "2026-12-01T08:00:00Z", details: {parameter_size: "70B", quantization_level: "Q4_K_M"}}];
+    let t = await open(browser, { instances: [inst], remoteModels: {disk: (100 * G) + " " + (78 * G) + " " + (22 * G) + " /workspace/ollama", tags: models.slice(),
+      ps: [{name: "orcarouter/qwen4-35b-a3b-abliterated:latest", size: 36 * G, size_vram: 36 * G}, {name: "llama3.3:70b", size: 45 * G, size_vram: 27 * G}]} },
+      {'vd.conn': {id: 41, host: "ssh4.vast.ai", port: 12345, sshOk: "ssh4.vast.ai:12345", status: "running", intended: "running", ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForTimeout(150); await t.idle();
+    ok(!(await t.fake()).scripts.models, 'nothing is read before the panel is opened');
+    await t.page.click('#mdl summary');
+    await t.page.waitForSelector('#mdl-list .offer'); await t.idle();
+    const rows = await t.page.evaluate(() => [...document.querySelectorAll('#mdl-list .offer')].map(r => r.innerText.replace(/\s+/g, ' ')));
+    ok(rows.length === 2 && /chat model/.test(rows[0]) && /33\.0 GB · 35B · Q4_K_M/.test(rows[0]) && /loaded, all in GPU memory/.test(rows[0]), 'the chat model is marked, with its size and that it sits in GPU memory: ' + rows[0]);
+    ok(/loaded, 60% in GPU memory, the rest on the CPU \(slow\)/.test(rows[1]), 'a model that overflows to the CPU says so: ' + rows[1]);
+    ok(/Disk: 22\.0 GB free of 100 GB \(78% used\), where the models are \(\/workspace\/ollama\)/.test(await t.text('mdl-disk')) && /2 models · 22\.0 GB free/.test(await t.text('mdl-n')), 'disk space, read on demand: ' + await t.text('mdl-disk'));
+    const f0 = await t.fake();
+    ok(/OLLAMA_HOST="127\.0\.0\.1:11434"/.test(f0.scripts.models) && /api\/tags/.test(f0.scripts.models) && /api\/ps/.test(f0.scripts.models), 'the read asks Ollama itself');
+    fs.writeFileSync(path.join(OUT, 'models.sh'), f0.scripts.models);
+    ok((await dbl(t.page, '#mdl-list .offer:nth-child(2) button')) === 'Click again: deletes it', 'Delete asks for a second click');
+    await t.page.waitForFunction(() => document.querySelectorAll('#mdl-list .offer').length === 1, null, {timeout: 5000}); await t.idle();
+    ok(/ollama rm "llama3\.3:70b"/.test((await t.fake()).scripts.rm) && has(await t.activity(), /llama3\.3:70b is deleted/), 'deleted on the instance, and the list read again');
+    ok((await t.page.locator('#mdl-list .offer button').innerText()) === 'Delete' && (await dbl(t.page, '#mdl-list .offer button')) === 'Click again: Prepare downloads it again', 'deleting the chat model warns it would be downloaded again');
+    await t.page.waitForFunction(() => document.querySelectorAll('#mdl-list .offer').length === 0, null, {timeout: 5000}); await t.idle();
+    ok(/No models yet/.test(await t.text('mdl-list')), 'an empty list says what fills it');
+    await t.ctx.close();
+    t = await open(browser, { instances: [inst], prepCode: 5, prepLines: ["Only 12 GB is free on the instance, and the model needs about 33 GB."],
+      remoteModels: {disk: (100 * G) + " " + (88 * G) + " " + (12 * G) + " /root/.ollama/models", tags: [models[1]], ps: []} },
+      {'vd.conn': {id: 41, host: "ssh4.vast.ai", port: 12345, sshOk: "ssh4.vast.ai:12345", status: "running", intended: "running", ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForTimeout(150); await t.idle();
+    await t.page.click('#btn-i-prep'); await t.page.waitForTimeout(300); await t.idle();
+    const a = await t.activity(), f = await t.fake();
+    ok(/exit 5; fi/.test(f.scripts.prep) && /Only \$\{FREE\} GB is free/.test(f.scripts.prep), 'the download is not started when it cannot fit');
+    ok(has(a, /Prepare failed: The model does not fit on the instance's disk\. Delete models you no longer use/), 'it says why and what to do');
+    ok(await t.page.evaluate(() => document.getElementById('mdl').open) && /The chat model \(.*about 33 GB\) is not here and would not fit/.test(await t.text('mdl-disk')) && (await t.page.locator('#mdl-list .offer').count()) === 1,
+       'the list of models opens, to delete some there: ' + await t.text('mdl-disk'));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
 
   console.log('Q. model search: order of the results and community scores');
   {

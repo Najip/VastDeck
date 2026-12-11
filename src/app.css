@@ -187,6 +187,15 @@ details.sub>summary{cursor:pointer;padding:8px 0;font-size:12px;text-transform:u
 details.sub[open]>summary{color:var(--txt)}
 details.sub[open]{padding-bottom:12px}
 .subn{text-transform:none;letter-spacing:0;color:var(--accent);margin-left:2px}
+/* Models and disk on the instance (card 5) */
+.mdisk{margin:10px 0 4px;font-size:12.5px}
+.mbar{height:8px;border-radius:5px;background:var(--panel);border:1px solid var(--border);overflow:hidden;margin-top:6px}
+.mbar>i{display:block;height:100%;background:var(--accent)}
+.mbar.low>i{background:var(--warn)}
+.mdisk .low{color:var(--warn)}
+#mdl-list .offer small .warn{color:var(--warn)}
+.mtag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid var(--border);color:var(--muted);margin-left:6px}
+.mtag.on{color:var(--accent);border-color:var(--accent)}
 /* Backup and restore (card 2) */
 .bkinfo{font-size:12.5px;line-height:1.5;margin:10px 0 8px;overflow-wrap:anywhere}
 #bk-list .offer b{overflow-wrap:anywhere}

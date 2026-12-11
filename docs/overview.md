@@ -17,6 +17,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   reliability, region, datacenter hosts and sort order for the offer search, each
   range a slider with a box for the exact value, and More filters for the rest of
   Vast's search filters (versions, ports, costs, speeds, CPU, RAM and more).
+- **Models and disk on the instance** — the models downloaded there, whether a
+  loaded one sits fully in GPU memory, and the free disk space, read on demand;
+  delete a model to free space. A download that would not fit is not started.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
   missing) and a key pair of its own.
 - **Backup and restore** — one file that moves VastDeck to another device, whatever

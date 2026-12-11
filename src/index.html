@@ -210,6 +210,13 @@
             <button class="btn sm danger" id="btn-i-destroy">Destroy instance</button>
             <button class="btn sm" data-url="https://cloud.vast.ai/instances/">View in Vast console</button>
           </div>
+          <details class="more" id="mdl">
+            <summary>Models and disk on the instance <span class="moren" id="mdl-n"></span></summary>
+            <div class="mdisk" id="mdl-disk"></div>
+            <div id="mdl-list"></div>
+            <div class="btns" style="margin-top:8px"><button class="btn sm" id="btn-mdl-check">Refresh</button></div>
+            <p class="hint" id="mdl-msg"></p>
+          </details>
           <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk. The chat app runs on the rented machine, so its owner could read what you send: keep tokens and passwords out of it.</p>
           <div id="acct-wrap" hidden>
             <div class="or">Also on your Vast account:</div>

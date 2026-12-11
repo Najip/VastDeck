@@ -26,6 +26,10 @@ drives are credited in [CREDITS.md](CREDITS.md).
 4. Click **Provision & launch** and choose one of the offers. VastDeck rents it,
    downloads and loads the model, opens the tunnel and opens the chat in your browser.
    Press the button again later and it continues with the instance you already have.
+   **Models and disk on the instance** lists the models downloaded there (size, and
+   whether a loaded one sits fully in GPU memory) and the free disk space, read when
+   you open it or press Refresh; delete a model there to free space. A model that
+   would not fit on the disk is not downloaded: VastDeck says so and opens that list.
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 

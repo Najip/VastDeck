@@ -140,6 +140,15 @@
           "VASTDECK_GPU=full", "VASTDECK_CHAT_PORT=8080", "VASTDECK_READY"];
         realST(() => { lines.forEach(l => emit("vd-out", typeof l === "string" ? {id: a.id, line: l, replace: false, err: false} : Object.assign({id: a.id, err: true}, l)));
           emit("vd-done", {id: a.id, code: st.prepCode}); }, 5);
+      } else if(a.id === "models"){
+        // the models script: disk, the models Ollama has and the loaded ones
+        const m = st.remoteModels || {disk: "107374182400 64424509440 42949672960 /root/.ollama/models", tags: [], ps: []};
+        realST(() => { ["VASTDECK_DISK=" + m.disk, "VASTDECK_TAGS=" + (m.down ? "" : JSON.stringify({models: m.tags})), "VASTDECK_PS=" + (m.down ? "" : JSON.stringify({models: m.ps}))]
+          .forEach(l => emit("vd-out", {id: a.id, line: l, replace: false, err: false})); emit("vd-done", {id: a.id, code: 0}); }, 5);
+      } else if(a.id === "rm"){
+        const n = (/ollama rm "([^"]+)"/.exec(a.script) || [])[1];
+        if(st.remoteModels) st.remoteModels.tags = st.remoteModels.tags.filter(x => x.name !== n);
+        realST(() => { emit("vd-out", {id: a.id, line: "deleted '" + n + "'", replace: false, err: false}); emit("vd-done", {id: a.id, code: 0}); }, 5);
       } else realST(() => { emit("vd-out", {id: a.id, line: "out of " + a.id, replace: false, err: false}); emit("vd-done", {id: a.id, code: 0}); }, 5);
       return null;
     },
