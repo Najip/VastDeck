@@ -156,6 +156,7 @@ const R_MORE = [
   {grp:"Machine"},
   {chk:"unverified", label:"Unverified machines too"},
   {chk:"staticIp", label:"Static IP address only"},
+  {chk:"wholeMachine", label:"Whole machine only (nobody else rents part of it)"},
   {key:"minDays", label:"Rentable for at least", unit:"days", min:1, max:365, log:true, fmax:3650},
   {key:"minCuda", label:"CUDA version at least", min:10, max:13.5, step:0.1, fmax:99},
   {key:"minDriver", label:"Driver version at least", min:450, max:620, step:5, text:"driver"},
@@ -166,7 +167,9 @@ const R_MORE = [
   {key:"maxUpCost", label:"Upload cost at most", unit:"$/TB", min:0.5, max:100, log:true, any:"high", fmax:10000},
   {key:"minFlopsPerDph", label:"TFLOPS per $/hr at least", min:1, max:1000, log:true, fmax:100000},
   {key:"minDlperfPerDph", label:"DLPerf per $/hr at least", min:1, max:1000, log:true, fmax:100000},
+  {key:"maxStorageCost", label:"Disk cost at most", unit:"$/GB/mo", min:0.01, max:2, log:true, any:"high", fmax:100},
   {grp:"GPU"},
+  {chk:"noDisplay", label:"No display attached to the GPU"},
   {key:"minFlops", label:"Total TFLOPS at least", min:1, max:2000, log:true, fmax:100000},
   {key:"minGpuRam", label:"Memory per GPU at least", unit:"GB", min:4, max:192, log:true, fmax:4096},
   {key:"minGpuTotalRam", label:"Total GPU memory at least", unit:"GB", min:4, max:1536, log:true, fmax:65536},
@@ -174,7 +177,11 @@ const R_MORE = [
   {key:"minPcieBw", label:"PCIe bandwidth at least", unit:"GB/s", min:1, max:128, log:true, fmax:1024},
   {key:"minNvlink", label:"NVLink bandwidth at least", unit:"GB/s", min:10, max:2000, log:true, fmax:100000},
   {key:"minDlperf", label:"DLPerf at least", min:1, max:8192, log:true, fmax:100000},
+  {key:"minComputeCap", label:"Compute capability at least", min:5, max:12, step:0.1, fmax:20},
+  {key:"minPciGen", label:"PCIe generation at least", min:1, max:6, step:1, int:true, fmax:9},
   {grp:"Host"},
+  {chk:"avx", label:"CPU with AVX"},
+  {key:"cpuArch", label:"CPU architecture", list:["amd64", "arm64"], text:"arch"},
   {key:"minCpuCores", label:"CPU cores at least", min:1, max:256, log:true, fmax:1024},
   {key:"minRam", label:"RAM at least", unit:"GB", min:4, max:4096, log:true, fmax:65536},
   {key:"minCpuGhz", label:"CPU clock at least", unit:"GHz", min:1, max:6, step:0.1, fmax:10},
@@ -220,6 +227,8 @@ function rangeParse(s, raw){
   if(!t) return {v: s.text ? "" : 0};
   if(s.text === "driver") return /^\d{1,3}(\.\d{1,3}){0,2}$/.test(t) && parseInt(t, 10) > 0 ? {v: t} : {err: "A driver version looks like 570 or 570.86.05."};
   if(s.text === "ubuntu") return /^\d{2}\.\d{2}$/.test(t) ? {v: t} : {err: "An Ubuntu version looks like 22.04."};
+  if(s.text === "arch"){ const a = {amd64:"amd64", x86_64:"amd64", "x86-64":"amd64", x64:"amd64", arm64:"arm64", aarch64:"arm64"}[t.toLowerCase()];
+    return a ? {v: a} : {err: "The CPU architecture is amd64 (x86-64) or arm64."}; }
   const n = parseFloat(t), lo = s.fmin != null ? s.fmin : 0, hi = s.fmax != null ? s.fmax : s.max;
   return isFinite(n) && n >= lo && n <= hi ? {v: n} : {err: s.label + " takes " + lo + " to " + hi + (s.unit ? " " + s.unit : "") + "."};
 }
@@ -373,8 +382,24 @@ function render(){
   if(opt.dc) f.push("Secure Cloud only");
   if(moreCount()) f.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
   $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalWant() + rentalLabel();
+  $("o-sum").textContent = optSummary();
 
   if(gpuView === "rank" && !$("gpu-results").hidden) renderGpuRank();
+}
+
+// The folded Options in one line: what is set, defaults included where they matter.
+function optSummary(){
+  const sel = id => { const o = $(id).selectedOptions[0]; return o ? o.textContent : ""; };
+  const t = [plan.n + " GPU" + (plan.n > 1 ? "s" : ""), "context " + (plan.ctx / 1024) + "K", plan.disk + " GB disk",
+    opt.rent === "bid" ? "interruptible" + (opt.bid ? " +" + opt.bid + "%" : "") : opt.rent === "reserved" ? "reserved " + monthsText(opt.term) : "on demand",
+    sel("o-sort").toLowerCase() + " first"];
+  if(opt.region !== "any" && REGIONS[opt.region]) t.push(REGIONS[opt.region].name);
+  if(opt.maxDph > 0) t.push("up to $" + Number(opt.maxDph).toFixed(2) + "/hr");
+  if(Number(opt.minDown) > 0) t.push("≥ " + fmtNum(opt.minDown) + " Mbps");
+  if(Number(opt.minRel) > 0) t.push("≥ " + fmtNum(opt.minRel) + "% reliable");
+  if(opt.dc) t.push("Secure Cloud");
+  if(moreCount()) t.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
+  return t.join(" · ");
 }
 
 // ---------------------------------------------------------------- small helpers
@@ -1579,12 +1604,46 @@ function renderOffers(list, relaxed, p){
       o.reliability ? "reliability " + (o.reliability * 100).toFixed(1) + "%" : "",
       o.dlperf ? "DLPerf " + Math.round(o.dlperf) + (o.dlperf_per_dph ? " (" + Math.round(o.dlperf_per_dph) + " per $/hr)" : "") : "",
       o.vram_gb ? (o.vram_gb * (o.num_gpus || 1)) + " GB GPU memory" : ""].filter(Boolean).join(" · "));
-    info.appendChild(b); info.appendChild(sm);
+    info.appendChild(b); info.appendChild(sm); info.appendChild(offerDetails(o));
     const btn = el("button", "btn sm", "Rent"); btn.type = "button";
     confirmClick(btn, kind === "bid" ? "Click again: bid $" + pay.toFixed(3) + "/hr" : kind === "reserved" ? "Click again: prepays $" + Number(o.prepay).toFixed(2) : "Click again: billing starts",
       () => guarded("Renting", () => rentAndLaunch(o)));
     row.appendChild(info); row.appendChild(btn); box.appendChild(row);
   });
+}
+// What Vast's own offer card shows, folded under an offer: the host, the GPUs, the
+// board and PCIe link, CPU, RAM, disk, network and the parts of the price.
+function offerDetails(o){
+  const d = el("details", "odet"), grid = el("div", "okv");
+  d.appendChild(el("summary", null, "Details"));
+  const n = (x, digits) => x == null || !isFinite(Number(x)) ? "" : Number(x).toFixed(digits == null ? 0 : digits);
+  const join = (...parts) => parts.filter(Boolean).join(" · ");
+  const tier = o.datacenter ? "Secure Cloud (datacenter)" : o.verification === "unverified" ? "unverified" : "verified";
+  const gpus = (o.num_gpus > 1 ? o.num_gpus + "× " : "") + (o.gpu_name || "GPU");
+  const rows = [
+    ["Host", join(o.host_id ? "host " + o.host_id : "", o.machine_id ? "machine " + o.machine_id : "", tier, o.static_ip ? "static IP" : "",
+                  o.gpu_frac != null && o.gpu_frac < 1 ? "shares the machine" : o.gpu_frac >= 1 ? "whole machine" : "")],
+    ["Location", o.geolocation || ""],
+    ["GPU", join(gpus, o.vram_gb ? o.vram_gb + " GB each" + (o.mem_bw ? " at " + n(o.mem_bw) + " GB/s" : "") : "",
+                 o.total_flops ? n(o.total_flops, 1) + " TFLOPS" : "", o.compute_cap ? "compute " + n(o.compute_cap, 1) : "")],
+    ["Speed", join(o.dlperf ? "DLPerf " + n(o.dlperf, 1) : "", o.dlperf_per_dph ? n(o.dlperf_per_dph, 1) + " per $/hr" : "", o.flops_per_dph ? n(o.flops_per_dph, 1) + " TFLOPS per $/hr" : "")],
+    ["CUDA", join(o.cuda ? "up to " + n(o.cuda, 1) : "", o.driver ? "driver " + o.driver : "")],
+    ["PCIe", join(o.pci_gen ? "gen " + n(o.pci_gen, 1).replace(/\.0$/, "") : "", o.gpu_lanes ? o.gpu_lanes + " lanes" : "", o.pcie_bw ? n(o.pcie_bw, 1) + " GB/s" : "",
+                  o.nvlink_bw > 0 ? "NVLink " + n(o.nvlink_bw, 1) + " GB/s" : "")],
+    ["Board", o.mobo || ""],
+    ["CPU", join(o.cpu_name || "", o.cpu_cores ? n(o.cpu_cores, 1).replace(/\.0$/, "") + (o.cpu_cores_all ? " of " + o.cpu_cores_all : "") + " cores" : "",
+                 o.cpu_ghz ? n(o.cpu_ghz, 1) + " GHz" : "", o.cpu_arch || "", o.avx ? "AVX" : "")],
+    ["RAM", o.ram_gb ? o.ram_gb + " GB" : ""],
+    ["Disk", join(o.disk_name || "", o.disk_bw ? n(o.disk_bw) + " MB/s" : "", o.disk_space ? n(o.disk_space) + " GB free" : "")],
+    ["Network", join(o.inet_down ? n(o.inet_down) + " Mbps down" : "", o.inet_up ? n(o.inet_up) + " Mbps up" : "", o.direct_port_count ? o.direct_port_count + " open ports" : "")],
+    ["Data cost", join(o.down_cost != null ? "$" + n(o.down_cost * 1000, 2) + "/TB down" : "", o.up_cost != null ? "$" + n(o.up_cost * 1000, 2) + "/TB up" : "")],
+    ["Price", join(o.dph_base != null ? "GPU $" + n(o.dph_base, 3) + "/hr" : "", o.storage_dph != null ? "disk $" + n(o.storage_dph, 4) + "/hr" : "",
+                   o.storage_cost != null ? "disk $" + n(o.storage_cost, 3) + "/GB a month" : "", o.discount_max > 0 ? "reserved up to " + Math.round(o.discount_max * 100) + "% off" : "")],
+    ["Rentable", o.max_days != null ? "for " + n(o.max_days, o.max_days < 10 ? 1 : 0) + " more days" : ""]
+  ];
+  rows.forEach(([k, v]) => { if(v){ grid.appendChild(el("span", "k", k)); grid.appendChild(el("span", null, v)); } });
+  d.appendChild(grid);
+  return d;
 }
 async function findOffers(){
   clearOffers();
@@ -2421,8 +2480,9 @@ function wireOptions(){
   fillSel("o-ctx", [["0", "Auto"]].concat([8, 16, 32, 64, 128, 256].map(k => [String(k * 1024), k + "K"])));
   fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
-  fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["reliability", "Most reliable"],
-                     ["dlperf", "Fastest GPU (DLPerf)"], ["value", "Best value (DLPerf per $)"]]);
+  fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["up", "Fastest upload"], ["reliability", "Most reliable"],
+                     ["dlperf", "Fastest GPU (DLPerf)"], ["value", "Best value (DLPerf per $)"], ["flops", "Most TFLOPS"],
+                     ["flopsValue", "Most TFLOPS per $"], ["duration", "Longest rental"]]);
   fillSel("o-rent", [["ondemand", "On-demand"], ["bid", "Interruptible (bid)"], ["reserved", "Reserved (prepaid)"]]);
   fillSel("o-bid", [["0", "Lowest that wins"], ["10", "+10%"], ["25", "+25%"], ["50", "+50%"], ["100", "+100%"]]);
   fillSel("o-term", TERMS.map(n => [String(n), monthsText(n)]));
@@ -2456,7 +2516,10 @@ function wireOptions(){
     }
     grid.appendChild(rangeCtl(s));
   });
-  $("btn-opt-reset").onclick = () => { Object.assign(opt, OPT0, {more:{}}); store.set("vd.opt", opt); clearOffers(); render(); toast("Options are back to their defaults."); };
+  $("btn-opt-reset").onclick = e => { e.preventDefault(); e.stopPropagation(); Object.assign(opt, OPT0, {more:{}}); store.set("vd.opt", opt); clearOffers(); render(); toast("Options are back to their defaults."); };
+  // Options open or folded to one line, as left last time.
+  const box = $("o-box"); box.open = store.get("vd.optOpen", true) !== false;
+  box.addEventListener("toggle", () => store.set("vd.optOpen", box.open));
 }
 function wire(){
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));

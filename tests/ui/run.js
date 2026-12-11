@@ -2020,6 +2020,57 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AD. like Vast\'s search: Options fold to one line, every filter and order, offer details');
+  {
+    const rich = Object.assign({}, offer, {host_id: 1234, machine_id: 5678, total_flops: 104.8, flops_per_dph: 74.2, compute_cap: 12, driver: "570.86.05", cuda: 12.8,
+      pci_gen: 5, gpu_lanes: 16, pcie_bw: 53.2, nvlink_bw: 0, mobo: "ROMED8-2T", cpu_name: "AMD EPYC 7543 32-Core Processor", cpu_cores: 16, cpu_cores_all: 64,
+      cpu_ghz: 3.7, cpu_arch: "amd64", avx: true, ram_gb: 128, disk_name: "Samsung SSD 990", disk_bw: 5821, disk_space: 200, inet_up: 820, down_cost: 0.002,
+      up_cost: 0.003, dph_base: 1.4, storage_dph: 0.0121, storage_cost: 0.15, discount_max: 0.4, max_days: 120, static_ip: true, gpu_frac: 1, vram_gb: 96, mem_bw: 1792,
+      dlperf: 210.5, dlperf_per_dph: 149.1, datacenter: true});
+    let t = await open(browser, { offersStrict: [rich] });
+    ok(await t.page.locator('#o-box').evaluate(d => d.open) && await t.page.locator('#o-sum').isHidden(), 'Options open at first');
+    await t.page.click('#o-box > summary .olab');
+    ok(!(await t.page.locator('#o-box').evaluate(d => d.open)) && await t.page.locator('.opts').isHidden(), 'folded');
+    const sum = await t.text('o-sum');
+    ok(/^1 GPU · context \d+K · \d+ GB disk · on demand · cheapest first · ≥ 200 Mbps · ≥ 98% reliable$/.test(sum), 'one line says what is set: ' + sum);
+    await t.page.reload(); await t.page.waitForTimeout(300);
+    ok(!(await t.page.locator('#o-box').evaluate(d => d.open)), 'and stays folded the next time');
+    await t.page.click('#o-box > summary .olab');
+    ok(await t.page.locator('#o-box').evaluate(d => d.open), 'opens again');
+    // The reset link in the header resets without folding.
+    await t.page.selectOption('#o-sort', 'flops'); await t.page.click('#btn-opt-reset');
+    ok(await t.page.locator('#o-box').evaluate(d => d.open) && await t.page.inputValue('#o-sort') === 'price', 'reset works and leaves it open');
+    ok(JSON.stringify(await t.page.locator('#o-sort option').evaluateAll(os => os.map(o => o.value))) ===
+       '["price","down","up","reliability","dlperf","value","flops","flopsValue","duration"]', 'every order Vast has');
+    // The filters that were missing.
+    await t.page.click('#o-more > summary');
+    for(const g of ['Machine', 'Price', 'GPU', 'Host']) await t.page.click('#o-more details.sub[data-grp="' + g + '"] > summary');
+    await t.page.check('#f-wholeMachine'); await t.page.check('#f-noDisplay'); await t.page.check('#f-avx');
+    await t.page.fill('#f-cpuArch', 'aarch64'); await t.page.press('#f-cpuArch', 'Enter');
+    await t.page.fill('#f-minComputeCap', '8.9'); await t.page.press('#f-minComputeCap', 'Enter');
+    await t.page.fill('#f-minPciGen', '4'); await t.page.press('#f-minPciGen', 'Enter');
+    await t.page.fill('#f-maxStorageCost', '0.2'); await t.page.press('#f-maxStorageCost', 'Enter');
+    await t.page.fill('#f-cpuArch', 'sparc'); await t.page.press('#f-cpuArch', 'Enter');
+    ok((await t.page.locator('#toast').innerText()).includes('amd64 (x86-64) or arm64') && await t.page.inputValue('#f-cpuArch') === 'arm64', 'a CPU architecture is checked; aarch64 means arm64');
+    ok((await t.text('o-more-n')) === '(7 on)', 'all counted: ' + await t.text('o-more-n'));
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    const f = calls(await t.fake(), 'vast_search')[0][1].filter;
+    ok(f.wholeMachine === true && f.noDisplay === true && f.avx === true && f.cpuArch === 'arm64' && f.minComputeCap === 8.9 && f.minPciGen === 4 && f.maxStorageCost === 0.2,
+       'they reach the search: ' + JSON.stringify(f));
+    // An offer stays one short row; Details shows what Vast's card shows.
+    const det = t.page.locator('#offers .offer details.odet').first();
+    ok(!(await det.evaluate(d => d.open)), 'details folded');
+    await det.locator('summary').click();
+    const kv = (await det.locator('.okv').innerText()).replace(/\t/g, ' ').split('\n').filter(Boolean);
+    const want = ['Host', 'host 1234 · machine 5678 · Secure Cloud (datacenter) · static IP · whole machine', 'GPU', 'RTX PRO 6000 · 96 GB each at 1792 GB/s · 104.8 TFLOPS · compute 12.0',
+      'PCIe', 'gen 5 · 16 lanes · 53.2 GB/s', 'CPU', 'AMD EPYC 7543 32-Core Processor · 16 of 64 cores · 3.7 GHz · amd64 · AVX', 'Disk', 'Samsung SSD 990 · 5821 MB/s · 200 GB free',
+      'Data cost', '$2.00/TB down · $3.00/TB up', 'Price', 'GPU $1.400/hr · disk $0.0121/hr · disk $0.150/GB a month · reserved up to 40% off', 'Rentable', 'for 120 more days'];
+    const joined = kv.join(' | ');
+    ok(want.every(w => kv.includes(w)), 'the details: ' + joined);
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('AA. how the window is drawn: the way in use, the choice, and the fallback');
   {
     // Windows, Lite: Automatic is DirectX, else the CPU.

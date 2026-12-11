@@ -59,8 +59,16 @@ and the Rent button names the amount. Destroying a reserved instance early takes
 the discount plus a 5% fee, and stopping it frees its GPU for others). Each range has
 a slider and a box for the exact value. **More filters** opens the rest of Vast's
 search filters: CUDA, driver and Ubuntu versions, open ports, rental time, bandwidth
-costs, TFLOPS and DLPerf (also per dollar), GPU memory and bandwidth, PCIe and NVLink,
-CPU, RAM, disk and upload speed, unverified machines and a static IP.
+and disk costs, TFLOPS and DLPerf (also per dollar), GPU memory and bandwidth,
+compute capability, PCIe generation and bandwidth, NVLink, CPU cores, clock,
+architecture and AVX, RAM, disk and upload speed, a GPU without a display, the whole
+machine only, unverified machines and a static IP. **Show first** has Vast's orders
+too (price, download and upload speed, reliability, DLPerf, TFLOPS, either per dollar,
+and the longest rental). Options fold to one line that says what is set, and stay
+the way you left them. Each offer is one short row; **Details** under it shows what
+Vast's own offer card shows: the host and machine, the GPUs and their memory speed,
+TFLOPS, CUDA and driver, the PCIe link and board, the CPU, RAM, disk, network, data
+and disk costs, the parts of the price and how long the machine can be rented.
 
 Rented an instance on vast.ai yourself? Paste its SSH line in step 4 of the Deck and
 VastDeck takes it from there. Fixes for common error messages, and the safety rules,

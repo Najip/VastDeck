@@ -53,7 +53,9 @@
         <p class="hint" id="txt-gpu"></p>
       </div>
       <div class="field">
-        <label>Options <a class="link" id="btn-opt-reset">reset</a></label>
+        <!-- Folds to one line that says what is set. -->
+        <details class="obox" id="o-box" open>
+        <summary><span class="olab">Options</span> <a class="link" id="btn-opt-reset">reset</a> <span class="osum" id="o-sum"></span></summary>
         <div class="opts">
           <div><label for="o-count">GPUs</label><select id="o-count"></select></div>
           <div><label for="o-ctx">Context</label><select id="o-ctx"></select></div>
@@ -72,6 +74,7 @@
           <div id="o-more-body"></div>
         </details>
         <p class="hint">Slide, or type the exact value in the box. A slider at its far end, or an empty box, means any. Leave Disk and Context on Auto to use the recommended value. Both are fixed when the instance is rented: a disk cannot be enlarged later, and a new context needs a new instance.</p>
+        </details>
       </div>
       <div class="sum" id="sum"></div>
       <p class="hint warn" id="txt-fit" hidden></p>
