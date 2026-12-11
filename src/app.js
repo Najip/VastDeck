@@ -399,11 +399,15 @@ function computePlan(){
   // else the largest step (256K). maxKnown tells whether that limit is known.
   const maxKnown = m.maxCtx > 0;
   const maxCtx = fit > 0 ? Math.min(fit, maxKnown ? m.maxCtx : CTX_STEPS[0]) : usual;
-  let ctx = opt.ctx > 0 ? opt.ctx : opt.ctx < 0 ? maxCtx : autoCtx;
+  // A context chosen by hand that this GPU cannot hold beside the model (or that is
+  // past the model's own limit) is not used: the most that fits is, and the dropdown
+  // greys such choices out. When the GPU's memory is not known, nothing is ruled out.
+  const ctxTop = fit > 0 ? maxCtx : 0;
+  let ctx = opt.ctx > 0 ? (ctxTop && opt.ctx > ctxTop ? ctxTop : opt.ctx) : opt.ctx < 0 ? maxCtx : autoCtx;
   if(m.maxCtx > 0) ctx = Math.min(ctx, m.maxCtx);
   const autoDisk = Math.max(40, roundUp10(need + 15));
   const disk = opt.disk > 0 ? opt.disk : autoDisk;
-  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n, maxCtx, maxKnown};
+  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n, maxCtx, maxKnown, ctxTop};
 }
 let plan = null;
 
@@ -446,6 +450,13 @@ function render(){
   $("o-ctx").value = String(opt.ctx || 0);
   $("o-ctx").options[0].textContent = "Auto (" + (plan.autoCtx / 1024) + "K)";
   $("o-ctx").options[1].textContent = "Max (" + (plan.maxCtx / 1024) + "K)";
+  // Sizes that do not fit this GPU beside the model are greyed out. One chosen before
+  // (for another GPU) stays shown, with what is used in its place.
+  [...$("o-ctx").options].slice(2).forEach(o => {
+    const v = Number(o.value), over = plan.ctxTop > 0 && v > plan.ctxTop;
+    o.disabled = over;
+    o.textContent = (v / 1024) + "K" + (!over ? "" : v === opt.ctx ? " (does not fit: " + (plan.ctx / 1024) + "K is used)" : " (does not fit)");
+  });
   $("o-ctx").title = "Auto: the largest context that fits " + plan.n + "× " + plan.g.name + " beside the model, up to the usual limit for this GPU (" + kOf(plan.g.opt.maxCtx) +
     ") and for the model (" + kOf(plan.m.custom && plan.maxKnown ? plan.m.maxCtx : (plan.m.defaultCtx || 32768)) + "). Max: all that fits the GPU's memory, " +
     (plan.maxKnown ? "up to the model's own limit (" + kOf(plan.m.maxCtx) + ")." : "up to 256K; this model's own limit is not known, so it may answer worse far beyond what it was made for.") +

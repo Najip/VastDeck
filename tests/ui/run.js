@@ -2483,6 +2483,17 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const per = await t.page.evaluate(() => CAT.gpus.map(g => { pick.gpu = g.key; const p = computePlan(); return [g.name, p.autoCtx / 1024, p.maxCtx / 1024, p.ctx / 1024]; }));
     ok(per.every(x => x[2] >= x[1] && x[3] === x[2]) && new Set(per.map(x => x[2])).size > 1, 'Max follows the GPU and is never below Auto: ' + per.map(x => x[0] + ' auto ' + x[1] + 'K max ' + x[2] + 'K').join('; '));
     ok(/^Auto: the largest context that fits .* Max: all that fits the GPU's memory, up to /.test(await t.page.getAttribute('#o-ctx', 'title')), 'hovering says how each decides');
+    // Sizes the GPU cannot hold are greyed out; one chosen for a bigger GPU is not used.
+    const greyed = () => t.page.evaluate(() => [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled).map(o => o.textContent));
+    await t.page.evaluate(() => { pick.model = 'q38'; pick.gpu = 'b200'; opt.ctx = 262144; render(); });
+    ok((await greyed()).length === 0 && await t.page.evaluate(() => plan.ctx) === 262144, 'a big GPU: every size can be chosen');
+    await t.page.evaluate(() => { pick.gpu = '5090'; render(); });
+    const small = await t.page.evaluate(() => ({top: plan.ctxTop, ctx: plan.ctx, chosen: opt.ctx, shown: document.getElementById('o-ctx').value}));
+    ok(small.top > 0 && small.top < 262144 && small.ctx === small.top && small.chosen === 262144 && small.shown === '262144' &&
+       JSON.stringify(await greyed()) === JSON.stringify([8, 16, 32, 64, 128, 256].filter(k => k * 1024 > small.top).map(k => k + 'K (does not fit' + (k === 256 ? ': ' + small.top / 1024 + 'K is used)' : ')'))),
+       'a smaller GPU: the sizes that do not fit are greyed out, and the one chosen before is replaced by what fits: ' + (await greyed()).join(', '));
+    await t.page.evaluate(() => { pick.gpu = 'b200'; render(); });
+    ok((await greyed()).length === 0 && await t.page.evaluate(() => plan.ctx) === 262144, 'back on the big GPU the choice counts again');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

@@ -98,7 +98,10 @@ gets a bigger context and a smaller one gets less. A model found by search stays
 the model takes it. **Max** takes all the context the GPU's memory holds beside the
 model, past those usual limits: up to the model's own limit when Hugging Face tells it,
 else up to 256K. The dropdown shows both numbers for the GPU you chose (for example
-*Auto (128K)* and *Max (256K)*), and hovering over it says how each was worked out. A
+*Auto (128K)* and *Max (256K)*), and hovering over it says how each was worked out. Sizes
+the chosen GPU cannot hold beside the model are greyed out; one you chose for a bigger
+GPU stays shown as *does not fit*, and the most that fits is used instead. 256K is the
+largest size VastDeck offers, whatever the GPU. A
 bigger context uses more memory and makes long chats slower. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
 bid, choosing how far over the lowest bid that wins now: cheaper, but Vast pauses the
 instance when someone bids more, and it starts again by itself with its disk kept) or
