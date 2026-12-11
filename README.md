@@ -37,6 +37,14 @@ drives are credited in [CREDITS.md](CREDITS.md).
    room, it asks: use one that is there, delete some to make room, or (when the model
    is bigger than the whole disk) rent with a bigger disk next time. When Ollama cannot
    read a model file, VastDeck updates Ollama once and tries again.
+   An **alarm** rings when an instance goes from loading to running, so you can do
+   something else while an on-demand rental pulls its image. Choose the sound (alarm
+   clock, siren, digital beeps, klaxon, phone ring or chime) and the volume in card 5,
+   and press **Test** to hear it. It rings for a minute, or until you press **Stop
+   alarm** or Escape, and the window flashes in the taskbar. While the alarm is on and
+   an instance starts, VastDeck checks its status every 20 seconds (every 30 after 5
+   minutes, in one request for all your instances). When Vast answers "too many
+   requests" it waits longer, so the checks never look like spam.
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 

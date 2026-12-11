@@ -2240,6 +2240,97 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AI. the alarm when an instance is ready: settings, ringing, and the gentle checks while one starts');
+  {
+    // The settings: on, Alarm clock, 80%; Test rings briefly; the choices are kept.
+    let t = await open(browser, {});
+    const rings = () => t.page.evaluate(() => alarmRings.slice());
+    ok(await t.page.isChecked('#opt-alarm') && await t.page.inputValue('#sel-alarm') === 'clock' && await t.page.inputValue('#rng-alarm') === '80' &&
+       await t.text('txt-alarm-vol') === '80%' && await t.page.locator('#alarm-row').isVisible() && await t.page.locator('#txt-alarm-watch').isHidden(), 'on by default: Alarm clock at 80%');
+    const opts = await t.page.evaluate(() => [...document.querySelectorAll('#sel-alarm option')].map(o => o.textContent));
+    ok(JSON.stringify(opts) === JSON.stringify(['Alarm clock', 'Siren', 'Digital beeps', 'Klaxon', 'Phone ring', 'Chime']), 'six sounds: ' + opts.join(', '));
+    // (Page time runs 200 times faster here, so the bar is read at once.)
+    const shown = await t.page.evaluate(() => { document.getElementById('btn-alarm-test').click(); return !document.getElementById('alarm-bar').hidden; });
+    ok(shown && (await rings())[0].secs === 4 && /^Alarm test/.test(await t.text('txt-alarm-bar')), 'Test rings for 4 seconds, with the bar on top');
+    ok(await t.page.waitForFunction(() => document.getElementById('alarm-bar').hidden, null, {timeout: 3000}).then(() => true, () => false), 'and stops by itself');
+    await t.page.selectOption('#sel-alarm', 'siren');
+    await t.page.fill('#rng-alarm', '35'); await t.page.dispatchEvent('#rng-alarm', 'input');
+    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren"}', 'sound and volume kept');
+    await t.page.click('#btn-alarm-test');
+    ok((await rings()).pop().sound === 'siren' && (await rings()).pop().volume === 35, 'the test uses them');
+    await t.page.keyboard.press('Escape');
+    ok(await t.page.locator('#alarm-bar').isHidden(), 'Escape stops it');
+    await t.page.uncheck('#opt-alarm');
+    ok(await t.page.locator('#alarm-row').isHidden(), 'off: the sound row folds away');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // Renting: the followed instance goes from loading to running and the alarm rings.
+    t = await open(browser, { offersStrict: [offer],
+      statusSeq: {9001: [{status: "loading", msg: "pulling image"}, {status: "loading", msg: "pulling image"}, {status: "running", msg: "ok", addrs}]},
+      tunnelPorts: {local_api: 11434, local_chat: 8081}, httpReadyAfter: 2 });
+    await t.page.click('#btn-launch');
+    await t.page.waitForSelector('#offers .offer');
+    await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => alarmRings.length > 0, null, {timeout: 8000}).catch(() => {});
+    let r = await rings();
+    ok(r.length === 1 && r[0].text === 'Instance #9001 is running: it was loading.' && r[0].secs === 60, 'rented: rings once when it runs: ' + JSON.stringify(r));
+    ok(await t.text('txt-alarm-bar') === 'Instance #9001 is running: it was loading.', 'the bar says which');
+    await t.page.evaluate(() => { document.getElementById('alarm-bar').hidden = false; });   // it may have run its course already
+    await t.page.click('#btn-alarm-stop');
+    ok(await t.page.locator('#alarm-bar').isHidden(), 'Stop alarm stops it');
+    await t.idle(15000).catch(() => {});
+    ok((await rings()).length === 1, 'never twice for the same start');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // Already running when first read: no alarm.
+    const inst = {id: 95, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]};
+    t = await open(browser, { instances: [inst] },
+      {'vd.conn': {id: 95, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "loading", sshOk: "ssh4.vast.ai:12345", dph: 0.6, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForTimeout(700);
+    ok((await rings()).length === 0, 'running when VastDeck opens: no alarm');
+    await t.ctx.close();
+
+    // Another instance starting: checked every 20 s (one request for all), rings when it runs, then the checks stop.
+    const other = {id: 96, label: "elsewhere", status: "loading", intended: "running", msg: "", gpu: "RTX 4090", dph: 0.4, start: 1765000000, addrs: []};
+    t = await open(browser, { instances: [other] });
+    await t.page.waitForFunction(() => !document.getElementById('txt-alarm-watch').hidden, null, {timeout: 4000}).catch(() => {});
+    ok(await t.text('txt-alarm-watch') === 'Checking #96 every 20 s while it starts.', 'watching: ' + await t.text('txt-alarm-watch'));
+    const lists = async () => calls(await t.fake(), 'vast_instances').length;
+    let n0 = await lists(); await t.page.waitForTimeout(1000); let n1 = await lists();
+    ok(n1 - n0 >= 6 && n1 - n0 <= 12, 'about every 20 s (200 s of page time: ' + (n1 - n0) + ' reads)');
+    ok(calls(await t.fake(), 'vast_instance').length === 0, 'one list request each time, never one per instance');
+    // Vast says too many requests: the wait doubles, and comes back after an answer.
+    await t.page.evaluate(() => { window.__FAKE.listError = 'Vast.ai answered 429: Too many requests (too many requests, wait a few seconds)'; });
+    ok(await t.page.waitForFunction(() => /every (40|80|120) s/.test(document.getElementById('txt-alarm-watch').textContent), null, {timeout: 4000}).then(() => true, () => false),
+       'refused: checks slow down: ' + await t.text('txt-alarm-watch'));
+    await t.page.evaluate(() => { delete window.__FAKE.listError; });
+    ok(await t.page.waitForFunction(() => /every 20 s/.test(document.getElementById('txt-alarm-watch').textContent), null, {timeout: 6000}).then(() => true, () => false), 'answered again: back to 20 s');
+    await t.page.evaluate(() => { window.__FAKE.instances[0].status = 'running'; });
+    await t.page.waitForFunction(() => alarmRings.length > 0, null, {timeout: 4000}).catch(() => {});
+    r = await rings();
+    ok(r.length === 1 && r[0].text === 'Instance #96 is running: it was loading.', 'another instance: rings when it runs: ' + JSON.stringify(r));
+    await t.page.waitForTimeout(100);
+    ok(await t.page.locator('#txt-alarm-watch').isHidden(), 'nothing starting: no more checks');
+    n0 = await lists(); await t.page.waitForTimeout(1000); n1 = await lists();
+    ok(n1 - n0 <= 4, 'back to the minute refresh (' + (n1 - n0) + ' reads in 200 s of page time)');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // Off: no checks and no alarm.
+    t = await open(browser, { instances: [Object.assign({}, other)] }, {'vd.alarm': {on: false, volume: 80, sound: 'clock'}});
+    await t.page.waitForTimeout(400);
+    n0 = await lists(); await t.page.waitForTimeout(800); n1 = await lists();
+    ok(await t.page.locator('#txt-alarm-watch').isHidden() && n1 - n0 <= 4, 'off: only the minute refresh (' + (n1 - n0) + ' reads)');
+    await t.page.evaluate(() => { window.__FAKE.instances[0].status = 'running'; });
+    await t.page.waitForTimeout(800);
+    ok((await rings()).length === 0, 'off: it runs, nothing rings');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

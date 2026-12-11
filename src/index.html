@@ -20,6 +20,7 @@
   </header>
   <div class="tag">Rent a GPU, run your own chat model — point, click, connect.</div>
   <div id="advisory-slot"></div>
+  <div class="banner alarmbar" id="alarm-bar" hidden><span class="grow" id="txt-alarm-bar"></span><button class="btn sm" id="btn-alarm-stop">Stop alarm</button></div>
 
   <!-- Deck: automatic mode. Choose a model and a GPU; VastDeck does the rest. -->
   <section id="tab-deck">
@@ -270,6 +271,14 @@
             <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
           </div>
           <label class="chk"><input type="checkbox" id="opt-autochat" checked /> Open the chat in my browser when it is ready</label>
+          <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance goes from loading to running</label>
+          <div class="alarm-row" id="alarm-row">
+            <select id="sel-alarm" aria-label="Alarm sound"></select>
+            <input type="range" id="rng-alarm" min="5" max="100" step="5" aria-label="Alarm volume" />
+            <span class="alarm-vol" id="txt-alarm-vol"></span>
+            <button class="btn sm" id="btn-alarm-test">Test</button>
+          </div>
+          <p class="hint" id="txt-alarm-watch" hidden></p>
           <label class="chk"><input type="checkbox" id="opt-lan" /> Let other devices on my network open the chat</label>
           <p class="hint" id="txt-lan" hidden></p>
           <div class="btns">

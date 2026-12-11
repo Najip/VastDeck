@@ -109,6 +109,28 @@ on the followed one. Renting another leaves the followed one running; it stays l
 (kept in `account` until Vast's list is read again, each minute). The credit runway
 counts every instance that bills.
 
+**Alarm when an instance is ready** (`app.js`, card 5): every status VastDeck reads of an
+instance goes through `noteStatus`. The followed one comes from `applyInstance` only, the
+others from `renderAccount`, so an older list cannot ring the same start twice. A change
+from `created`, `loading`, `scheduling` or `starting` to `running` rings, once per change.
+A status first read as `running` never rings, so opening VastDeck does not.
+
+- **Sound.** Six sounds are made with Web Audio: oscillators through a gain (the volume,
+  curved) and a limiter just under full scale. A whole ring (60 seconds; Test, 4) is
+  scheduled on the audio clock at once, so a hidden window's slower timers do not cut it
+  short. The first click or key in the page readies the audio, which browsers require
+  before sound can start.
+- **Attention.** The window asks for it with `requestUserAttention(Critical)`
+  (`core:window:allow-request-user-attention`).
+- **Checks while one starts.** With the alarm on, a watcher reads `vast_instances` (one
+  request for all instances) every 20 s for 5 minutes, then every 30 s, then once a
+  minute. A 429 from Vast doubles the wait, up to 2 minutes; the next answer resets it.
+  It skips the instance that the rent or start flow is already reading every 8 s, and
+  the minute `tick` skips its own reads when the watcher read less than 30 s ago.
+- **Background.** On Windows every drawing way adds `--disable-background-timer-throttling
+  --disable-renderer-backgrounding`, so a minimized window keeps checking at that pace.
+  On macOS 14 and later, the window's `backgroundThrottling` is `disabled`.
+
 Closing the window while VastDeck's instances bill (the followed one and the others it
 rented, by label) asks whether to destroy them, stop them or leave them running. The pure text and JSON handling behind this lives in
 `src-tauri/src/util.rs` and has unit tests (`cargo test`).
@@ -481,7 +503,9 @@ because the app does not exist yet:
 - **Windows** (WebView2): `vulkan` sets `--use-angle=vulkan` (offered only when
   `System32\vulkan-1.dll` is there), `directx` leaves WebView2's default (ANGLE on
   Direct3D 11), `cpu` sets `--disable-gpu --disable-gpu-compositing`; the window's
-  `additionalBrowserArgs` replace wry's own, so those are repeated. Automatic is
+  `additionalBrowserArgs` replace wry's own, so those are repeated. Every way also sets
+  `--disable-background-timer-throttling --disable-renderer-backgrounding` (see the
+  alarm under Workflow). Automatic is
   Vulkan → DirectX → CPU in Full and DirectX → CPU in Lite. Microsoft does not promise
   to keep such switches, one more reason for the fallback.
 - **Linux** (WebKitGTK): `WEBKIT_DISABLE_DMABUF_RENDERER=1` always (blank windows with

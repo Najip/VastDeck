@@ -1023,6 +1023,7 @@ function clearConn(){ Object.assign(conn, CONN0, {addrs:[], ollamaPort:11434, ch
 // is kept while Vast still lists it; otherwise the first (fastest) one is taken.
 function applyInstance(i){
   conn.id = i.id; conn.status = i.status || "starting"; conn.intended = i.intended || ""; conn.msg = i.msg || "";
+  noteStatus(conn.id, conn.status);
   if(i.dph != null) conn.dph = i.dph;
   if(i.start != null) conn.start = i.start;
   if(i.gpu) conn.gpu = i.gpu;
@@ -1526,6 +1527,7 @@ function bkReport(){
 // one of them instead; Stop or Start and Destroy act on it where it is.
 function renderAccount(){
   const others = account.filter(i => i.id && i.id !== conn.id);
+  others.forEach(i => noteStatus(i.id, i.status || "starting"));
   const box = $("acct"); box.innerHTML = ""; $("acct-wrap").hidden = !others.length;
   others.forEach(i => {
     const off = stoppedOf(i), row = el("div", "offer"), info = el("div", "grow"), acts = el("div", "acts");
@@ -1609,6 +1611,8 @@ async function autoSync(force){
 async function tick(){
   if(!inApp || busy || syncing || !hasKey || (!conn.id && !account.length)) return;
   try{
+    // The alarm's checks read the instances often while one starts: no need twice.
+    if(Date.now() - lastRefresh < 30000){ refreshDeposit(false); if(++ticks % 5 === 0) await refreshCredit(); return; }
     if(conn.id){
       const i = await inv("vast_instance", {id: conn.id});
       if(busy) return;
@@ -1625,9 +1629,164 @@ async function tick(){
     // The other instances too: the credit line and the close-window question count them.
     const list = await inv("vast_instances");
     if(busy) return;
+    lastRefresh = Date.now();
     if(Array.isArray(list)){ account = list; renderAccount(); renderConn(); }
     if(++ticks % 5 === 0) await refreshCredit();
   }catch(e){}
+}
+
+// ---------------------------------------------------------------- alarm when an instance is ready
+// Rings when an instance goes from starting (created, loading, scheduling) to running,
+// for instance while an on-demand rental pulls its image. The sounds are made with Web
+// Audio (nothing to download), and a whole ring is scheduled at once on the audio
+// clock, so a hidden window's slower timers cannot cut it short. The window also asks
+// for attention (a flashing taskbar button, a bouncing Dock icon).
+const ALARM0 = {on: true, volume: 80, sound: "clock"};
+const ALARM_SOUNDS = [["clock", "Alarm clock"], ["siren", "Siren"], ["digital", "Digital beeps"], ["klaxon", "Klaxon"], ["phone", "Phone ring"], ["chime", "Chime"]];
+const ALARM_RING_S = 60, ALARM_TEST_S = 4;
+const STARTING = ["created", "loading", "scheduling", "starting"];
+let alarm = Object.assign({}, ALARM0, store.get("vd.alarm", {}));
+let actx = null, ring = null, alarmRings = [];
+const lastStatus = {};   // instance id: the status last read this session
+// Every status VastDeck reads of an instance comes here (applyInstance, renderAccount).
+function noteStatus(id, status){
+  if(!id) return;
+  const was = lastStatus[id]; lastStatus[id] = status;
+  if(status === "running" && STARTING.includes(was) && alarm.on) ringAlarm("Instance #" + id + " is running: it was " + was + ".");
+  if(STARTING.includes(status)) watchNext();
+}
+// While the alarm is on and an instance is starting, VastDeck reads the instance list
+// (one request for all of them) every 20 seconds, every 30 after 5 minutes, and once a
+// minute (the usual refresh) after 30. Vast answering "too many requests" doubles the
+// wait, up to 2 minutes; the next answer resets it. The rent and start flows read
+// their own instance every 8 seconds, so for that one alone nothing more is asked.
+const WATCH_STEPS = [[5 * 60000, 20000], [30 * 60000, 30000]];
+let watchTimer = null, watchSince = 0, watchBack = 1, lastRefresh = 0;
+const startingNow = () => [conn.id && STARTING.includes(conn.status) ? conn.id : 0,
+  ...account.filter(i => i.id && i.id !== conn.id && STARTING.includes(i.status || "starting")).map(i => i.id)].filter(Boolean);
+function watchEvery(){
+  const w = Date.now() - watchSince, s = WATCH_STEPS.find(([lim]) => w < lim);
+  return Math.min(120000, (s ? s[1] : 60000) * watchBack);
+}
+// Sets the next check, unless one is set already (`after`: a check just ran).
+function watchNext(after){
+  if(watchTimer && !after) return;
+  clearTimeout(watchTimer); watchTimer = null;
+  const ids = startingNow();
+  if(!alarm.on || !inApp || !hasKey || !ids.length){ watchSince = 0; watchBack = 1; renderWatch([]); return; }
+  if(!watchSince) watchSince = Date.now();
+  watchTimer = setTimeout(watchRun, watchEvery());
+  renderWatch(ids);
+}
+async function watchRun(){
+  watchTimer = null;
+  const others = account.some(i => i.id && i.id !== conn.id && STARTING.includes(i.status || "starting"));
+  if(!(busy && !others)){
+    try{
+      const list = await inv("vast_instances");
+      lastRefresh = Date.now(); watchBack = 1;
+      if(Array.isArray(list)){
+        const mine = conn.id && list.find(i => i.id === conn.id);
+        if(mine && !busy){ applyInstance(mine); saveConn(); }
+        account = list; renderAccount(); renderConn();
+      }
+    }catch(e){ if(/answered 429/.test(msg(e))) watchBack = Math.min(watchBack * 2, 8); }
+  }
+  watchNext(true);
+}
+function renderWatch(ids){
+  const t = $("txt-alarm-watch"); if(!t) return;
+  t.textContent = ids.length ? "Checking " + ids.map(i => "#" + i).join(", ") + " every " + Math.round(watchEvery() / 1000) + " s while " + (ids.length > 1 ? "they start" : "it starts") + "." : "";
+  t.hidden = !ids.length;
+}
+function audio(){
+  const C = window.AudioContext || window.webkitAudioContext;
+  if(!actx && C){ try{ actx = new C(); }catch(e){ return null; } }
+  if(actx && actx.state === "suspended") actx.resume().catch(() => {});
+  return actx;
+}
+// One tone: a wave at frequency f (sliding to f2), from t for dur seconds.
+function tone(c, out, t, f, dur, type, vol, f2){
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if(f2) o.frequency.linearRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.008);
+  g.gain.setValueAtTime(vol, Math.max(t + 0.01, t + dur - 0.02)); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.03);
+  return o;
+}
+// A soft bell: a sine that fades, with a quieter overtone.
+function bell(c, out, t, f, dur, vol){
+  const n = [];
+  [[f, vol], [f * 2.76, vol * 0.25]].forEach(([fq, v]) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(fq, t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05); n.push(o);
+  });
+  return n;
+}
+// One round of each sound from time t: the notes it made, and how long until the next round.
+const ALARM_SOUND = {
+  clock:   (c, out, t) => [[0, 0.13, 0.26, 0.39].map(d => tone(c, out, t + d, 1046, 0.08, "square", 0.55)), 1.0],
+  siren:   (c, out, t) => [[tone(c, out, t, 620, 0.85, "sawtooth", 0.5, 1400), tone(c, out, t + 0.85, 1400, 0.85, "sawtooth", 0.5, 620)], 1.7],
+  digital: (c, out, t) => [[0, 0.1, 0.2, 0.3, 0.45, 0.55, 0.65, 0.75].map((d, k) => tone(c, out, t + d, k % 2 ? 2093 : 1568, 0.07, "square", 0.5)), 1.2],
+  klaxon:  (c, out, t) => [[tone(c, out, t, 370, 0.45, "sawtooth", 0.55, 330), tone(c, out, t + 0.6, 370, 0.45, "sawtooth", 0.55, 330)], 1.3],
+  phone:   (c, out, t) => [[0, 0.4, 0.8, 1.2].flatMap(d => [tone(c, out, t + d, 440, 0.38, "square", 0.3), tone(c, out, t + d, 480, 0.38, "square", 0.3)]), 2.6],
+  chime:   (c, out, t) => [[[1047, 0], [1319, 0.22], [1568, 0.44], [2093, 0.66]].flatMap(([f, d]) => bell(c, out, t + d, f, 1.2, 0.45)), 2.2],
+};
+// 100% drives the sounds into the limiter just under full scale: as loud as can be without distortion.
+const alarmGain = v => 1.5 * Math.pow(Math.max(0, Math.min(100, v)) / 100, 1.6);
+function ringAlarm(text, secs){
+  stopAlarm();
+  secs = secs || ALARM_RING_S;
+  alarmRings.push({text, sound: alarm.sound, volume: alarm.volume, secs});
+  $("txt-alarm-bar").textContent = text; $("alarm-bar").hidden = false;
+  try{ if(T && T.window) T.window.getCurrentWindow().requestUserAttention(T.window.UserAttentionType.Critical).catch(() => {}); }catch(e){}
+  const c = audio(), r = ring = {nodes: [], gain: null};
+  r.timer = setTimeout(() => { if(ring === r) stopAlarm(); }, secs * 1000 + 300);
+  if(!c) return;
+  const g = c.createGain(), lim = c.createDynamicsCompressor();
+  g.gain.value = alarmGain(alarm.volume);
+  // Loud but never clipped: a limiter just under full scale.
+  lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+  g.connect(lim); lim.connect(c.destination);
+  r.gain = g; r.out = lim;
+  const sound = ALARM_SOUND[alarm.sound] || ALARM_SOUND.clock;
+  let t = c.currentTime + 0.05; const end = t + secs;
+  while(t < end){ const [n, len] = sound(c, g, t); r.nodes.push(...n); t += len; }
+}
+function stopAlarm(){
+  const r = ring; ring = null;
+  $("alarm-bar").hidden = true;
+  if(!r) return;
+  clearTimeout(r.timer);
+  r.nodes.forEach(o => { try{ o.stop(); }catch(e){} });
+  try{ if(r.gain) r.gain.disconnect(); if(r.out) r.out.disconnect(); }catch(e){}
+}
+function renderAlarm(){
+  $("opt-alarm").checked = alarm.on; $("alarm-row").hidden = !alarm.on;
+  $("sel-alarm").value = alarm.sound; $("rng-alarm").value = String(alarm.volume);
+  $("txt-alarm-vol").textContent = alarm.volume + "%";
+}
+function wireAlarm(){
+  const sel = $("sel-alarm");
+  ALARM_SOUNDS.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sel.appendChild(o); });
+  if(!ALARM_SOUND[alarm.sound]) alarm.sound = ALARM0.sound;
+  const keep = () => { store.set("vd.alarm", alarm); renderAlarm(); };
+  $("opt-alarm").onchange = () => { alarm.on = $("opt-alarm").checked; if(!alarm.on) stopAlarm(); keep(); watchNext(true); };
+  sel.onchange = () => { alarm.sound = sel.value; keep(); if(ring) ringAlarm($("txt-alarm-bar").textContent, ALARM_TEST_S); };
+  $("rng-alarm").oninput = () => {
+    alarm.volume = Number($("rng-alarm").value) || ALARM0.volume; keep();
+    if(ring && ring.gain && actx) ring.gain.gain.setTargetAtTime(alarmGain(alarm.volume), actx.currentTime, 0.02);
+  };
+  $("btn-alarm-test").onclick = () => { if(ring) stopAlarm(); else ringAlarm("Alarm test: this is how an instance that is ready sounds.", ALARM_TEST_S); };
+  $("btn-alarm-stop").onclick = stopAlarm;
+  // Sound starts only once the person has used the page, so the first click or key
+  // readies it for a later alarm; while it rings, Escape stops it.
+  ["pointerdown", "keydown"].forEach(ev => window.addEventListener(ev, () => { if(alarm.on) audio(); }, {capture: true, passive: true}));
+  window.addEventListener("keydown", e => { if(e.key === "Escape" && ring) stopAlarm(); });
+  renderAlarm();
 }
 
 // ---------------------------------------------------------------- Deck: offers and renting
@@ -2709,6 +2868,7 @@ function wire(){
   wireSshLine("in-line", "txt-line");
 
   ["p-ollama","p-chat","p-local"].forEach(id => $(id).addEventListener("change", () => { readPorts(); renderConn(); }));
+  wireAlarm();
   $("opt-autochat").checked = store.get("vd.autochat", true);
   $("opt-autochat").onchange = () => store.set("vd.autochat", $("opt-autochat").checked);
   // Sharing the chat with the local network: reopen an open tunnel so the change

@@ -40,6 +40,9 @@ use std::time::Duration;
 
 /// What wry passes to WebView2 when given nothing: arguments set here replace it.
 const WRY_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+/// Every way also keeps the page's timers at their pace while the window is minimized,
+/// so an instance that becomes ready is noticed (and its alarm rings) at once.
+const AWAKE: &str = "--disable-background-timer-throttling --disable-renderer-backgrounding";
 const OS: &str = std::env::consts::OS;
 const FULL: bool = cfg!(feature = "full");
 
@@ -264,8 +267,9 @@ pub fn prepare(context: &mut tauri::Context<tauri::Wry>) {
     let planned = plan(OS, FULL, &mode, &failed_of(&d), vulkan);
     let (way, shared) = if OS == "windows" { settle_windows(&identifier, planned) } else { (planned, false) };
     match (OS, way) {
-        ("windows", "vulkan") => browser_args(context, format!("{WRY_ARGS} --use-angle=vulkan")),
-        ("windows", "cpu") => browser_args(context, format!("{WRY_ARGS} --disable-gpu --disable-gpu-compositing")),
+        ("windows", "vulkan") => browser_args(context, format!("{WRY_ARGS} {AWAKE} --use-angle=vulkan")),
+        ("windows", "cpu") => browser_args(context, format!("{WRY_ARGS} {AWAKE} --disable-gpu --disable-gpu-compositing")),
+        ("windows", _) => browser_args(context, format!("{WRY_ARGS} {AWAKE}")),
         ("linux", w) => {
             // Each only when the person has not set it already.
             if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
