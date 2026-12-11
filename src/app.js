@@ -341,6 +341,7 @@ function renderRanges(){
   });
 }
 // Models and GPUs added through the searches, kept between runs.
+const modelCtx = (o => o && typeof o === "object" ? o : {})(store.get("vd.modelctx", {}));
 const custom = {
   models: store.get("vd.models", []).filter(m => m && m.key && m.name && m.ollama && m.sizeGB),
   gpus: store.get("vd.gpus", []).filter(g => g && g.key && g.name && Array.isArray(g.vast) && g.opt)
@@ -397,17 +398,20 @@ function computePlan(){
   // the model, whatever the tuning's and the catalog's usual limits say; only the
   // model's own limit stops it, when that is known (a search result from Hugging Face),
   // else the largest step (256K). maxKnown tells whether that limit is known.
-  const maxKnown = m.maxCtx > 0;
-  const maxCtx = fit > 0 ? Math.min(fit, maxKnown ? m.maxCtx : CTX_STEPS[0]) : usual;
+  // The model's own limit: what Hugging Face told for a model found by search, else
+  // what Ollama said about this build the last time an instance was prepared with it.
+  const ownCtx = m.maxCtx > 0 ? m.maxCtx : (modelCtx[b.id] || 0);
+  const maxKnown = ownCtx > 0;
+  const maxCtx = fit > 0 ? Math.min(fit, maxKnown ? ownCtx : CTX_STEPS[0]) : usual;
   // A context chosen by hand that this GPU cannot hold beside the model (or that is
   // past the model's own limit) is not used: the most that fits is, and the dropdown
   // greys such choices out. When the GPU's memory is not known, nothing is ruled out.
   const ctxTop = fit > 0 ? maxCtx : 0;
   let ctx = opt.ctx > 0 ? (ctxTop && opt.ctx > ctxTop ? ctxTop : opt.ctx) : opt.ctx < 0 ? maxCtx : autoCtx;
-  if(m.maxCtx > 0) ctx = Math.min(ctx, m.maxCtx);
+  if(ownCtx > 0) ctx = Math.min(ctx, ownCtx);
   const autoDisk = Math.max(40, roundUp10(need + 15));
   const disk = opt.disk > 0 ? opt.disk : autoDisk;
-  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n, maxCtx, maxKnown, ctxTop};
+  return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n, maxCtx, maxKnown, ctxTop, ownCtx, fit};
 }
 let plan = null;
 
@@ -437,7 +441,12 @@ function render(){
   plan = computePlan();
   const m = plan.m, g = plan.g;
   const other = el("button", "more", "Other GPU…"); other.type = "button"; other.onclick = toggleGpuList;
-  seg("seg-model", allModels(), pick.model, k => setPick("model", k), {onRemove: removeModel});
+  // The GPU guards the models: one whose smallest build cannot be held by the chosen
+  // GPU (times the number of cards) is greyed out. The one in use stays, with a warning.
+  const gNow = curGpu(), nNow = Math.max(1, parseInt(opt.count, 10) || 1), vNow = (gNow.vram || 0) * nNow;
+  const tooBig = x => vNow > 0 && ctxFit(x, {id: x.ollama, label: x.quant || "Q4", size: x.sizeGB.fp4}, gNow, nNow) === 0;
+  seg("seg-model", allModels().map(x => !tooBig(x) ? x : Object.assign({}, x, {disabled: x.key !== pick.model,
+    title: x.name + " (" + x.sizeGB.fp4 + " GB) is too big for " + nNow + "× " + gNow.name + " (" + vNow + " GB)"})), pick.model, k => setPick("model", k), {onRemove: removeModel});
   seg("seg-gpu", allGpus(), pick.gpu, k => setPick("gpu", k), {onRemove: removeGpu, extra: other});
   renderGpuRec();
   seg("seg-kind", [{key:"abl", name:"Abliterated", title:"Models with their refusals removed (abliterated, uncensored)"},
@@ -458,8 +467,9 @@ function render(){
     o.textContent = (v / 1024) + "K" + (!over ? "" : v === opt.ctx ? " (does not fit: " + (plan.ctx / 1024) + "K is used)" : " (does not fit)");
   });
   $("o-ctx").title = "Auto: the largest context that fits " + plan.n + "× " + plan.g.name + " beside the model, up to the usual limit for this GPU (" + kOf(plan.g.opt.maxCtx) +
-    ") and for the model (" + kOf(plan.m.custom && plan.maxKnown ? plan.m.maxCtx : (plan.m.defaultCtx || 32768)) + "). Max: all that fits the GPU's memory, " +
-    (plan.maxKnown ? "up to the model's own limit (" + kOf(plan.m.maxCtx) + ")." : "up to 256K; this model's own limit is not known, so it may answer worse far beyond what it was made for.") +
+    ") and for the model (" + kOf(plan.m.custom && plan.m.maxCtx > 0 ? plan.m.maxCtx : (plan.m.defaultCtx || 32768)) + "). Max: all that fits the GPU's memory, " +
+    (plan.maxKnown ? "up to the model's own limit (" + kOf(plan.ownCtx) + (plan.m.maxCtx > 0 ? ", from Hugging Face" : ", as Ollama reported it") + ")." :
+      "up to 256K; this model's own limit is not known yet (VastDeck learns it from Ollama when an instance is prepared with it), so it may answer worse far beyond what it was made for.") +
     " A bigger context uses more memory and makes long chats slower.";
   const twoBuilds = !m.custom && !!m.ollamaBig;
   $("o-build").disabled = !twoBuilds; $("o-build").value = twoBuilds ? opt.build : "auto";
@@ -640,21 +650,28 @@ async function searchModels(){
     // (models split over several files) stay in the list, marked, so it is clear
     // why a well-known upload is not offered.
     let usable = 0, rated = 0;
+    const sg = curGpu(), sn = Math.max(1, parseInt(opt.count, 10) || 1), sVram = (sg.vram || 0) * sn, sGpu = sn + "× " + sg.name + " (" + sVram + " GB)", big = [];
     list.forEach(h => {
       // A community score, where the UGI Leaderboard has tested the model this upload was made from.
       const has = typeof h.ugi === "number"; if(has) rated++;
       const score = has ? "score " + h.ugi.toFixed(1) + " uncensored, " + Number(h.natint || 0).toFixed(1) + " intelligence" : (sort === "score" ? "not rated" : "");
       const stats = [score, fmtCount(h.downloads) + " downloads", fmtCount(h.likes) + " likes", h.created ? "added " + h.created : ""].filter(Boolean).join(" · ");
+      // The GPU guards the search: a model whose name says it is too big for the chosen
+      // GPU even at its smallest size (about 0.35 GB for a billion weights) goes last, greyed out.
+      const named = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(h.id.split("/").pop()) || [])[1]);
       if(h.pullable === "no"){ const r = resultRow(h.id, stats + " · split over several files, which Ollama cannot pull"); r.classList.add("off"); box.appendChild(r); }
+      else if(sVram > 0 && named > 0 && named * 0.35 + 1.5 > sVram){ big.push(resultRow(h.id, stats + " · a " + named + "B model: too big for " + sGpu, "Sizes", () => showModelFiles(h.id))); }
       else { usable++; box.appendChild(resultRow(h.id, stats, "Choose size", () => showModelFiles(h.id))); }
     });
+    big.forEach(r => { r.classList.add("off"); box.appendChild(r); });
     box.hidden = !box.childNodes.length;
     const kind = abl ? "abliterated" : "regular";
     const order = {downloads: "most downloaded first", likes: "most liked first", trending: "trending first",
       score: rated ? "best " + (abl ? "uncensored" : "intelligence") + " score first" : "in download order, because none of them has a score"}[sort];
     note("txt-model", list.length
       ? usable + " " + kind + " model(s) on Hugging Face" + (q ? " for “" + q + "”" : "") + " that Ollama can pull, " + order + "." +
-        (list.length > usable ? " " + (list.length - usable) + " more cannot be pulled." : "") +
+        (list.length - usable - big.length > 0 ? " " + (list.length - usable - big.length) + " more cannot be pulled." : "") +
+        (big.length ? " " + big.length + " more " + (big.length === 1 ? "is" : "are") + " too big for " + sGpu + " and listed last." : "") +
         (sort === "score" || rated ? " " + rated + " of " + list.length + " have a community score (UGI Leaderboard, 0 to 100, higher is better); it only rates models someone sent in, so new ones are often missing." : "")
       : "No " + kind + " models found" + (q ? " for “" + q + "”" : "") + ". Try other words, or switch between Abliterated and Regular.", list.length ? "" : "warn");
   }catch(e){ note("txt-model", msg(e), "warn"); }
@@ -666,9 +683,16 @@ async function showModelFiles(repo){
     const r = await inv("model_files", {repo});
     box.innerHTML = "";
     box.appendChild(resultRow(r.repo, "Pick a size. Bigger files answer better but need more GPU memory" + (r.ctx ? "; the model's own context limit is " + r.ctx.toLocaleString() : "") + ".", "Back", () => searchModels()));
-    const g = curGpu(), vram = (g.vram || 0) * (parseInt(opt.count, 10) || 1);
-    (r.files || []).forEach(f => {
-      const fits = !vram ? "" : f.size_gb + 2 <= vram ? "fits " + g.name + " (" + vram + " GB)" : "too big for " + g.name + " (" + vram + " GB)";
+    const g = curGpu(), gn = Math.max(1, parseInt(opt.count, 10) || 1), vram = (g.vram || 0) * gn, gName = gn + "× " + g.name + " (" + vram + " GB)";
+    const short0 = String(r.repo.split("/")[1] || r.repo);
+    // The GPU guards the sizes: a file it cannot hold (with room for the smallest
+    // context) cannot be chosen, and goes last; the others say how much context fits.
+    const room = f => !vram ? -1 : ctxFit({name: short0, custom: true}, {id: r.repo, label: f.quant || "", size: f.size_gb}, g, gn);
+    const files = (r.files || []).map(f => ({f, c: room(f)}));
+    files.filter(x => x.c === 0).forEach(x => { x.off = true; });
+    files.sort((a, b) => (a.off ? 1 : 0) - (b.off ? 1 : 0)).forEach(({f, c, off}) => {
+      const fits = !vram ? "" : off ? "too big for " + gName : "fits " + gName + " with up to " + kOf(Math.min(c, r.ctx || c)) + " context";
+      if(off){ const row = resultRow((f.quant || f.file) + " · " + f.size_gb + " GB", [f.quant ? f.file : "", fits].filter(Boolean).join(" · ")); row.classList.add("off"); box.appendChild(row); return; }
       box.appendChild(resultRow((f.quant || f.file) + " · " + f.size_gb + " GB", [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Use", async btn => {
         // Ask Hugging Face what Ollama would really get for this file before adding it.
         btn.disabled = true; note("txt-model", "Checking that Ollama can pull " + f.file + "…");
@@ -685,7 +709,9 @@ async function showModelFiles(repo){
         }catch(e){ note("txt-model", msg(e), "warn"); btn.disabled = false; }
       }));
     });
-    box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + ".");
+    const nOff = files.filter(x => x.off).length;
+    box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + "." + (nOff ? " " + (nOff === files.length ? "None of them fits " : nOff + " cannot be held by ") + gName +
+      (nOff === files.length ? ": choose a bigger GPU or more of them first." : " and cannot be chosen.") : ""), nOff && nOff === files.length ? "warn" : "");
   }catch(e){ note("txt-model", msg(e), "warn"); }
 }
 async function useOllamaName(name, btn){
@@ -1712,7 +1738,68 @@ async function tick(){
 // acting it warns for GUARD_GRACE_S seconds, with the alarm when that is on and a
 // "Keep it running" button, which starts the count again. It works while VastDeck is
 // open; nothing runs on the instance.
-const GUARD0 = {on: false, action: "stop", minutes: 30};
+const GUARD0 = {on: false, action: "stop", minutes: 30, remote: false};
+// The guard on the instance itself (guard.remote): a small script there
+// (/root/.vastdeck/idle-guard.sh) reads the GPU every 5 seconds and, after the chosen
+// time with every reading under GUARD_BELOW percent, stops or destroys the instance
+// with the instance's own Vast key (CONTAINER_API_KEY, which Vast puts in every
+// instance and which can only start, stop or destroy that one instance). It needs no
+// VastDeck and no PC. It waits GUARD_REMOTE_LATER minutes longer than VastDeck does, so
+// that VastDeck's warning comes first while it is open; "Keep it running" tells it too.
+// A model download counts as busy. It is set up (or taken away) whenever the instance
+// is prepared, and at once when the choice changes while the instance is connected.
+const GUARD_REMOTE_LATER = 5;
+function guardRemoteScript(){
+  const D = "/root/.vastdeck";
+  const stop = 'if [ -r ' + D + '/idle-guard.pid ]; then gp=$(cat ' + D + '/idle-guard.pid 2>/dev/null); case "$(tr "\\0" " " < /proc/$gp/cmdline 2>/dev/null)" in *idle-guard*) kill "$gp" 2>/dev/null;; esac; rm -f ' + D + '/idle-guard.pid; fi';
+  if(!(guard.on && guard.remote)) return [stop, 'rm -f ' + D + '/idle-guard.sh', 'echo "VASTDECK_GUARD=off"'].join("\n");
+  const min = Math.max(5, Math.min(1440, Math.round(guard.minutes))) + GUARD_REMOTE_LATER, act = guard.action === "destroy" ? "destroy" : "stop";
+  return [
+    'mkdir -p ' + D, stop,
+    "cat > " + D + "/idle-guard.sh <<'VDGUARD'",
+    '#!/bin/bash',
+    '# VastDeck idle guard: ' + act + 's this instance when its GPU sat idle. Set from VastDeck (card 5).',
+    'MIN=' + min + '; ACT=' + act + '; BELOW=' + GUARD_BELOW,
+    'D=' + D + '; LOG=$D/idle-guard.log',
+    'envof(){ tr "\\0" "\\n" < /proc/1/environ 2>/dev/null | sed -n "s/^$1=//p" | head -1; }',
+    'KEY=${CONTAINER_API_KEY:-$(envof CONTAINER_API_KEY)}; ID=${CONTAINER_ID:-$(envof CONTAINER_ID)}',
+    'if [ -z "$KEY" ] || [ -z "$ID" ]; then echo "$(date -u +%FT%TZ) no instance key here: not watching" >> $LOG; exit 1; fi',
+    'echo $$ > $D/idle-guard.pid',
+    'echo "$(date -u +%FT%TZ) watching: $ACT after $MIN idle minutes" >> $LOG',
+    'last=$(date +%s)',
+    'while sleep 5; do',
+    '  now=$(date +%s)',
+    '  u=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1 | tr -dc 0-9)',
+    '  # A busy GPU, no reading, a model download or a "keep" from VastDeck starts the count again.',
+    '  if [ -z "$u" ] || [ "$u" -ge "$BELOW" ] || [ -e $D/idle-keep ] || pgrep -f "ollama (pull|create)" >/dev/null 2>&1; then rm -f $D/idle-keep; last=$now; continue; fi',
+    '  if [ $((now - last)) -ge $((MIN * 60)) ]; then',
+    '    echo "$(date -u +%FT%TZ) idle for $MIN minutes: $ACT" >> $LOG',
+    '    if [ "$ACT" = destroy ]; then curl -s -m 30 -X DELETE -H "Authorization: Bearer $KEY" "https://console.vast.ai/api/v0/instances/$ID/" >> $LOG 2>&1',
+    '    else curl -s -m 30 -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d \'{"state":"stopped"}\' "https://console.vast.ai/api/v0/instances/$ID/" >> $LOG 2>&1; fi',
+    '    echo >> $LOG; last=$now',
+    '  fi',
+    'done',
+    'VDGUARD',
+    'chmod 700 ' + D + '/idle-guard.sh',
+    'nohup setsid bash ' + D + '/idle-guard.sh > /dev/null 2>&1 < /dev/null &',
+    'echo "VASTDECK_GUARD=' + act + ' ' + min + '"'
+  ].join("\n");
+}
+// What the instance answered: "off", or "<action> <minutes>".
+let guardRemoteState = "";
+function guardRemoteSeen(v){ guardRemoteState = v; renderGuard(); }
+// The choice changed: tell the instance now when VastDeck is connected to it.
+let guardSyncing = false, guardAgain = false;
+async function guardRemoteSync(){
+  // A change made while the last one is still being sent is sent after it.
+  if(guardSyncing){ guardAgain = true; return; }
+  if(!inApp || busy || !conn.host || !conn.sshOk || conn.status !== "running") return;
+  // Nothing was ever set up there and nothing is wanted: nothing to do.
+  if(!(guard.on && guard.remote) && (guardRemoteState === "" || guardRemoteState === "off")) return;
+  guardSyncing = true;
+  try{ await runRemote("guard", guardRemoteScript()); }catch(e){ guardRemoteState = "failed"; renderGuard(); }
+  finally{ guardSyncing = false; if(guardAgain){ guardAgain = false; guardRemoteSync(); } }
+}
 const GUARD_BELOW = 5, GUARD_GRACE_S = 180;
 let guard = Object.assign({}, GUARD0, store.get("vd.guard", {}));
 const idleSince = {};        // instance id: when its GPU was first seen idle (ms)
@@ -1766,6 +1853,8 @@ async function guardAct(id){
 function guardKeep(){
   const w = guardWarn; if(!w) return;
   guardWarn = null; idleSince[w.id] = Date.now();
+  // The watcher on the instance starts its count again too.
+  if(guard.remote && w.id === conn.id && conn.host && conn.sshOk && !busy) runRemote("guard", "touch /root/.vastdeck/idle-keep").catch(() => {});
   stopAlarm(); $("alarm-bar").hidden = true; $("btn-guard-keep").hidden = true;
   act("Instance #" + w.id + " keeps running. The idle guard counts again from now.", "dim");
 }
@@ -1778,11 +1867,20 @@ function renderGuard(){
   $("txt-guard").textContent = !guard.on ? "Off: an instance you forget keeps billing until you stop it." :
     "A running instance whose GPU stays under " + GUARD_BELOW + "% for " + guardSpan(guard.minutes) + " is " + (guard.action === "destroy" ? "destroyed (billing ends; everything on it is lost)" : "stopped (its disk still bills a little)") +
     ". VastDeck warns " + Math.round(GUARD_GRACE_S / 60) + " minutes before, and it only watches while it is open. GPU use is what Vast reports once a minute, so a chat with long pauses can look idle: choose a time longer than your pauses.";
+  $("lbl-guard-remote").hidden = !guard.on; $("opt-guard-remote").checked = !!guard.remote;
+  const r = $("txt-guard-remote"); r.hidden = !(guard.on && guard.remote);
+  const m = /^(stop|destroy) (\d+)$/.exec(guardRemoteState);
+  r.className = "hint" + (guardRemoteState === "failed" ? " warn" : "");
+  r.textContent = "On the instance VastDeck follows, a small watcher reads the GPU every 5 seconds and " + (guard.action === "destroy" ? "destroys" : "stops") + " the instance after " +
+    guardSpan(guard.minutes + GUARD_REMOTE_LATER) + " idle (" + GUARD_REMOTE_LATER + " minutes later than VastDeck would, so its warning comes first), with the instance's own Vast key. It works with this device off, and gives no warning. " +
+    (guardRemoteState === "failed" ? "It could not be set on the instance just now: it is set the next time the instance is prepared." :
+     m ? "It is running there now (" + (m[1] === "destroy" ? "destroy" : "stop") + " after " + guardSpan(Number(m[2])) + ")." : "It is set up when the instance is prepared (Prepare, or renting with VastDeck).");
 }
 function wireGuard(){
   if(!["stop", "destroy"].includes(guard.action)) guard.action = "stop";
   if(!(guard.minutes >= 5 && guard.minutes <= 1440)) guard.minutes = GUARD0.minutes;
-  const keep = () => { store.set("vd.guard", guard); renderGuard(); };
+  const keep = () => { store.set("vd.guard", guard); renderGuard(); guardRemoteSync(); };
+  $("opt-guard-remote").onchange = () => { guard.remote = $("opt-guard-remote").checked; keep(); };
   $("opt-guard").onchange = () => { guard.on = $("opt-guard").checked; if(!guard.on){ Object.keys(idleSince).forEach(k => delete idleSince[k]); if(guardWarn){ guardWarn = null; stopAlarm(); } } keep(); };
   $("sel-guard-act").onchange = () => { guard.action = $("sel-guard-act").value; keep(); };
   $("sel-guard-min").onchange = () => {
@@ -2083,6 +2181,8 @@ function onstartScript(){
   // sessions (once), then start Ollama and the chat UI that ship in the image.
   return "grep -q '^OLLAMA_KEEP_ALIVE=' /etc/environment 2>/dev/null || env | grep -E '^(OLLAMA_|WEBUI_|USE_|PORT=)' >> /etc/environment; " +
          "touch /root/.no_auto_tmux; " +
+         // The idle guard's watcher, when VastDeck put one on this instance, starts with the container.
+         "[ -f /root/.vastdeck/idle-guard.sh ] && (nohup setsid bash /root/.vastdeck/idle-guard.sh > /dev/null 2>&1 < /dev/null &); " +
          "cd /app/backend && nohup bash start.sh > /var/log/openwebui.log 2>&1 &";
 }
 async function attachKey(){
@@ -2319,6 +2419,12 @@ async function waitSsh(){
 
 // ---------------------------------------------------------------- Deck: remote scripts and tunnel
 let gpuFit = "", tools = "", ollamaVer = "", modelArch = "";
+// A model's own context limit as Ollama reports it (ollama show), by Ollama name. Kept on this device.
+function noteModelCtx(v){
+  const m = /^(\S+) (\d+)$/.exec(v); if(!m) return;
+  const n = parseInt(m[2], 10);
+  if(n >= 1024 && modelCtx[m[1]] !== n){ modelCtx[m[1]] = n; store.set("vd.modelctx", modelCtx); render(); }
+}
 // Runs a script on the instance and waits for its exit code. The script travels
 // over the same connection as input, so it is wrapped to keep any command in it
 // from reading (and swallowing) the rest of the script.
@@ -2370,6 +2476,8 @@ function prepScript(p){
     // Tools in a chat app (web search, GitHub, memory) need the model to report
     // tool support; a too-old Ollama loses it.
     'if ollama show "$MODEL" 2>/dev/null | sed -n "/Capabilities/,/^$/p" | grep -qw tools; then echo "VASTDECK_TOOLS=yes"; else echo "VASTDECK_TOOLS=no"; fi',
+    // The model's own context limit, for the Deck's Max context.
+    'echo "VASTDECK_CTX=$MODEL $(ollama show "$MODEL" 2>/dev/null | awk \'/context length/{print $NF; exit}\')"',
     // Load it now, so the first chat message does not wait for it and a model
     // that does not fit this GPU shows up here instead of in the chat.
     'echo "== Loading the model into the GPU (can take a minute or two) =="',
@@ -2391,6 +2499,8 @@ function prepScript(p){
     'done',
     'if [ -z "$C" ]; then for c in $CHAT_FIRST 8080 3000; do curl -s -m 3 -o /dev/null "http://127.0.0.1:$c/" 2>/dev/null && { C=$c; break; }; done; fi',
     'if [ -n "$C" ]; then echo "VASTDECK_CHAT_PORT=$C"; else echo "VASTDECK_CHAT_PORT=none"; if [ -r /var/log/openwebui.log ]; then echo "The chat UI did not start. Last lines of its log:"; tail -n 15 /var/log/openwebui.log; fi; fi',
+    // The idle guard on the instance itself: set up, or taken away, as chosen in card 5.
+    guardRemoteScript(),
     'echo "VASTDECK_READY"'
   ].join("\n");
 }
@@ -3156,6 +3266,8 @@ async function init(){
       else if(k === "TOOLS") tools = v;
       else if(k === "OLLAMA_VERSION") ollamaVer = v;
       else if(k === "ARCH") modelArch = v;
+      else if(k === "CTX") noteModelCtx(v);
+      else if(k === "GUARD") guardRemoteSeen(v);
       else readModelMark(k, v);
       return;
     }

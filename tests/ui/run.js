@@ -361,8 +361,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#model-results .offer', {hasText: 'huihui-ai/'}).locator('button').click();
     await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('Q4_K_M')));
     const sizes = await t.page.locator('#model-results .offer').allInnerTexts();
-    ok(sizes.some(x => /Q4_K_M · 16.6 GB/.test(x) && /fits RTX PRO 6000 \(96 GB\)/.test(x)), 'size row says it fits the chosen GPU');
-    ok(sizes.some(x => /BF16 · 120.5 GB/.test(x) && /too big for RTX PRO 6000/.test(x)), 'oversized file is marked too big');
+    ok(sizes.some(x => /Q4_K_M · 16.6 GB/.test(x) && /fits 1× RTX PRO 6000 \(96 GB\) with up to \d+K context/.test(x)), 'size row says it fits the chosen GPU');
+    ok(sizes.some(x => /BF16 · 120.5 GB/.test(x) && /too big for 1× RTX PRO 6000/.test(x) && !/Use/.test(x)), 'oversized file is marked too big and cannot be chosen');
     // a file Hugging Face will not hand to Ollama is refused with the reason, and nothing is added
     await t.page.locator('#model-results .offer', {hasText: 'IQ2 ·'}).locator('button').click();
     await t.page.waitForFunction(() => /Ollama cannot pull this file/.test(document.getElementById('txt-model').textContent));
@@ -432,9 +432,11 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok((await t.text('sum')).includes('Q4 · 17.7 GB'), 'Model build option overrides it');
     await t.page.selectOption('#o-build', 'auto');
     await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).click();
-    // a model that does not fit warns; two cards fix it
-    await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).click();
-    ok(await t.page.locator('#txt-fit').isVisible() && /larger than the GPU memory/.test(await t.text('txt-fit')), 'warns when the model is bigger than the GPU');
+    // a model that does not fit one card cannot be chosen there; chosen for a bigger GPU, it warns; two cards fix it
+    ok(await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).isDisabled() &&
+       (await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).getAttribute('title')) === 'Qwen4-35B-A3B (33 GB) is too big for 1× RTX 5090 (32 GB)', 'a model bigger than the GPU is greyed out, and says why');
+    await t.page.evaluate(() => setPick('model', 'q4'));
+    ok(await t.page.locator('#txt-fit').isVisible() && /larger than the GPU memory/.test(await t.text('txt-fit')) && !(await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).isDisabled()), 'warns when the model in use is bigger than the GPU');
     await t.page.selectOption('#o-count', '2');
     ok(!(/larger than/.test(await t.text('txt-fit'))) && (await t.text('sum')).includes('64 GB (2 cards)'), 'two cards: 64 GB, warning gone');
     ok((await t.text('sum')).includes('$1.20–1.80/hr'), 'cost estimate doubles: ' + await t.text('sum'));
@@ -2524,7 +2526,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(!(await t.page.isChecked('#opt-guard')) && await t.page.locator('#guard-row').isHidden() && await t.text('txt-guard') === 'Off: an instance you forget keeps billing until you stop it.', 'the idle guard is off as it comes');
     await t.page.check('#opt-guard'); await t.page.selectOption('#sel-guard-min', '10');
     ok(/^A running instance whose GPU stays under 5% for 10 minutes is stopped \(its disk still bills a little\)\. VastDeck warns 3 minutes before, and it only watches while it is open\./.test(await t.text('txt-guard')) &&
-       JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.guard')))) === '{"on":true,"action":"stop","minutes":10}', 'on: what it does is said and kept: ' + await t.text('txt-guard'));
+       JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.guard')))) === '{"on":true,"action":"stop","minutes":10,"remote":false}', 'on: what it does is said and kept: ' + await t.text('txt-guard'));
     // The idle one is warned about, with the alarm and a way to keep it.
     ok(await has(/^Instance #41 has been idle for 10 minutes\. VastDeck stops it in 3 minutes\. Press Keep it running to keep it\.$/), 'after 10 idle minutes: a warning');
     ok(await t.page.evaluate(() => !document.getElementById('alarm-bar').hidden && !document.getElementById('btn-guard-keep').hidden && alarmRings[alarmRings.length - 1].secs === 180), 'the alarm rings for the 3 minutes, with Keep it running');
@@ -2551,6 +2553,85 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // Off: nothing is counted any more.
     await t.page.uncheck('#opt-guard');
     ok(await t.page.evaluate(() => Object.keys(idleSince).length === 0 && !guardWarn) && await t.page.locator('#guard-row').isHidden(), 'off: the counts are dropped');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('AN. the GPU guards models and search; the model\'s own context from Ollama; the idle guard on the instance');
+  {
+    const hit = (id, d) => ({id, downloads: d, likes: 5, created: "2026-11-01", uncensored: true, pullable: "yes"});
+    let t = await open(browser, {modelHits: [hit("u/Big-70B-abliterated-GGUF", 900), hit("u/Small-8B-abliterated-GGUF", 500), hit("u/NoSize-abliterated-GGUF", 100)],
+      modelFiles: {"u/Small-8B-abliterated-GGUF": {repo: "u/Small-8B-abliterated-GGUF", ctx: 32768, files: [{file: "s.Q8_0.gguf", quant: "Q8_0", tag: "Q8_0", size_gb: 8.5}, {file: "s.Q4_K_M.gguf", quant: "Q4_K_M", tag: "Q4_K_M", size_gb: 4.9}, {file: "s.F16.gguf", quant: "F16", tag: "F16", size_gb: 16.1}]}}});
+    // A small GPU of your own, so the limits bite.
+    await t.page.evaluate(() => { custom.gpus = [{key: "c:t4", name: "Tesla T4", vram: 16, vast: ["Tesla T4"], cost: "0.10", fp4: false, custom: true, opt: gpuOpt(16)}]; pick.gpu = "c:t4"; savePick(); render(); });
+    const chips = () => t.page.evaluate(() => [...document.querySelectorAll('#seg-model button')].map(b => [b.textContent.replace('×', ''), b.disabled, b.title, b.getAttribute('aria-pressed')]));
+    let c = await chips();
+    ok(c.every(x => x[2].endsWith('is too big for 1× Tesla T4 (16 GB)')) && c.filter(x => x[1]).length === c.length - 1 && c.find(x => x[3] === 'true')[1] === false, 'models too big for the GPU are greyed out; the one in use stays: ' + c.map(x => x[0] + (x[1] ? ' (off)' : '')).join(', '));
+    ok(/larger than the GPU memory/.test(await t.text('txt-fit')), 'the model in use is warned about: ' + await t.text('txt-fit'));
+    await t.page.evaluate(() => { pick.gpu = 'b200'; render(); });
+    c = await chips();
+    ok(c.every(x => !x[1] && !x[2]) && !/larger than the GPU memory/.test(await t.text('txt-fit')), 'a big GPU: every model can be chosen, no warning');
+    await t.page.evaluate(() => { pick.gpu = 'c:t4'; render(); });
+    // The search: a model too big by its name goes last, greyed out; the rest as before.
+    await t.page.fill('#in-model', 'abliterated'); await t.page.click('#btn-model-search');
+    await t.page.waitForFunction(() => document.querySelectorAll('#model-results .offer').length === 4);
+    const rows = () => t.page.evaluate(() => [...document.querySelectorAll('#model-results .offer')].filter(r => !/in the Ollama library$/.test(r.querySelector('b').textContent)).map(r => [r.querySelector('b').textContent, r.classList.contains('off'), (r.querySelector('button') || {}).textContent || '', r.querySelector('small').textContent]));
+    let r = await rows();
+    ok(JSON.stringify(r.map(x => x.slice(0, 3))) === JSON.stringify([["u/Small-8B-abliterated-GGUF", false, "Choose size"], ["u/NoSize-abliterated-GGUF", false, "Choose size"], ["u/Big-70B-abliterated-GGUF", true, "Sizes"]]) &&
+       / · a 70B model: too big for 1× Tesla T4 \(16 GB\)$/.test(r[2][3]), 'a 70B model goes last, greyed out, on a 16 GB GPU: ' + r.map(x => x[0] + (x[1] ? ' (off)' : '')).join(', '));
+    ok(/^2 abliterated model\(s\) on Hugging Face for “abliterated” that Ollama can pull, most downloaded first\. 1 more is too big for 1× Tesla T4 \(16 GB\) and listed last\./.test(await t.text('txt-model')), 'the note counts it: ' + await t.text('txt-model'));
+    // Its sizes: the ones the GPU cannot hold cannot be chosen; the others say the context that fits.
+    await t.page.locator('#model-results .offer', {hasText: 'u/Small-8B'}).locator('button').click();
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer button')].some(b => b.textContent === 'Back'));
+    r = await rows();
+    ok(JSON.stringify(r.slice(1).map(x => [x[0], x[1], x[2]])) === JSON.stringify([["Q8_0 · 8.5 GB", false, "Use"], ["Q4_K_M · 4.9 GB", false, "Use"], ["F16 · 16.1 GB", true, ""]]) &&
+       /fits 1× Tesla T4 \(16 GB\) with up to \d+K context$/.test(r[1][3]) && /too big for 1× Tesla T4 \(16 GB\)$/.test(r[3][3]), 'sizes that do not fit cannot be chosen and go last: ' + r.slice(1).map(x => x[0] + ': ' + x[3]).join(' | '));
+    ok(await t.text('txt-model') === '3 size(s) of u/Small-8B-abliterated-GGUF. 1 cannot be held by 1× Tesla T4 (16 GB) and cannot be chosen.', 'and the note says so');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+
+    // The model's own context limit, as Ollama reports it when an instance is prepared.
+    const addrs = [{host: "ssh4.vast.ai", port: 12345, kind: "relay"}];
+    const inst = {id: 41, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX PRO 6000", dph: 1.41, start: 1765000000, gpu_util: 50, addrs};
+    const conn = {id: 41, host: "ssh4.vast.ai", port: 12345, sshOk: "ssh4.vast.ai:12345", status: "running", intended: "running", ollamaPort: 11434, chatPort: 8080};
+    t = await open(browser, {instances: [inst]}, {'vd.conn': conn});
+    const p0 = await t.page.evaluate(() => ({id: plan.id, max: plan.maxCtx, known: plan.maxKnown, script: prepScript(plan)}));
+    ok(!p0.known && p0.max === 262144 && p0.script.includes('echo "VASTDECK_CTX=$MODEL $(ollama show "$MODEL" 2>/dev/null | awk \'/context length/{print $NF; exit}\')"'), 'not known yet: Max goes to 256K, and Prepare asks Ollama for it');
+    await t.page.evaluate(id => noteModelCtx(id + ' 40960'), p0.id);
+    const p1 = await t.page.evaluate(() => ({max: plan.maxCtx, known: plan.maxKnown, own: plan.ownCtx, opt1: document.querySelector('#o-ctx').options[1].textContent, title: document.getElementById('o-ctx').title,
+      off: [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled).map(o => o.textContent), kept: JSON.parse(localStorage.getItem('vd.modelctx'))}));
+    ok(p1.known && p1.max === 40960 && p1.opt1 === 'Max (40K)' && /up to the model's own limit \(40K, as Ollama reported it\)\./.test(p1.title) && p1.kept[p0.id] === 40960 &&
+       JSON.stringify(p1.off) === JSON.stringify(['64K (does not fit)', '128K (does not fit)', '256K (does not fit)']), 'once Ollama said 40,960: Max is 40K, and bigger sizes are greyed out: ' + p1.opt1 + '; ' + p1.off.join(', '));
+    await t.page.evaluate(() => noteModelCtx('junk'));
+    ok(await t.page.evaluate(() => plan.ownCtx) === 40960, 'an odd answer changes nothing');
+
+    // The idle guard on the instance itself.
+    ok(await t.page.locator('#lbl-guard-remote').isHidden(), 'the instance-side choice shows only with the guard on');
+    await t.page.check('#opt-guard');
+    ok(await t.page.locator('#lbl-guard-remote').isVisible() && !(await t.page.isChecked('#opt-guard-remote')) && await t.page.locator('#txt-guard-remote').isHidden() && !((await t.fake()).guardRuns || []).length, 'off as it comes: nothing is put on the instance');
+    ok((await t.page.evaluate(() => guardRemoteScript())).endsWith('echo "VASTDECK_GUARD=off"'), 'and Prepare takes any old one away');
+    await t.page.check('#opt-guard-remote');
+    await t.page.waitForFunction(() => /It is running there now/.test(document.getElementById('txt-guard-remote').textContent), null, {timeout: 5000}).catch(() => {});
+    let f = await t.fake(), gs = (f.guardRuns || [])[0] || '';
+    ok(/^On the instance VastDeck follows, a small watcher reads the GPU every 5 seconds and stops the instance after 35 minutes idle \(5 minutes later than VastDeck would, so its warning comes first\), with the instance's own Vast key\. It works with this device off, and gives no warning\. It is running there now \(stop after 35 minutes\)\.$/.test(await t.text('txt-guard-remote')),
+       'ticked while connected: set on the instance at once: ' + await t.text('txt-guard-remote'));
+    ok(gs.includes("MIN=35; ACT=stop; BELOW=5") && gs.includes('KEY=${CONTAINER_API_KEY:-$(envof CONTAINER_API_KEY)}') && gs.includes('-X PUT') && gs.includes('{"state":"stopped"}') && gs.includes('https://console.vast.ai/api/v0/instances/$ID/') &&
+       gs.includes('pgrep -f "ollama (pull|create)"') && gs.includes('nohup setsid bash /root/.vastdeck/idle-guard.sh') && !/vast_api_key|Bearer [0-9a-f]{8}/i.test(gs), 'the watcher uses the instance\'s own key, counts a download as busy, and holds no key of yours');
+    ok((await t.page.evaluate(() => prepScript(plan))).includes('MIN=35; ACT=stop; BELOW=5') && (await t.page.evaluate(() => onstartScript())).includes('[ -f /root/.vastdeck/idle-guard.sh ] && (nohup setsid bash /root/.vastdeck/idle-guard.sh'), 'Prepare sets it too, and a new rental starts it with the container');
+    // Destroy after an hour: the instance is told again.
+    await t.page.selectOption('#sel-guard-act', 'destroy'); await t.page.selectOption('#sel-guard-min', '60');
+    await t.page.waitForFunction(() => /destroy after 65 minutes/.test(document.getElementById('txt-guard-remote').textContent), null, {timeout: 5000}).catch(() => {});
+    f = await t.fake(); gs = f.guardRuns[f.guardRuns.length - 1];
+    ok(gs.includes('MIN=65; ACT=destroy') && gs.includes('-X DELETE') && /destroys the instance after 65 minutes idle .* It is running there now \(destroy after 65 minutes\)\.$/.test(await t.text('txt-guard-remote')), 'a changed choice is sent again: ' + (await t.text('txt-guard-remote')).slice(-52));
+    // Unticked: taken off the instance.
+    await t.page.uncheck('#opt-guard-remote');
+    await t.page.waitForFunction(() => /VASTDECK_GUARD=off"/.test((window.__FAKE.guardRuns || []).slice(-1)[0] || ''), null, {timeout: 5000}).catch(() => {});
+    f = await t.fake();
+    ok(f.guardRuns[f.guardRuns.length - 1].includes('echo "VASTDECK_GUARD=off"') && !f.guardRuns[f.guardRuns.length - 1].includes('nohup') && f.guardRuns[f.guardRuns.length - 1].includes('rm -f /root/.vastdeck/idle-guard.sh') && await t.page.locator('#txt-guard-remote').isHidden(), 'unticked: the watcher is stopped and removed there');
+    // The SSH run fails: said, and left for the next Prepare.
+    await t.page.evaluate(() => { window.__FAKE.guardFail = true; });
+    await t.page.check('#opt-guard-remote');
+    ok(await t.page.waitForFunction(() => /It could not be set on the instance just now: it is set the next time the instance is prepared\.$/.test(document.getElementById('txt-guard-remote').textContent), null, {timeout: 5000}).then(() => true, () => false), 'not reachable: said, and left for the next Prepare');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

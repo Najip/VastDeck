@@ -567,6 +567,12 @@
           st.remoteModels.tags = st.remoteModels.tags.filter(x => !gone.includes(x.name));
           const f = st.remoteModels.disk.split(" "); st.remoteModels.disk = [f[0], +f[1] - free, +f[2] + free].concat(f.slice(3)).join(" "); }
         realST(() => { emit("vd-out", {id: a.id, line: "deleted '" + n + "'", replace: false, err: false}); emit("vd-done", {id: a.id, code: 0}); }, 5);
+      } else if(a.id === "guard"){
+        // The idle guard's script answers what it set on the instance (st.guardFail: the SSH run fails).
+        st.guardRuns = (st.guardRuns || []).concat([a.script]);
+        const said = (/echo "(VASTDECK_GUARD=[^"]*)"/.exec(a.script) || [])[1];
+        realST(() => { if(said && !st.guardFail) emit("vd-out", {id: a.id, line: said, replace: false, err: false}); emit("vd-done", {id: a.id, code: st.guardFail ? 255 : 0}); }, 5);
+        if(st.guardFail) throw "The SSH connection to the instance was lost.";
       } else realST(() => { emit("vd-out", {id: a.id, line: "out of " + a.id, replace: false, err: false}); emit("vd-done", {id: a.id, code: 0}); }, 5);
       return null;
     },

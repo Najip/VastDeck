@@ -290,7 +290,9 @@
             <select id="sel-guard-min"><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="custom">Other…</option></select>
             <input type="number" id="in-guard-min" min="5" max="1440" step="5" aria-label="Minutes idle" hidden />
           </div>
+          <label class="chk" id="lbl-guard-remote"><input type="checkbox" id="opt-guard-remote" /> Also watch on the instance itself, so it works when this device is off</label>
           <p class="hint" id="txt-guard"></p>
+          <p class="hint" id="txt-guard-remote" hidden></p>
           <label class="chk"><input type="checkbox" id="opt-lan" /> Let other devices on my network open the chat</label>
           <p class="hint" id="txt-lan" hidden></p>
           <div class="btns">

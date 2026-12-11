@@ -152,7 +152,22 @@ not running, and while VastDeck works on the followed one. When the note is olde
 the chosen time it warns (the alarm for 3 minutes, a line in Activity, **Keep it
 running**), then `guardAct` calls `vast_set_state` (stopped) or `vast_destroy` and
 closes the tunnel when it was the followed instance. It runs in the page, so only while
-VastDeck is open.
+VastDeck is open. With `remote`, `guardRemoteScript` (part of the prepare script, and
+run by itself over SSH when the choice changes) writes `/root/.vastdeck/idle-guard.sh`
+on the instance and starts it: a loop that reads `nvidia-smi` every 5 seconds and,
+after minutes + 5 with every reading under 5% (a keep file, a running `ollama pull` or a
+missing reading start the count again), calls Vast's API with `CONTAINER_API_KEY` and
+`CONTAINER_ID` (from its environment, else from `/proc/1/environ`): PUT state stopped,
+or DELETE. Without the choice the script stops and removes it. The onstart script of
+new rentals starts the watcher when its file is there.
+
+**The GPU guards models and context** (`app.js`): `ctxFit` (the Best-fit memory
+estimate) decides. `render` greys out model chips whose smallest build gives no
+context on the chosen GPU and count; the search greys out hits whose name says more
+weights than the memory holds at 0.35 GB per billion, and files with no room; and the
+context dropdown greys out sizes above `plan.ctxTop`. The model's own limit
+(`plan.ownCtx`) is the catalog's or Hugging Face's `maxCtx`, else what `ollama show`
+printed in the prepare script (`VASTDECK_CTX`, kept in `vd.modelctx`).
 
 Closing the window while VastDeck's instances bill (the followed one and the others it
 rented, by label) asks whether to destroy them, stop them or leave them running. The pure text and JSON handling behind this lives in

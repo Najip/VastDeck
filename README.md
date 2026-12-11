@@ -59,8 +59,17 @@ chosen time it warns for 3 minutes, with the alarm when that is on and a **Keep 
 running** button that starts the count again; left alone, it stops or destroys the
 instance and says so in Activity. Things to know:
 
-- It works only while VastDeck is open on a device that is awake; nothing runs on the
-  instance itself.
+- By itself it works only while VastDeck is open on a device that is awake. Tick **Also
+  watch on the instance itself** to cover the rest: VastDeck then puts a small watcher
+  on the instance it follows, which reads the GPU every 5 seconds and stops or destroys
+  the instance with the instance's own Vast key (Vast gives every instance a key that
+  can only start, stop or destroy that one instance; your API key never goes there).
+  It needs no PC, gives no warning, and waits 5 minutes longer than VastDeck would, so
+  VastDeck's warning comes first while it is open; **Keep it running** tells it too. A
+  model download counts as busy. It is set up when the instance is prepared (and at
+  once when you change the choice while connected), starts again with the container on
+  instances rented from now on, and is taken away when you untick it. Its log is
+  `/root/.vastdeck/idle-guard.log` on the instance.
 - Vast's reading is a sample, so a chat with long pauses can look idle: choose a time
   longer than your pauses.
 - An instance whose GPU use Vast does not report, and one VastDeck is working on (a
@@ -96,12 +105,21 @@ the chosen GPU's memory beside the model, up to the model's own limit, so a bigg
 gets a bigger context and a smaller one gets less. A model found by search stays at
 32K when Hugging Face does not tell its limit; pick a larger value by hand if you know
 the model takes it. **Max** takes all the context the GPU's memory holds beside the
-model, past those usual limits: up to the model's own limit when Hugging Face tells it,
-else up to 256K. The dropdown shows both numbers for the GPU you chose (for example
+model, past those usual limits, up to the model's own limit. That limit comes from the
+model's information: Hugging Face tells it for a model found by search, and Ollama
+tells it the first time an instance is prepared with the model (VastDeck remembers it).
+Until it is known, Max goes up to 256K. The dropdown shows both numbers for the GPU you chose (for example
 *Auto (128K)* and *Max (256K)*), and hovering over it says how each was worked out. Sizes
 the chosen GPU cannot hold beside the model are greyed out; one you chose for a bigger
 GPU stays shown as *does not fit*, and the most that fits is used instead. 256K is the
-largest size VastDeck offers, whatever the GPU. A
+largest size VastDeck offers, whatever the GPU.
+
+**The GPU guards the models too.** With a GPU chosen, a model whose smallest build that
+GPU cannot hold (times the number of cards) is greyed out in the model list, with the
+reason when you hover. In **Find another model**, a model too big by its name goes
+last, greyed out, and among a model's sizes the files the GPU cannot hold cannot be
+chosen; the others say how much context fits beside them. Choose more GPUs or a bigger
+one first, and they open up. A
 bigger context uses more memory and makes long chats slower. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
 bid, choosing how far over the lowest bid that wins now: cheaper, but Vast pauses the
 instance when someone bids more, and it starts again by itself with its disk kept) or
