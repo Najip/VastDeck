@@ -92,7 +92,10 @@ delete and reset:
 - **Chat model**: the name shown in the chat, the system prompt, the context, Think,
   tool calling, and whether the model may search the web and use memory and tools.
 - **System prompts**: what the model is told before every conversation. The built-in
-  ones are neutral; write your own beside them.
+  ones are neutral; write your own beside them. Placeholders fill in the model the
+  Deck uses when you apply: `{model}`, `{kind}` (uncensored or regular), `{build}`,
+  `{gpu}`, `{vram}`, `{context}` and `{date}` (today, in each chat). A preview shows
+  the result. The chat model preset can name a separate prompt for uncensored models.
 - **Chat settings**: sign-ups, memories, web search (engine, results, searches at once),
   the OpenAI connection, and reaching the model through VastDeck's tunnel.
 - **Memories**: facts the chat keeps about you, one per line.

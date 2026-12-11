@@ -294,6 +294,14 @@ logs only the method and path. The page:
    An update keeps the `params` and `meta` fields the preset does not set, so changes
    made by hand in Open WebUI survive.
 
+The system prompt is chosen for the model's kind: an uncensored model (one found with
+the Abliterated switch, or whose names say abliterated, uncensored and the like) gets
+the chat preset's prompt for uncensored models when it names one. Its placeholders
+are then filled in for the Deck's plan (`psFill`): `{model}`, `{kind}`, `{build}`,
+`{gpu}`, `{vram}` and `{context}` (the context the chat model gets). `{date}` becomes
+Open WebUI's own `{{CURRENT_DATE}}`, which Open WebUI fills in for each chat; its other
+`{{VARIABLES}}` pass through.
+
 ## Cloud sync
 
 `src-tauri/src/cloud.rs` keeps one file, `vastdeck-sync.json`, in VastDeck's hidden

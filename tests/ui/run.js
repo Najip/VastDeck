@@ -1281,7 +1281,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(o.memories.map(m => m.content).join('|') === 'I use Windows 10.|I prefer short answers.', 'memories added once each, comments skipped');
     const m1 = o.models['vd-vastdeck-chat'];
     ok(m1 && m1.base_model_id === o.list[1] && m1.name === 'VastDeck chat' && m1.params.num_ctx === 32768 && m1.params.think === true && m1.params.function_calling === 'native' &&
-       m1.params.system.startsWith('You are a helpful, careful assistant.') && m1.meta.capabilities.web_search === true && m1.meta.capabilities.memory === true &&
+       m1.params.system.startsWith("You are Qwen4-35B-A3B, an open-weight language model (uncensored build, Q4) running on 1× RTX PRO 6000 with 96 GB of GPU memory. Your context window is 32K tokens. Today's date is {{CURRENT_DATE}}.\n\nAnswer directly") &&
+       m1.meta.capabilities.web_search === true && m1.meta.capabilities.memory === true &&
        m1.meta.defaultFeatureIds.length === 0, 'the chat model is made from the presets: ' + JSON.stringify(m1 && m1.params).slice(0, 160));
     ok(await t.page.inputValue('#ps-ow-pass') === '', 'the password field is emptied');
     const kept = await t.page.evaluate(() => Object.keys(localStorage).map(k => k + '=' + localStorage.getItem(k)).join('\n'));
@@ -1469,7 +1470,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
-  console.log('V. the GPU recommended for the model');
+  console.log('V. the GPU recommended for the model; prompts that fit the model and its GPU');
   {
     // With Vast's measurements: any type Vast offers; one not in the list is suggested.
     const t = await open(browser, {
@@ -1499,12 +1500,45 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
   {
-    // Without measurements: the cheapest GPU in the list that holds the model.
-    const t = await open(browser, {});
+    // Without measurements: the cheapest GPU in the list that holds the model. And
+    // prompts that fit the model and its GPU.
+    const t = await open(browser, {ow: owSeed()}), {waitText} = psTools(t);
     const recChips = id => t.page.evaluate(i => [...document.querySelectorAll('#' + i + ' button.rec')].map(b => b.textContent.replace(/×$/, '')), id);
     await t.page.waitForTimeout(200);
     ok(JSON.stringify(await recChips('seg-gpu')) === '["RTX PRO 6000"]' && /RTX PRO 6000, the cheapest in the list that holds it with 128K context\.$/.test(await t.text('txt-gpurec')),
        'no measurements: the cheapest in the list that holds Qwen4-35B-A3B with its context: ' + await t.text('txt-gpurec'));
+    ok(await t.page.evaluate(() => modelKind(CAT.models[0]) === 'abl' && modelKind(CAT.models[1]) === 'abl' && modelKind({name: 'llama3:8b', ollama: 'llama3:8b'}) === 'reg' &&
+       modelKind({name: 'x', ollama: 'x', kind: 'abl'}) === 'abl'), 'uncensored or regular: from how the model was found, else from its names');
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(/Placeholders, filled in for the Deck's model when applied: \{model\} \{kind\} \{build\} \{gpu\} \{vram\} \{context\} \{date\}/.test(await t.text('ps-prompt')), 'the prompt card lists the placeholders');
+    await t.page.click('#ps-prompt summary');
+    ok((await t.text('ps-prompt-preview')).startsWith("You are Qwen4-35B-A3B, an open-weight language model (uncensored build, Q4) running on 1× RTX PRO 6000 with 96 GB of GPU memory. Your context window is 128K tokens. Today's date is {{CURRENT_DATE}}."),
+       'its preview is filled in for the Deck\'s model: ' + (await t.text('ps-prompt-preview')).slice(0, 90));
+    await t.page.fill('#ps-prompt-f-text', 'Hi {model} on {gpu}, {kind}.');
+    await t.page.click('#ps-prompt-dup');   // a copy keeps the edit; the built-in one is reset below
+    await t.page.click('#ps-prompt-sel'); await t.page.selectOption('#ps-prompt-sel', 'neutral'); await t.page.click('#ps-prompt-reset');
+    ok(/^For the Deck's model now \(Qwen4-35B-A3B, uncensored\): the prompt “Neutral assistant”, with 128K context\.$/.test(await t.text('ps-chat-now')), 'the chat card says which prompt fits the model now');
+    await t.page.selectOption('#ps-chat-f-promptUnc', 'careful');
+    ok(/the prompt “Careful helper, small context”/.test(await t.text('ps-chat-now')), 'a prompt of its own for uncensored models');
+    // Apply: the uncensored model gets the careful prompt, filled in.
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.evaluate(() => { window.__FAKE.ow.list = ['orcarouter/qwen4-35b-a3b-abliterated:latest', 'llama3:8b']; });
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied');
+    let sys = (await t.fake()).ow.models['vd-vastdeck-chat'].params.system;
+    ok(sys.startsWith('You are Qwen4-35B-A3B, a careful technical assistant running on 1× RTX PRO 6000. Your context window is 128K tokens, so spend it carefully.') && !/\{(model|gpu|context)\}/.test(sys),
+       'the uncensored model got the careful prompt, filled in: ' + sys.slice(0, 100));
+    ok(/prompt “Careful helper, small context” \(the model is uncensored\), filled in for 1× RTX PRO 6000/.test((await t.page.evaluate(() => document.getElementById('ps-ow-out').textContent))), 'and the report says so');
+    // A regular model: the chat preset's main prompt.
+    await t.page.evaluate(() => { custom.models.push({key: 'o:llama3:8b', name: 'llama3:8b', custom: true, ollama: 'llama3:8b', vllm: null, sizeGB: {fp4: 4.7}, quant: 'Q4_K_M', defaultCtx: 8192, maxCtx: 0});
+                                  pick.model = 'o:llama3:8b'; savePick(); render(); psRenderAll(); });
+    ok(/^For the Deck's model now \(llama3:8b, regular\): the prompt “Neutral assistant”, with 8K context\.$/.test(await t.text('ps-chat-now')), 'a regular model: the main prompt');
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied again');
+    sys = (await t.fake()).ow.models['vd-vastdeck-chat'].params.system;
+    ok(sys.startsWith('You are llama3:8b, an open-weight language model (regular build, Q4_K_M) running on 1× RTX PRO 6000 with 96 GB of GPU memory. Your context window is 8K tokens.'),
+       'filled in for the regular model: ' + sys.slice(0, 110));
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

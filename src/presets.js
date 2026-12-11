@@ -93,7 +93,7 @@ function psDeck(v){
 // One validator per field and kind.
 const PS_SPEC = {
   prompt:   {text: v => psStr(v, 20000, true)},
-  chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), ctx: v => psInt(v, 2048, 1048576, true),
+  chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), promptUnc: v => psStr(v, 40, true), ctx: v => psInt(v, 2048, 1048576, true),
              calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool},
   admin:    {signup: psBool, memories: psBool, openai: psBool, ollama: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
              results: v => psInt(v, 1, 10), concurrent: v => psInt(v, 1, 5)},
@@ -248,12 +248,37 @@ function rentalLabel(){
   return r && first && r.id === first.id && !r.edited ? "" : " Rental template: " + r.name + ".";
 }
 
+// ---------------------------------------------------------------- prompts that fit the model
+// A prompt names the model and what it runs on through placeholders, filled in for
+// the model and GPU the Deck uses when the presets are applied. {date} becomes Open
+// WebUI's own {{CURRENT_DATE}}, so each chat gets its day; Open WebUI's other
+// {{VARIABLES}} ({{USER_NAME}} and the like) pass through for it to fill.
+const PS_FILL = ["model", "kind", "build", "gpu", "vram", "context", "date"];
+function psFillValues(ctx){
+  const p = plan;
+  return {model: p.m.name, kind: modelKind(p.m) === "abl" ? "uncensored" : "regular",
+          build: p.build || (p.s === "vllm" ? String(p.prec).toUpperCase() : "GGUF"),
+          gpu: p.n + "× " + p.g.name, vram: p.vram > 0 ? p.vram + " GB" : "unknown", context: kOf(ctx) + " tokens", date: "{{CURRENT_DATE}}"};
+}
+function psFill(text, ctx){
+  const v = psFillValues(ctx);
+  return String(text || "").replace(/\{(model|kind|build|gpu|vram|context|date)\}/g, (_, k) => v[k]);
+}
+// The prompt a chat preset uses for the Deck's model: its own for uncensored models
+// when it names one.
+function psPromptFor(c){
+  const unc = modelKind(plan.m) === "abl" && c.promptUnc && psList("prompt").some(p => p.id === c.promptUnc);
+  return {p: psGet("prompt", unc ? c.promptUnc : c.prompt), unc: modelKind(plan.m) === "abl"};
+}
+const psCtxOf = c => c.ctx > 0 ? c.ctx : plan.ctx;
+
 // ---------------------------------------------------------------- the Presets tab
 const PS_UI = {
   chat: {title: "Chat model", use: true, item: "chat model preset",
     help: "How the chat on this PC (Open WebUI) runs the model. Send it there with Apply presets.",
     fields: [{k: "shown", type: "text", label: "Name shown in the chat", max: 60},
              {k: "prompt", type: "select", label: "System prompt", options: () => psList("prompt").map(p => [p.id, p.name])},
+             {k: "promptUnc", type: "select", label: "For uncensored models", options: () => [["", "The same prompt"]].concat(psList("prompt").map(p => [p.id, p.name]))},
              {k: "ctx", type: "select", label: "Context", num: true, options: () => [[0, "Auto (from the plan)"]].concat(CTX_STEPS.slice().reverse().map(c => [c, kOf(c)]))},
              {k: "calling", type: "select", label: "Tool calling", options: () => [["native", "Native"], ["legacy", "Legacy (older models)"]]},
              {k: "think", type: "check", label: "Think before answering (slower)"},
@@ -329,6 +354,10 @@ function psField(kind, p, f){
     psButtons(kind, psGet(kind, p.id));
     if(kind === "rental") render();
     if(kind === "prompt" && f.k === "text") psRenderCard("chat");
+    if(kind === "chat" && ["prompt", "promptUnc", "ctx"].includes(f.k)){
+      const u = psPromptFor(psGet("chat", p.id)), w = $("ps-chat-now");
+      if(w) w.textContent = "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(psCtxOf(psGet("chat", p.id))) + " context.";
+    }
   };
   input.addEventListener(f.type === "check" || f.type === "select" ? "change" : "input", commit);
   return w;
@@ -386,6 +415,20 @@ function psRenderCard(kind){
     if(!grid) grid = box.appendChild(el("div", "psgrid"));
     grid.appendChild(psField(kind, p, f));
   });
+  if(kind === "prompt"){
+    box.appendChild(el("p", "hint", "Placeholders, filled in for the Deck's model when applied: " + PS_FILL.map(k => "{" + k + "}").join(" ") +
+      ". Open WebUI's own {{USER_NAME}} and the like work too."));
+    const d = el("details", "more"), sm = el("summary", null, "Preview for the Deck's model (" + plan.m.name + ")"), pre = el("div", "ps-prev");
+    pre.id = "ps-prompt-preview"; pre.textContent = psFill(p.text, psCtxOf(psUsed("chat")));
+    d.append(sm, pre); box.appendChild(d);
+    $("ps-prompt-f-text").addEventListener("input", () => { pre.textContent = psFill($("ps-prompt-f-text").value, psCtxOf(psUsed("chat"))); });
+  }
+  if(kind === "chat"){
+    const u = psPromptFor(p), w = el("p", "hint");
+    w.id = "ps-chat-now";
+    w.textContent = "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(psCtxOf(p)) + " context.";
+    box.appendChild(w);
+  }
   if(kind === "rental"){
     const bx = el("div", "btns"), keep = el("button", "btn sm", "Keep the Deck choice here"), load = el("button", "btn sm", "Load it into the Deck");
     keep.type = load.type = "button"; keep.id = "ps-rental-take"; load.id = "ps-rental-load";
@@ -607,7 +650,7 @@ async function psApply(){
     });
 
     // 3. The chat model: VastDeck's own model entry, based on the model the Deck loads.
-    const c = psUsed("chat"), pr = psGet("prompt", c.prompt), want = plan.id;
+    const c = psUsed("chat"), pu = psPromptFor(c), pr = pu.p, want = plan.id;
     await step("Chat model", async () => {
       const ms = await call("GET", "/api/models", undefined, tok);
       const ids = ms.status === 200 && ms.body && Array.isArray(ms.body.data) ? ms.body.data.map(m => m && m.id).filter(Boolean) : [];
@@ -619,7 +662,7 @@ async function psApply(){
         meta: {description: "Set by VastDeck from the preset “" + c.name + "”.",
                capabilities: {web_search: !!c.web, memory: !!c.memory, builtin_tools: !!c.tools},
                defaultFeatureIds: c.webOn ? ["web_search"] : []},
-        params: {system: pr.text || "", num_ctx: c.ctx > 0 ? c.ctx : plan.ctx, think: !!c.think, function_calling: c.calling || "native"}};
+        params: {system: psFill(pr.text || "", psCtxOf(c)), num_ctx: psCtxOf(c), think: !!c.think, function_calling: c.calling || "native"}};
       const ex = await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
       const there = ex.status === 200 && ex.body && ex.body.id === id;
       let r;
@@ -631,7 +674,8 @@ async function psApply(){
         r = await call("POST", "/api/v1/models/model/update", form, tok);
       }else r = await call("POST", "/api/v1/models/create", form, tok);
       if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")" + (!admin && [401, 403].includes(r.status) ? ". Adding models may need an admin account" : "");
-      say("Chat model “" + shown + "” " + (there ? "updated" : "created") + ": " + base + ", " + kOf(form.params.num_ctx) + " context, prompt “" + pr.name + "”.", "good");
+      say("Chat model “" + shown + "” " + (there ? "updated" : "created") + ": " + base + ", " + kOf(form.params.num_ctx) + " context, prompt “" + pr.name + "”" +
+          (pu.unc ? " (the model is uncensored)" : "") + ", filled in for " + plan.n + "× " + plan.g.name + ".", "good");
     });
     say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
   }catch(e){ say(msg(e), "err"); }

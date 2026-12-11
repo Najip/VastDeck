@@ -34,10 +34,12 @@ const CAT = {
   // a new catalog never overwrites them. No key or token ever goes in a preset.
   presets:{
     prompt:[
-      {id:"neutral", name:"Neutral assistant", text:"You are a helpful, careful assistant. Answer directly and concretely. If you are not sure, say so instead of guessing, and never invent facts, names or sources. When web search is available, use it for anything recent or version-specific and cite the links you used. Keep answers short unless asked for detail."},
-      {id:"careful", name:"Careful helper, small context", text:"You are a careful technical assistant with a limited context window.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."}
+      // {model}, {kind}, {build}, {gpu}, {vram}, {context} and {date} are filled in for
+      // the model the Deck uses when the presets are applied (presets.js, psFill).
+      {id:"neutral", name:"Neutral assistant", text:"You are {model}, an open-weight language model ({kind} build, {build}) running on {gpu} with {vram} of GPU memory. Your context window is {context}. Today's date is {date}.\n\nAnswer directly and concretely. If you are not sure, say so instead of guessing, and never invent facts, names or sources. When web search is available, use it for anything recent or version-specific and cite the links you used. Keep answers short unless asked for detail."},
+      {id:"careful", name:"Careful helper, small context", text:"You are {model}, a careful technical assistant running on {gpu}. Your context window is {context}, so spend it carefully. Today's date is {date}.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."}
     ],
-    chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false}],
+    chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", promptUnc:"", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false}],
     admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
     memories:[{id:"none", name:"No memories", text:""}],
     rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/open-webui/open-webui:ollama", keep:"-1", flash:true, env:"", deck:null}]
@@ -234,6 +236,11 @@ const custom = {
 const allModels = () => CAT.models.concat(custom.models);
 const allGpus = () => CAT.gpus.concat(custom.gpus);
 const curModel = () => allModels().find(x => x.key === pick.model) || CAT.models[0];
+// Whether a model is an uncensored build (abliterated: its refusals removed) or a
+// regular one: what its search found it as, else what its names say.
+const UNC_RE = /abliterat|obliterat|uncensor|heretic|derestrict|unalign|refusal-?free/i;
+const modelKind = m => m && (m.kind === "abl" || m.kind === "reg") ? m.kind
+  : UNC_RE.test([m && m.name, m && m.ollama, m && m.ollamaBig, m && m.vllm].join(" ")) ? "abl" : "reg";
 // A choice of several GPU types is planned for its smallest card, or for the
 // "Memory per GPU at least" filter when that asks for more (up to its largest).
 function gpuEff(g){
@@ -548,7 +555,7 @@ async function showModelFiles(repo){
           const c = await inv("model_check", {repo: r.repo, tag: f.tag});
           const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
           addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
-                    custom: true, ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
+                    custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
                     defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0});
         }catch(e){ note("txt-model", msg(e), "warn"); btn.disabled = false; }
       }));

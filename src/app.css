@@ -308,3 +308,4 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 .seg button.sug{border-style:dashed;border-color:var(--accent2);color:var(--accent2)}
 .seg button.sug::before{content:"+ "}
 .hint.rec-line{color:var(--accent2);margin-top:6px}
+.ps-prev{white-space:pre-wrap;font-size:12px;line-height:1.5;color:var(--muted);padding:8px 2px 2px;max-height:220px;overflow:auto}
