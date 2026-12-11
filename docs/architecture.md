@@ -205,6 +205,8 @@ holds a token: the login keeps its key file in the user's `.cloudflared` folder.
 
 ## Android module
 
+The plan for an app without root, for Google Play, is in [android-app-plan.md](android-app-plan.md).
+
 On Android VastDeck is a root module for KernelSU, APatch or Magisk (`android/`;
 on Magisk a WebUI app such as KsuWebUI or WebUI X opens it). It mounts nothing into
 the system, so on a KernelSU with hot install it goes live without a reboot: the
