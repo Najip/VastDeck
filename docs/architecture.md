@@ -96,7 +96,13 @@ through two searches, both against public catalogs and without any login:
   the chosen model on each type: the build Auto would take there, whether it and the
   context fit in the card's memory (the context's size per token is estimated from
   the model's size; an MoE model's from its active part), and an estimated speed in
-  tokens per second; types where it would spill over to the CPU go last. Vast's TFLOPS figure
+  tokens per second; types where it would spill over to the CPU go last. The same
+  estimate picks the **recommended** GPU for the chosen model (`gpuRec` in `app.js`):
+  among the types that hold it with its context at 20 tokens per second or more, the
+  one with the most speed per dollar. Vast's measurements are taken in the
+  background at start and when the model changes (at most every ten minutes); a type
+  not in the list is shown beside it as a suggestion. Without measurements, the
+  cheapest GPU in the list that holds the model is marked. Vast's TFLOPS figure
   is left out: it counts plain math, not the AI math, and puts an RTX 4090 above an
   H100.
 

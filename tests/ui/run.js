@@ -560,7 +560,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.waitForFunction(() => /Nobody offers A100 PCIE/.test(document.getElementById('txt-gpu').textContent));
     ok(true, 'a GPU nobody offers right now is not added');
     // Fastest for AI: one ranked list, by chat speed, DLPerf or speed per $
-    const ranked = () => t.page.evaluate(() => [...document.querySelectorAll('#gpu-tree .rk b')].map(b => b.textContent));
+    const ranked = async () => { await t.page.waitForSelector('#gpu-tree .rk b', {timeout: 5000}).catch(() => {});
+      return t.page.evaluate(() => [...document.querySelectorAll('#gpu-tree .rk b')].map(b => b.textContent)); };
     await t.page.locator('#seg-gpu .more').click(); await t.page.locator('#seg-gpu .more').click();   // closed and opened again: the current choice
     await t.page.click('#seg-gview button:has-text("Fastest for AI")');
     await t.page.waitForSelector('#gpu-tree .rk');
@@ -598,10 +599,12 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok((await ranked()).join() === 'RTX 5090,RTX 4090,RTX A6000,RTX 4080S,RTX 4060 laptop', 'the search narrows the ranked list');
     await t.page.fill('#in-gpu-filter', '');
     await rowOf('H100 SXM').locator('input').check();
+    const asked0 = (await t.fake()).speedAsked.length;
     await t.page.click('#seg-gview button:has-text("Groups")');
     ok((await t.text('txt-gpu-sel')) === '2 GPU types chosen' && (await grpRow('Datacenter').locator('.gt-n').innerText()) === '1/5', 'ticks carry over to the groups');
     await t.page.click('#seg-gview button:has-text("Fastest for AI")');
-    ok(JSON.stringify((await t.fake()).speedAsked) === '[12]', 'measured once for all 12 types, not on every switch');
+    const asked = (await t.fake()).speedAsked;
+    ok(asked.length === asked0 && asked.every(n => n === 12), 'all 12 types measured at once, and not again on a switch: ' + JSON.stringify(asked));
     await t.page.locator('#seg-gpu .more').click();
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
@@ -1462,6 +1465,46 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#sync summary');
     await t.page.click('#btn-sync-connect');
     ok(/works inside the VastDeck app/.test(await t.text('sync-msg')), 'outside the app, Connect explains');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('V. the GPU recommended for the model');
+  {
+    // With Vast's measurements: any type Vast offers; one not in the list is suggested.
+    const t = await open(browser, {
+      gpuNames: ["A100 PCIE", "H100 SXM", "RTX 4090", "RTX 5090", "RTX A6000"],
+      gpuInfo: {"RTX A6000": {name: "RTX A6000", vram_gb: 48, min_dph: 0.40}, "A100 PCIE": {name: "A100 PCIE", vram_gb: 40, min_dph: 0.34}},
+      gpuSpeeds: {"H100 SXM": {offers: 4, mem_bw: 2880, dlperf: 300, dph: 1.9, vram_gb: 80}, "A100 PCIE": {offers: 16, mem_bw: 1571, dlperf: 98, dph: 0.34, vram_gb: 40},
+                  "RTX 5090": {offers: 5, mem_bw: 1455, dlperf: 199, dph: 0.47, vram_gb: 32}, "RTX 4090": {offers: 82, mem_bw: 879, dlperf: 97, dph: 0.31, vram_gb: 24},
+                  "RTX A6000": {offers: 5, mem_bw: 651, dlperf: 55, dph: 0.40, vram_gb: 48}} });
+    const sug = () => t.page.evaluate(() => [...document.querySelectorAll('#seg-gpu .sug')].map(b => b.textContent));
+    const recChips = id => t.page.evaluate(i => [...document.querySelectorAll('#' + i + ' button.rec')].map(b => b.textContent.replace(/×$/, '')), id);
+    ok(await t.page.waitForFunction(() => document.querySelector('#seg-gpu .sug'), null, {timeout: 5000}).then(() => true, () => false), 'measured in the background');
+    ok(JSON.stringify(await sug()) === '["RTX A6000"]' && !(await recChips('seg-gpu')).length,
+       'Qwen4-35B-A3B: the 48 GB RTX A6000 holds it with 128K context for the least per answer; not in the list, so it is suggested: ' + JSON.stringify(await sug()));
+    ok(/^Recommended for Qwen4-35B-A3B: RTX A6000 \(holds it with 128K context, about \d+ tok\/s, from \$0\.40\/hr right now\)\. Press it to add it to the list\.$/.test(await t.text('txt-gpurec')),
+       'and the line under the GPUs says why: ' + await t.text('txt-gpurec'));
+    ok(await t.page.evaluate(() => getComputedStyle(document.querySelector('#seg-gpu .sug')).borderTopColor) === 'rgb(61, 220, 151)', 'in the theme\'s green');
+    await t.page.click('#seg-gpu .sug');
+    ok(await t.page.waitForFunction(() => document.querySelector('#seg-gpu button[aria-pressed="true"]').textContent.replace(/×$/, '') === 'RTX A6000', null, {timeout: 5000}).then(() => true, () => false), 'one press adds it and uses it');
+    ok(JSON.stringify(await recChips('seg-gpu')) === '["RTX A6000"]' && !(await sug()).length && JSON.stringify(await recChips('seg-gpu-m')) === '["RTX A6000"]',
+       'now it is in the list, marked recommended (the Manual tab too)');
+    await t.page.locator('#seg-model button', {hasText: 'Qwen3.8-27B'}).click();
+    ok(JSON.stringify(await sug()) === '["A100 PCIE"]' && !(await recChips('seg-gpu')).length,
+       'Qwen3.8-27B: on the A6000 it would take the 8-bit build and answer slowly; the A100 holds the 4-bit one with 64K context, cheaply: ' + JSON.stringify(await sug()) + ' / ' + await t.text('txt-gpurec'));
+    await t.page.selectOption('#o-count', '2');
+    ok(/on 2 cards/.test(await t.text('txt-gpurec')), 'the number of GPUs counts: ' + await t.text('txt-gpurec'));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // Without measurements: the cheapest GPU in the list that holds the model.
+    const t = await open(browser, {});
+    const recChips = id => t.page.evaluate(i => [...document.querySelectorAll('#' + i + ' button.rec')].map(b => b.textContent.replace(/×$/, '')), id);
+    await t.page.waitForTimeout(200);
+    ok(JSON.stringify(await recChips('seg-gpu')) === '["RTX PRO 6000"]' && /RTX PRO 6000, the cheapest in the list that holds it with 128K context\.$/.test(await t.text('txt-gpurec')),
+       'no measurements: the cheapest in the list that holds Qwen4-35B-A3B with its context: ' + await t.text('txt-gpurec'));
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

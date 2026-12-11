@@ -293,7 +293,7 @@ function seg(elId, items, sel, on, o){
   });
   if(o && o.extra) box.appendChild(o.extra);
 }
-function setPick(k, v){ pick[k] = v; clearOffers(); render(); }
+function setPick(k, v){ pick[k] = v; clearOffers(); render(); if(k === "model") recLoad(); }
 function removeModel(key){ custom.models = custom.models.filter(m => m.key !== key); if(pick.model === key) pick.model = CAT.models[0].key; savePick(); clearOffers(); render(); }
 function removeGpu(key){ custom.gpus = custom.gpus.filter(g => g.key !== key); if(pick.gpu === key) pick.gpu = CAT.gpus[0].key; savePick(); clearOffers(); render(); }
 const money = (range, n) => String(range).replace(/\d+(\.\d+)?/g, x => (parseFloat(x) * n).toFixed(2));
@@ -314,6 +314,7 @@ function render(){
   seg("seg-gpu", allGpus(), pick.gpu, k => setPick("gpu", k), {onRemove: removeGpu, extra: other});
   seg("seg-model-m", allModels(), pick.model, k => setPick("model", k));
   seg("seg-gpu-m", allGpus(), pick.gpu, k => setPick("gpu", k));
+  renderGpuRec();
   seg("seg-kind", [{key:"abl", name:"Abliterated", title:"Models with their refusals removed (abliterated, uncensored)"},
                    {key:"reg", name:"Regular", title:"Models as their makers released them"}],
       pick.kind, k => { pick.kind = k; store.set("vd.pick", pick); render(); if(!$("model-results").hidden || $("in-model").value.trim()) searchModels(); });
@@ -702,6 +703,82 @@ function modelFit(name, s){
   const read = p.need * (sh.moe ? Math.min(1, 2 * sh.active / sh.total) : 1);
   const eff = 0.8 * Math.min(1, Math.sqrt(1500 / (s.mem_bw || 1500)));
   return {fits: maxCtx >= want, room: room > 0, maxCtx, want, build: b.label, tps: s.mem_bw ? eff * s.mem_bw / read : 0};
+}
+// ---------------------------------------------------------------- the GPU recommended for the model
+// The GPU type that suits the chosen model best: it holds the model with its context
+// on the chosen number of cards (Best fit's estimate above), answers at a useful
+// speed, and costs least for that speed. With Vast's measurements of the offers up
+// now it can be any type Vast has, and one not in the list is shown as a suggestion
+// to add; without them, the cheapest GPU in the list that holds the model.
+const REC_TPS = 20;   // tokens per second below which a card is too slow to suggest
+let recBusy = false, recAdding = false;
+const gpuCostFrom = g => parseFloat(String(g.cost || "").replace(/[^\d.].*$/, "")) || Infinity;
+function gpuRec(){
+  if(!plan || !plan.m) return null;
+  let best = null;
+  for(const [n, s] of Object.entries(gpuSpeeds || {})){
+    if(!s || !(s.vram_gb > 0) || !(s.dph > 0)) continue;
+    const f = modelFit(n, s);
+    if(!f.fits || f.tps < REC_TPS) continue;
+    const value = f.tps / (s.dph * plan.n);
+    if(!best || value > best.value || (value === best.value && f.tps > best.fit.tps)) best = {name: n, fit: f, dph: s.dph, value, measured: true};
+  }
+  if(best) return Object.assign(best, {chip: allGpus().find(g => g.vast.includes(best.name)) || null});
+  // Without measurements: the cheapest GPU in the list that holds the model.
+  for(const g of allGpus()){
+    if(!(g.vram > 0)) continue;
+    const f = modelFit(g.vast[0], {vram_gb: g.vram, mem_bw: 0}), cost = gpuCostFrom(g);
+    if(f.fits && (!best || cost < best.cost)) best = {name: g.name, fit: f, cost, measured: false, chip: g};
+  }
+  return best;
+}
+function renderGpuRec(){
+  const r = gpuRec(), line = $("txt-gpurec"), m = plan && plan.m;
+  ["seg-gpu", "seg-gpu-m"].forEach(id => {
+    const box = $(id); if(!box) return;
+    box.querySelectorAll(".sug").forEach(b => b.remove());
+    const chips = [...box.querySelectorAll("button:not(.more)")], keys = allGpus().map(g => g.key);
+    chips.forEach((b, i) => {
+      const on = !!(r && r.chip && keys[i] === r.chip.key);
+      b.classList.toggle("rec", on);
+      if(on) b.title = "Recommended for " + m.name + (b.title && !/^Recommended/.test(b.title) ? " · " + b.title : "");
+      else if(/^Recommended/.test(b.title)) b.title = "";
+    });
+    // A type the list does not have yet: shown beside it, added with one click.
+    if(r && !r.chip && id === "seg-gpu"){
+      const b = el("button", "sug", r.name); b.type = "button";
+      b.title = "Recommended for " + m.name + ": add it to the list and use it";
+      b.onclick = () => addRecGpu(r.name);
+      box.insertBefore(b, box.querySelector(".more"));
+    }
+  });
+  if(!line) return;
+  line.hidden = !r;
+  if(!r) return;
+  const ctx = kOf(r.fit.want) + " context" + (plan.n > 1 ? " on " + plan.n + " cards" : "");
+  line.textContent = "Recommended for " + m.name + ": " + r.name + (r.measured
+    ? " (holds it with " + ctx + ", about " + Math.round(r.fit.tps) + " tok/s, from $" + (r.dph * plan.n).toFixed(2) + "/hr right now)."
+    : ", the cheapest in the list that holds it with " + ctx + ".") + (r.chip ? "" : " Press it to add it to the list.");
+}
+// Vast's measurements, taken in the background for the recommendation: the list of
+// types once, the measurements again after ten minutes. Nothing is said if it fails.
+async function recLoad(){
+  if(!inApp || recBusy || (gpuSpeeds && Date.now() - gpuSpeedsAt < 600000)) return;
+  recBusy = true;
+  try{
+    if(!gpuNames){ gpuNames = (await inv("vast_gpu_names")) || []; gpuTree = gpuTreeBuild(gpuNames); }
+    const names = gpuAll();
+    if(names.length && !gpuSpeedsBusy){ gpuSpeeds = (await inv("vast_gpu_speeds", {names})) || {}; gpuSpeedsAt = Date.now(); }
+  }catch(e){ /* the list's own measuring says what went wrong, when it is opened */ }
+  finally{ recBusy = false; }
+  renderGpuRec();
+  if(!$("gpu-results").hidden) renderGpuTree();
+}
+async function addRecGpu(name){
+  if(recAdding) return;
+  recAdding = true;
+  try{ gpuChosen.clear(); gpuChosen.add(name); await useGpus(); }
+  finally{ recAdding = false; }
 }
 async function loadGpuSpeeds(){
   if(gpuSpeedsBusy) return;
@@ -2495,5 +2572,6 @@ async function init(){
   cfRefresh().then(cfZonesLoad);
   autoSync(true).then(pollTunnel, pollTunnel);
   syncStart();
+  recLoad();
 }
 init();

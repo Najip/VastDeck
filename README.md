@@ -20,7 +20,10 @@ drives are credited in [CREDITS.md](CREDITS.md).
    AI** shows the same types as one list, measured by Vast on the offers up right now:
    **Best fit** ranks them by how fast your chosen model would answer on each, among
    the cards where it and your Context fit fully in GPU memory; or rank by chat speed,
-   DLPerf or speed per dollar.
+   DLPerf or speed per dollar. The GPU that suits your model best is marked
+   **recommended** in green: it holds the model with its context, answers at a useful
+   speed, and costs least for that speed. When it is not in your list yet, it shows
+   beside it, and one press adds and uses it.
 3. VastDeck checks for OpenSSH (on Windows it can install it for you) and creates its
    own SSH key. Paste your Vast.ai API key and save it. It stays on your computer.
 4. Click **Provision & launch** and choose one of the offers. VastDeck rents it,

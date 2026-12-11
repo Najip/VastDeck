@@ -301,3 +301,10 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 #sync-guide ol{margin:8px 0 4px;padding-left:20px}
 #sync-guide li{margin:4px 0}
 #sync .chk{margin-top:8px}
+
+/* ---- The GPU recommended for the chosen model (app.js, renderGpuRec) ---- */
+.seg button.rec{border-color:var(--accent2);box-shadow:inset 0 0 0 1px var(--accent2)}
+.seg button.rec::after,.seg button.sug::after{content:"recommended";margin-left:7px;font-size:10.5px;color:var(--accent2)}
+.seg button.sug{border-style:dashed;border-color:var(--accent2);color:var(--accent2)}
+.seg button.sug::before{content:"+ "}
+.hint.rec-line{color:var(--accent2);margin-top:6px}
