@@ -109,7 +109,9 @@ function psDeck(v){
 const PS_SPEC = {
   prompt:   {text: v => psStr(v, 20000, true)},
   chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), promptUnc: v => psStr(v, 40, true), ctx: v => psInt(v, 2048, 1048576, true),
-             calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool},
+             calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool,
+             compact: psBool, compactAt: v => psInt(v, 50, 90), keep: v => psInt(v, 10, 50),
+             compactModel: v => typeof v === "string" && /^[A-Za-z0-9._:\/@+-]{0,200}$/.test(v) ? psOk(v) : psNo("is not a model id")},
   admin:    {signup: psBool, memories: psBool, openai: psBool, ollama: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
              results: v => psInt(v, 1, 10), concurrent: v => psInt(v, 1, 5)},
   github:   {on: psBool, readonly: psBool, toolsets: psSets},
@@ -287,6 +289,23 @@ function psPromptFor(c){
   return {p: psGet("prompt", unc ? c.promptUnc : c.prompt), unc: modelKind(plan.m) === "abl"};
 }
 const psCtxOf = c => c.ctx > 0 ? c.ctx : plan.ctx;
+// Where a chat is compacted: its share of the chat model's context, in tokens.
+const psCompactAt = c => Math.round(psCtxOf(c) * (c.compactAt || 75) / 100);
+// Who sums up: the chat model itself, or a model Open WebUI listed at the last Apply
+// (kept per device in vd.webui.models), or the one chosen before, even if not listed.
+function psCompactModels(p){
+  const seen = store.get("vd.webui.models", []), list = Array.isArray(seen) ? seen.filter(m => typeof m === "string").slice(0, 300) : [];
+  const out = [["", "The chat model itself (recommended)"]].concat(list.map(m => [m, m]));
+  if(p && p.compactModel && !list.includes(p.compactModel)) out.push([p.compactModel, p.compactModel + " (not listed by Open WebUI at the last Apply)"]);
+  return out;
+}
+// The chat model preset for the Deck's model now: its prompt, context and compaction.
+function psChatNow(c){
+  const u = psPromptFor(c), num = psCtxOf(c);
+  return "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(num) + " context" +
+    (c.compact !== false ? ", compacting at " + kOf(psCompactAt(c)) + "." : ".") +
+    (c.compact !== false && c.compactModel ? " " + c.compactModel + " then gets the whole chat up to that point in one message: its context must hold about " + kOf(psCompactAt(c)) + ", or Open WebUI's summary comes out cut short." : "");
+}
 
 // ---------------------------------------------------------------- the Presets tab
 const PS_UI = {
@@ -301,7 +320,13 @@ const PS_UI = {
              {k: "web", type: "check", label: "May search the web"},
              {k: "memory", type: "check", label: "May use memory"},
              {k: "tools", type: "check", label: "May use built-in tools"},
-             {k: "webOn", type: "check", label: "Web search on in new chats"}]},
+             {k: "webOn", type: "check", label: "Web search on in new chats"},
+             {k: "compact", type: "check", label: "Compact long chats: when a chat nears the context, Open WebUI sums up its oldest part"},
+             {k: "compactAt", type: "select", label: "Compact at", num: true,
+              options: () => [[60, "60% of the context"], [70, "70% of the context"], [75, "75% (recommended)"], [80, "80% of the context"], [85, "85% of the context"], [90, "90% of the context"]]},
+             {k: "keep", type: "select", label: "Then keep, as it was", num: true,
+              options: () => [[20, "20% of it"], [30, "30% of it"], [40, "40% (Open WebUI's usual)"], [50, "50% of it"]]},
+             {k: "compactModel", type: "select", label: "Summed up by", options: p => psCompactModels(p)}]},
   prompt: {title: "System prompts", use: false, item: "prompt",
     help: "What the chat model is told before every conversation. The Chat model preset chooses which one it uses.",
     fields: [{k: "text", type: "area", label: "Prompt", rows: 9}]},
@@ -357,7 +382,7 @@ function psField(kind, p, f){
     if(f.type === "area"){ input = el("textarea"); input.rows = f.rows || 4; input.value = p[f.k] || ""; input.spellcheck = false; }
     else if(f.type === "select"){
       input = el("select");
-      f.options().forEach(([v, t]) => { const o = el("option", null, t); o.value = String(v); input.appendChild(o); });
+      f.options(p).forEach(([v, t]) => { const o = el("option", null, t); o.value = String(v); input.appendChild(o); });
       input.value = String(p[f.k]);
       if(input.selectedIndex < 0 && input.options.length) input.selectedIndex = 0;
     }else{
@@ -384,9 +409,8 @@ function psField(kind, p, f){
     psButtons(kind, psGet(kind, p.id));
     if(kind === "rental") render();
     if(kind === "prompt" && f.k === "text") psRenderCard("chat");
-    if(kind === "chat" && ["prompt", "promptUnc", "ctx"].includes(f.k)){
-      const u = psPromptFor(psGet("chat", p.id)), w = $("ps-chat-now");
-      if(w) w.textContent = "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(psCtxOf(psGet("chat", p.id))) + " context.";
+    if(kind === "chat" && ["prompt", "promptUnc", "ctx", "compact", "compactAt", "compactModel"].includes(f.k)){
+      const w = $("ps-chat-now"); if(w) w.textContent = psChatNow(psGet("chat", p.id));
     }
   };
   input.addEventListener(["check", "checks", "select"].includes(f.type) ? "change" : "input", commit);
@@ -454,9 +478,9 @@ function psRenderCard(kind){
     $("ps-prompt-f-text").addEventListener("input", () => { pre.textContent = psFill($("ps-prompt-f-text").value, psCtxOf(psUsed("chat"))); });
   }
   if(kind === "chat"){
-    const u = psPromptFor(p), w = el("p", "hint");
+    const w = el("p", "hint");
     w.id = "ps-chat-now";
-    w.textContent = "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(psCtxOf(p)) + " context.";
+    w.textContent = psChatNow(p);
     box.appendChild(w);
   }
   if(kind === "rental"){
@@ -613,7 +637,7 @@ async function psApply(){
       throw [400, 401, 403].includes(si.status) ? "Open WebUI did not accept that email or password." : "Signing in failed (" + si.status + ").";
     const tok = si.body.token, admin = si.body.role === "admin";
     say("Signed in as " + (si.body.name || email) + (admin ? " (admin)." : "."), "good");
-    let fails = 0;
+    let fails = 0, owIds = [];
     const step = async (name, fn) => { try{ await fn(); }catch(e){ fails++; say(name + ": " + msg(e) + ".", "err"); } };
     const why = r => r.status + (r.body && r.body.detail ? ": " + String(r.body.detail).slice(0, 120) : "");
 
@@ -704,7 +728,9 @@ async function psApply(){
     const c = psUsed("chat"), pu = psPromptFor(c), pr = pu.p, want = plan.id;
     await step("Chat model", async () => {
       const ms = await call("GET", "/api/models", undefined, tok);
-      const ids = ms.status === 200 && ms.body && Array.isArray(ms.body.data) ? ms.body.data.map(m => m && m.id).filter(Boolean) : [];
+      const ids = ms.status === 200 && ms.body && Array.isArray(ms.body.data) ? ms.body.data.map(m => m && m.id).filter(m => typeof m === "string") : [];
+      // Kept for the "Summed up by" choice of the chat model preset (this device only).
+      if(ms.status === 200){ owIds = ids; store.set("vd.webui.models", ids.slice(0, 300)); psRenderCard("chat"); }
       const seen = ids.find(i => sameModel(i, want));
       const base = seen || (want.includes(":") ? want : want + ":latest");
       if(!seen) say("Open WebUI does not list " + want + " right now (it sees the model while the tunnel is open). The chat model is set anyway and works once the model is there.", "dim");
@@ -714,6 +740,8 @@ async function psApply(){
                capabilities: {web_search: !!c.web, memory: !!c.memory, builtin_tools: !!c.tools},
                defaultFeatureIds: c.webOn ? ["web_search"] : []},
         params: {system: psFill(pr.text || "", psCtxOf(c)), num_ctx: psCtxOf(c), think: !!c.think, function_calling: c.calling || "native"}};
+      // Open WebUI compacts this model's chats at its own threshold (with compaction on).
+      if(c.compact !== false) form.params.compact_token_threshold = psCompactAt(c);
       const ex = await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
       const there = ex.status === 200 && ex.body && ex.body.id === id;
       // Its tools: the ones added by hand in Open WebUI stay; GitHub's only when set
@@ -725,6 +753,7 @@ async function psApply(){
         // Keep what was changed by hand in Open WebUI; replace what the preset sets.
         const old = ex.body;
         form.params = Object.assign({}, old.params || {}, form.params);
+        if(c.compact === false) delete form.params.compact_token_threshold;
         form.meta = Object.assign({}, om, form.meta, {capabilities: Object.assign({}, om.capabilities || {}, form.meta.capabilities)});
         if(tools.length || om.toolIds) form.meta.toolIds = tools;
         r = await call("POST", "/api/v1/models/model/update", form, tok);
@@ -735,6 +764,16 @@ async function psApply(){
       if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")" + (!admin && [401, 403].includes(r.status) ? ". Adding models may need an admin account" : "");
       say("Chat model “" + shown + "” " + (there ? "updated" : "created") + ": " + base + ", " + kOf(form.params.num_ctx) + " context, prompt “" + pr.name + "”" +
           (pu.unc ? " (the model is uncensored)" : "") + ", filled in for " + plan.n + "× " + plan.g.name + (ghOn ? ", with GitHub's tools" : "") + ".", "good");
+    });
+    // 5. Context compaction for the whole chat (admins only), from the program: the chat
+    // settings hold other things, keys among them, that never come to the page.
+    if(!admin) say("Context compaction skipped: it is set with an admin account.", "dim");
+    else await step("Context compaction", async () => {
+      const on = c.compact !== false, thr = psCompactAt(c), keep = c.keep || 40, by = c.compactModel || "";
+      await inv("webui_compaction", {port, token: tok, on, model: by, threshold: thr, keep});
+      if(!on){ say("Context compaction off.", "dim"); return; }
+      say("Context compaction on: chats compact at " + kOf(thr) + " of " + kOf(psCtxOf(c)) + ", keeping " + keep + "% as it was, summed up by " + (by || "the chat model itself") + ".", "good");
+      if(by && !owIds.includes(by)) say("Open WebUI does not list " + by + " right now, so each chat's own model sums up until it does.", "dim");
     });
     say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
   }catch(e){ say(msg(e), "err"); }

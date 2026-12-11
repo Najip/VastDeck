@@ -90,7 +90,11 @@ The **Presets** tab holds what you might want to change, as presets you can edit
 delete and reset:
 
 - **Chat model**: the name shown in the chat, the system prompt, the context, Think,
-  tool calling, and whether the model may search the web and use memory and tools.
+  tool calling, whether the model may search the web and use memory and tools, and
+  context compaction: when a chat nears the context (75% by default), Open WebUI sums
+  up its oldest part and keeps the newest (40% by default). The chat model sums up by
+  itself, or another model Open WebUI lists (its context must hold the whole chat up
+  to that point).
 - **System prompts**: what the model is told before every conversation. The built-in
   ones are neutral; write your own beside them. Placeholders fill in the model the
   Deck uses when you apply: `{model}`, `{kind}` (uncensored or regular), `{build}`,

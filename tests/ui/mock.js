@@ -81,6 +81,13 @@
       (admin && (o.tools || []).some(c => c.type === "mcp" && c.config && c.config.enable && "server:mcp:" + (c.info || {}).id === id));
     if(a.method === "POST" && (p === "/api/v1/models/create" || p === "/api/v1/models/model/update") && ((b.meta || {}).toolIds || []).some(i => !toolOk(i)))
       return r(400, {detail: "A referenced tool is missing or inaccessible."});
+    // The chat settings (compaction among them): admin-only, and written back whole.
+    if(p === "/api/v1/chats/config"){ if(!admin) return refuse;
+      o.chatcfg = o.chatcfg || {ENABLE_CONTEXT_COMPACTION: false, CONTEXT_COMPACTION_MODEL: "", CONTEXT_COMPACTION_TOKEN_THRESHOLD: 80000, CONTEXT_COMPACTION_TOKEN_CAP: 80000,
+                                CONTEXT_COMPACTION_RETENTION_PERCENTAGE: 40, CONTEXT_COMPACTION_PROMPT_TEMPLATE: "", TOOL_SEARCH_DECISIONS_API_KEY: "sk-owui-secret-1234"};
+      if(a.method === "GET") return r(200, o.chatcfg);
+      if(Object.keys(o.chatcfg).some(k => !(k in b))) return r(422, {detail: "Field required"});
+      o.chatcfg = b; return r(200, o.chatcfg); }
     if(a.method === "GET" && p === "/api/models") return r(200, {data: (o.list || []).map(id => ({id}))});
     if(a.method === "GET" && p === "/api/v1/models/model"){ const m = o.models[q.get("id")]; return m ? r(200, Object.assign({}, m, {write_access: true})) : r(404, missing); }
     if(a.method === "POST" && p === "/api/v1/models/create"){
@@ -163,6 +170,16 @@
       if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
       return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
+    // Context compaction (basics.rs): the chat settings read and written back whole here.
+    webui_compaction: a => {
+      const g = owCall({port: a.port, method: "GET", path: "/api/v1/chats/config", token: a.token});
+      if(g.status === 401 || g.status === 403) throw "Context compaction is set with an admin account in Open WebUI.";
+      const c = Object.assign({}, g.body), cap = Math.max(c.CONTEXT_COMPACTION_TOKEN_CAP || 80000, a.threshold);
+      Object.assign(c, {ENABLE_CONTEXT_COMPACTION: !!a.on, CONTEXT_COMPACTION_MODEL: a.model, CONTEXT_COMPACTION_RETENTION_PERCENTAGE: a.keep, CONTEXT_COMPACTION_TOKEN_CAP: cap});
+      const w = owCall({port: a.port, method: "POST", path: "/api/v1/chats/config", token: a.token, body: c});
+      if(w.status !== 200) throw "Open WebUI refused the compaction settings (" + w.status + ").";
+      return {on: !!a.on, cap};
+    },
     // Search keys (search.rs): st.sk = {engine: {key}}; st.skBad makes the check fail.
     search_status: () => skStatus(),
     search_set_key: a => {

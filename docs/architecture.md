@@ -305,7 +305,20 @@ logs only the method and path. The page:
    An update keeps the `params` and `meta` fields the preset does not set, so changes
    made by hand in Open WebUI survive. `meta.toolIds` keeps the tools added by hand and
    holds `server:mcp:vastdeck-github` only when step 5 set it (Open WebUI refuses a
-   model whose tool server is gone).
+   model whose tool server is gone). With compaction on, `params.compact_token_threshold`
+   is the preset's share of the model's context (75% by default); off, it is removed.
+   The model ids Open WebUI listed are kept on the device (`vd.webui.models`) for the
+   preset's "Summed up by" choice;
+7. for an admin: context compaction with `webui_compaction` (`basics.rs`), which reads
+   `/api/v1/chats/config` and writes it back whole, since Open WebUI replaces it whole
+   (it holds API keys too, which so never reach the page): `ENABLE_CONTEXT_COMPACTION`,
+   `CONTEXT_COMPACTION_MODEL` (empty: each chat's own model; a model Open WebUI does not
+   list falls back to that), `CONTEXT_COMPACTION_RETENTION_PERCENTAGE`, and
+   `CONTEXT_COMPACTION_TOKEN_CAP` raised to the model's threshold when lower, because
+   Open WebUI compacts at the lower of the two. 75% leaves room for the summing up
+   itself: with the chat model, Open WebUI sends the whole chat again with the summary
+   prompt; another model gets the whole chat in one message, so its context must hold
+   it.
 
 **Signing in with a code** (`ghapp.rs`): VastDeck's GitHub App (`CAT.github`, mirrored
 in `catalog.json`: its public client ID and `https://github.com/apps/vastdeck`) with

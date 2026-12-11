@@ -1270,7 +1270,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
       'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /ollama/config', 'POST /ollama/config/update',
       'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
-      'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create']), 'the calls, in order: ' + f.owLog.join(', '));
+      'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
     ok((await out()).some(l => /^GitHub tools: VastDeck has no GitHub sign-in or token \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub sign-in or token: said, and nothing set');
     ok(calls(f, 'webui_call').every(c => c[1].port === 8080) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 8080, signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
@@ -1658,7 +1658,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.fill('#ps-prompt-f-text', 'Hi {model} on {gpu}, {kind}.');
     await t.page.click('#ps-prompt-dup');   // a copy keeps the edit; the built-in one is reset below
     await t.page.click('#ps-prompt-sel'); await t.page.selectOption('#ps-prompt-sel', 'neutral'); await t.page.click('#ps-prompt-reset');
-    ok(/^For the Deck's model now \(Qwen4-35B-A3B, uncensored\): the prompt “Neutral assistant”, with 128K context\.$/.test(await t.text('ps-chat-now')), 'the chat card says which prompt fits the model now');
+    ok(/^For the Deck's model now \(Qwen4-35B-A3B, uncensored\): the prompt “Neutral assistant”, with 128K context, compacting at 96K\.$/.test(await t.text('ps-chat-now')), 'the chat card says which prompt fits the model now, and where chats compact: ' + await t.text('ps-chat-now'));
     await t.page.selectOption('#ps-chat-f-promptUnc', 'careful');
     ok(/the prompt “Careful helper, small context”/.test(await t.text('ps-chat-now')), 'a prompt of its own for uncensored models');
     // Apply: the uncensored model gets the careful prompt, filled in.
@@ -1673,7 +1673,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // A regular model: the chat preset's main prompt.
     await t.page.evaluate(() => { custom.models.push({key: 'o:llama3:8b', name: 'llama3:8b', custom: true, ollama: 'llama3:8b', vllm: null, sizeGB: {fp4: 4.7}, quant: 'Q4_K_M', defaultCtx: 8192, maxCtx: 0});
                                   pick.model = 'o:llama3:8b'; savePick(); render(); psRenderAll(); });
-    ok(/^For the Deck's model now \(llama3:8b, regular\): the prompt “Neutral assistant”, with 8K context\.$/.test(await t.text('ps-chat-now')), 'a regular model: the main prompt');
+    ok(/^For the Deck's model now \(llama3:8b, regular\): the prompt “Neutral assistant”, with 8K context, compacting at 6K\.$/.test(await t.text('ps-chat-now')), 'a regular model: the main prompt: ' + await t.text('ps-chat-now'));
     await t.page.fill('#ps-ow-pass', 'pw-123456');
     await t.page.click('#btn-ps-apply');
     ok(await waitText('ps-ow-out', /Done\./), 'applied again');
@@ -1919,6 +1919,67 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.selectOption('#sel-sk', 'brave');
     ok(await dbl(t.page, '#btn-sk-remove') === 'Click again to remove it', 'Remove asks for a second click');
     ok(await waitText('txt-sk', /^No Brave Search key saved\. Keys here: SearXNG \(your own\)\.$/), 'removed');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('Y. context compaction: where, how much is kept, and which model sums up');
+  {
+    const t = await open(browser, {ow: owSeed()}), {P, waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(await t.page.isChecked('#ps-chat-f-compact') && await t.page.inputValue('#ps-chat-f-compactAt') === '75' && await t.page.inputValue('#ps-chat-f-keep') === '40' &&
+       await t.page.inputValue('#ps-chat-f-compactModel') === '', 'on by default: at 75% of the context, keeping 40%, summed up by the chat model itself');
+    const num = await t.page.evaluate(() => psCtxOf(psUsed('chat'))), thr = Math.round(num * 0.75);
+    ok((await t.text('ps-chat-now')).includes(', compacting at ' + await t.page.evaluate(n => kOf(n), thr) + '.'), 'the summary line says where: ' + await t.text('ps-chat-now'));
+    const want = await t.page.evaluate(() => plan.id), base = want.includes(':') ? want : want + ':latest';
+    await t.page.evaluate(b => { window.__FAKE.ow.list = [b, 'qwen3:1.7b']; }, base);
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\. The chat on this PC uses these presets now\./), 'applied: ' + (await out()).join(' | '));
+    let f = await t.fake(), cfg = f.ow.chatcfg, m = f.ow.models['vd-vastdeck-chat'];
+    ok(m.params.compact_token_threshold === thr, 'the chat model compacts at 75% of its context: ' + m.params.compact_token_threshold + ' of ' + num);
+    ok(cfg.ENABLE_CONTEXT_COMPACTION === true && cfg.CONTEXT_COMPACTION_MODEL === '' && cfg.CONTEXT_COMPACTION_RETENTION_PERCENTAGE === 40 && cfg.CONTEXT_COMPACTION_TOKEN_CAP === Math.max(80000, thr),
+       'compaction on in Open WebUI, the cap raised to the threshold so it is not cut lower: ' + JSON.stringify(cfg).slice(0, 200));
+    ok(cfg.TOOL_SEARCH_DECISIONS_API_KEY === 'sk-owui-secret-1234' && !JSON.stringify(calls(f, 'webui_call')).includes('sk-owui-secret') && !JSON.stringify(calls(f, 'webui_compaction')).includes('sk-owui'),
+       'the rest of the chat settings stays as it was; their keys never came to the page');
+    ok((await out()).some(l => /^Context compaction on: chats compact at .+ of .+, keeping 40% as it was, summed up by the chat model itself\.$/.test(l)), 'and says so');
+    // The models Open WebUI listed are offered to sum up.
+    const opts = await t.page.evaluate(() => [...document.querySelectorAll('#ps-chat-f-compactModel option')].map(o => o.value));
+    ok(JSON.stringify(opts) === JSON.stringify(['', base, 'qwen3:1.7b']), 'the models Open WebUI listed are offered: ' + opts.join(','));
+    await t.page.selectOption('#ps-chat-f-compactModel', 'qwen3:1.7b');
+    ok(/qwen3:1\.7b then gets the whole chat up to that point in one message: its context must hold about/.test(await t.text('ps-chat-now')), 'another model: what it needs is said');
+    await t.page.selectOption('#ps-chat-f-compactAt', '60');
+    await t.page.selectOption('#ps-chat-f-keep', '30');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied again');
+    f = await t.fake(); cfg = f.ow.chatcfg; m = f.ow.models['vd-vastdeck-chat'];
+    ok(cfg.CONTEXT_COMPACTION_MODEL === 'qwen3:1.7b' && cfg.CONTEXT_COMPACTION_RETENTION_PERCENTAGE === 30 && m.params.compact_token_threshold === Math.round(num * 0.6), 'another model, 60% and 30%');
+    // A model no longer listed: kept in the preset, and Open WebUI falls back to the chat model.
+    await t.page.evaluate(b => { window.__FAKE.ow.list = [b]; }, base);
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && (await out()).includes('Open WebUI does not list qwen3:1.7b right now, so each chat\'s own model sums up until it does.'), 'a model not listed: said');
+    ok(await t.page.inputValue('#ps-chat-f-compactModel') === 'qwen3:1.7b' && /not listed by Open WebUI at the last Apply/.test(await t.page.evaluate(() => document.querySelector('#ps-chat-f-compactModel').selectedOptions[0].textContent)),
+       'still chosen in the preset, marked as not listed');
+    // Off.
+    await t.page.uncheck('#ps-chat-f-compact');
+    ok(!/compacting at/.test(await t.text('ps-chat-now')), 'off: the summary line drops it');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied with compaction off');
+    f = await t.fake();
+    ok(f.ow.chatcfg.ENABLE_CONTEXT_COMPACTION === false && !('compact_token_threshold' in f.ow.models['vd-vastdeck-chat'].params) && (await out()).includes('Context compaction off.'),
+       'off in Open WebUI, and the chat model has no threshold');
+    ok((await P()).edits.chat.default.compact === false, 'kept as a change to the built-in preset');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // A user account: the chat model gets its threshold; the whole chat's settings need an admin.
+    const t = await open(browser, {ow: owSeed()}), {waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.fill('#ps-ow-email', 'kid@example.com'); await t.page.fill('#ps-ow-pass', 'kid-pass-1');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done/) && (await out()).includes('Context compaction skipped: it is set with an admin account.') && !calls(await t.fake(), 'webui_compaction').length,
+       'a user account: compaction settings skipped');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

@@ -39,7 +39,8 @@ const CAT = {
       {id:"neutral", name:"Neutral assistant", text:"You are {model}, an open-weight language model ({kind} build, {build}) running on {gpu} with {vram} of GPU memory. Your context window is {context}. Today's date is {date}.\n\nAnswer directly and concretely. If you are not sure, say so instead of guessing, and never invent facts, names or sources. When web search is available, use it for anything recent or version-specific and cite the links you used. Keep answers short unless asked for detail."},
       {id:"careful", name:"Careful helper, small context", text:"You are {model}, a careful technical assistant running on {gpu}. Your context window is {context}, so spend it carefully. Today's date is {date}.\n- Work in small steps and report back between them.\n- Read only what you need: the few lines that matter, not whole files or logs.\n- Do one thing at a time. If a conversation gets long, say so and suggest starting a new one.\n- Don't invent functions, file names or APIs. If you are unsure, say so and check.\n- Use web search for anything version-specific or recent, and cite the links you used."}
     ],
-    chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", promptUnc:"", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false}],
+    chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", promptUnc:"", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false,
+           compact:true, compactAt:75, keep:40, compactModel:""}],
     admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
     github:[{id:"read", name:"Read only (recommended)", on:true, readonly:true, toolsets:["context", "repos", "issues", "pull_requests", "actions"]}],
     memories:[{id:"none", name:"No memories", text:""}],
