@@ -399,6 +399,7 @@ pub fn run() {
             vast::vast_create,
             vast::vast_set_state,
             vast::vast_destroy,
+            vast::vast_prepay,
             vast::vast_add_key,
             vast::vast_attach_key,
         ])

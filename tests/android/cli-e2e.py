@@ -621,6 +621,11 @@ try:
     ok(r == {"on": True, "cap": 98304}, "compaction set; the cap raised to the chat model's threshold: " + json.dumps(r))
     ok(call("webui_compaction", {"port": eport, "token": "tok-9", "on": True, "model": "a b", "threshold": 98304, "keep": 40}).get("err") == "That is not a model id.", "a model id is checked")
     ok("out of range" in call("webui_compaction", {"port": eport, "token": "tok-9", "on": True, "model": "", "threshold": 98304, "keep": 60}).get("err", ""), "how much is kept is checked")
+    # Renting with a bid, and a reservation's prepayment: checked before anything is sent.
+    ok(call("vast_prepay", {"id": 1, "amount": 0}).get("err") == "The prepayment is out of range.", "a prepayment out of range is refused")
+    ok(call("vast_prepay", {"id": 1}).get("err") == "amount is missing", "a prepayment needs an amount")
+    ok(call("vast_create", {"offerId": 1, "disk": 50, "image": "x", "onstart": "", "env": {}, "label": "vastdeck", "price": 500}).get("err") == "The bid is out of range.",
+       "a bid out of range is refused")
     del ENV["VASTDECK_DOWNLOADS"]
 
     if os.environ.get("VD_CLI_GATE"):

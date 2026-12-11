@@ -116,7 +116,7 @@ pub(crate) fn gpu_name(renderer: &str) -> String {
     let mut s = renderer.trim().to_string();
     if let Some(inner) = s.strip_prefix("ANGLE (").map(str::to_string) {
         let inner = inner.strip_suffix(')').unwrap_or(&inner).to_string();
-        s = inner.splitn(2, ", ").nth(1).unwrap_or(&inner).to_string();
+        s = inner.split_once(", ").map_or(inner.as_str(), |x| x.1).to_string();
     }
     if s.starts_with("Vulkan ") {
         if let Some(i) = s.find('(') {

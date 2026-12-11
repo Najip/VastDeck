@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{gpu_speeds, gpu_types, instance_summary, offer_query, offer_summary, rank_offers};
+use crate::util::{gpu_speeds, gpu_types, instance_summary, offer_query, offer_summary, rank_offers, rental_price};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -248,9 +248,9 @@ fn search_offers(app: &AppHandle, body: &Value, public: bool) -> Result<Vec<Valu
     }
 }
 
-/// Searches on-demand offers, with the filters chosen in the window (see
-/// util::offer_query for the fields). Returns a short summary of each offer, in
-/// the order asked for.
+/// Searches offers, with the filters and the rental type chosen in the window (see
+/// util::offer_query for the fields). Returns a short summary of each offer with its
+/// price for that rental type (util::rental_price), in the order asked for.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String> {
     blocking(move || {
@@ -261,6 +261,7 @@ pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String>
         if filter["unverified"].as_bool().unwrap_or(false) {
             found.retain(|o| o["verification"] != "deverified");
         }
+        let found = found.iter().filter_map(|o| rental_price(o, &filter)).collect();
         let offers = rank_offers(found, filter["sort"].as_str().unwrap_or("price"), 12);
         log(&app, false, format!("offer search: {} result(s)", offers.len()));
         Ok(Value::Array(offers))
@@ -383,8 +384,10 @@ pub async fn vast_gpu_speeds(app: AppHandle, names: Vec<String>) -> Result<Value
 }
 
 /// Rents an offer. Returns the new instance id. This is the call that starts billing,
-/// so it is sent exactly once (never retried).
+/// so it is sent exactly once (never retried). `price`: a bid per machine in $/hour,
+/// which makes it an interruptible instance; none rents it on demand.
 #[cfg_attr(feature = "desktop", tauri::command)]
+#[allow(clippy::too_many_arguments)]
 pub async fn vast_create(
     app: AppHandle,
     offer_id: u64,
@@ -393,15 +396,19 @@ pub async fn vast_create(
     onstart: String,
     env: Value,
     label: String,
+    price: Option<f64>,
 ) -> Result<u64, String> {
     blocking(move || {
         if !(8..=4000).contains(&disk) {
             return Err("Disk size is out of range.".into());
         }
+        if price.is_some_and(|p| !(p.is_finite() && (0.001..=128.0).contains(&p))) {
+            return Err("The bid is out of range.".into());
+        }
         if !env.is_object() {
             return Err("The settings for the instance are not in the expected form.".into());
         }
-        let body = json!({
+        let mut body = json!({
             "client_id": "me",
             "image": image,
             "disk": disk,
@@ -411,11 +418,38 @@ pub async fn vast_create(
             "onstart": onstart,
             "target_state": "running"
         });
-        log(&app, false, format!("renting offer {offer_id} ({disk} GB disk, image {image})"));
+        if let Some(p) = price {
+            body["price"] = json!(p);
+        }
+        let how = price.map(|p| format!(", bid ${p:.3}/hr")).unwrap_or_default();
+        log(&app, false, format!("renting offer {offer_id} ({disk} GB disk, image {image}{how})"));
         let v = call(&app, "PUT", &format!("/asks/{offer_id}/"), &[], Some(body), false)?;
         let id = v["new_contract"].as_u64().ok_or("Vast.ai did not return an instance id.")?;
         log(&app, false, format!("instance {id} created"));
         Ok(id)
+    })
+    .await
+}
+
+/// Prepays credit to an instance, which makes it a reserved instance: the host's
+/// discount for that long applies to its hourly price. Money moves, so it is sent
+/// exactly once (never retried). Answers Vast's figures: { months, discount }.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_prepay(app: AppHandle, id: u64, amount: f64) -> Result<Value, String> {
+    blocking(move || {
+        if !(amount.is_finite() && (1.0..=100_000.0).contains(&amount)) {
+            return Err("The prepayment is out of range.".into());
+        }
+        let amount = (amount * 100.0).round() / 100.0;
+        log(&app, false, format!("instance {id}: prepaying ${amount:.2}"));
+        let v = call(&app, "PUT", &format!("/instances/prepay/{id}/"), &[], Some(json!({ "amount": amount })), false)?;
+        if v["success"].as_bool() == Some(false) {
+            let why = v["msg"].as_str().or(v["error"].as_str()).unwrap_or("no reason given");
+            return Err(format!("Vast.ai did not take the prepayment: {why}"));
+        }
+        let r = json!({ "months": v["timescale"].as_f64(), "discount": v["discount_rate"].as_f64() });
+        log(&app, false, format!("instance {id}: prepaid ${amount:.2}, {r}"));
+        Ok(r)
     })
     .await
 }

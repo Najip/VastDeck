@@ -50,6 +50,24 @@ status, stop, destroy, SSH keys), so no Vast CLI or Python is needed. The API ke
 kept in `settings.json` on the user's computer and is never logged. Renting by hand in
 the Vast console and pasting the SSH line remains available as a fallback.
 
+**Rental types** (Options → Rental), as Vast has them:
+
+- *On-demand*: a fixed price; the search's `type` is `on-demand`.
+- *Interruptible*: the search's `type` is `bid`, which prices each offer at the lowest
+  bid that wins now. The rent call carries `price`, a bid per machine in $/hour: that
+  lowest bid plus the margin chosen (Bid), rounded up to a tenth of a cent.
+- *Reserved*: Vast reserves only by prepaying an on-demand instance
+  (`PUT /instances/prepay/{id}/`, which answers the months covered and the discount).
+  The search asks for on-demand machines listed for at least the term, and
+  `util::rental_price` keeps those with a reserved discount (`credit_discount_max`) and
+  estimates the price and the deposit: Vast's default schedule gives half the host's
+  largest discount for 1 month, three quarters for 3 and all of it for 6. After the
+  rent, the deposit confirmed on the Rent button is prepaid once; when that fails, the
+  instance stays on demand and Activity says so. The price limit applies to what is
+  billed (the bid, or the reserved price). Reservations VastDeck made are remembered
+  (`vd.reserved`), so Stop, Destroy and the close question can warn that destroying
+  early takes back the discount plus a 5% fee and that stopping frees the GPU.
+
 ## Workflow
 
 **Provision & launch** runs the whole chain and can be cancelled at any point:

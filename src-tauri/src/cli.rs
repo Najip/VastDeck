@@ -352,8 +352,10 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
                 arg_str(a, "onstart")?,
                 a["env"].clone(),
                 arg_str(a, "label")?,
+                a["price"].as_f64(),
             )))
         }
+        "vast_prepay" => to_json(block_on(vast::vast_prepay(h(), arg_u64(a, "id")?, a["amount"].as_f64().ok_or("amount is missing")?))),
         "vast_set_state" => to_json(block_on(vast::vast_set_state(h(), arg_u64(a, "id")?, arg_str(a, "state")?))),
         "vast_destroy" => to_json(block_on(vast::vast_destroy(h(), arg_u64(a, "id")?))),
         "vast_add_key" => to_json(block_on(vast::vast_add_key(h(), arg_str(a, "pubkey")?))),

@@ -214,6 +214,8 @@ pub fn instance_summary(v: &Value) -> Value {
         "dph": v["dph_total"].as_f64(),
         "start": v["start_date"].as_f64(),
         "image": text(&v["image_uuid"]),
+        // Rented with a bid (interruptible).
+        "bid": v["is_bid"].as_bool().unwrap_or(false),
         "addrs": addrs,
     })
 }
@@ -244,6 +246,10 @@ pub fn offer_summary(v: &Value) -> Value {
         "mem_bw": v["gpu_mem_bw"].as_f64().map(round1),
         "cuda": v["cuda_max_good"].as_f64(),
         "verification": text(&v["verification"]),
+        // The host's largest discount for a reserved (prepaid) rental, as a fraction,
+        // and how many days the machine can still be rented.
+        "discount_max": v["credit_discount_max"].as_f64(),
+        "max_days": v["duration"].as_f64().map(|s| round1(s / 86400.0)),
     })
 }
 
@@ -1036,9 +1042,13 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
         "external": { "eq": false },
         "disk_space": { "gte": disk },
         "allocated_storage": disk,
-        "type": "on-demand",
         "limit": 12
     });
+    // How the machine is rented: on demand (a fixed price), interruptible (a bid: Vast
+    // shows each offer at the lowest bid that wins now) or reserved (rented on demand,
+    // then prepaid for a term at the host's discount; see rental_price).
+    let rent = rent_type(f)?;
+    q["type"] = json!(if rent == "bid" { "bid" } else { "on-demand" });
     if let Some(x) = f["maxDph"].as_f64().filter(|x| *x > 0.0) {
         q["dph_total"] = json!({ "lte": x });
     }
@@ -1082,6 +1092,17 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
             q[field] = json!({ op: x * factor });
         }
     }
+    if rent == "reserved" {
+        // The machine must stay rentable for the whole term.
+        let need = reserve_months(f)? as f64 * MONTH_DAYS * 86400.0;
+        let had = q["duration"]["gte"].as_f64().unwrap_or(0.0);
+        q["duration"] = json!({ "gte": had.max(need) });
+        // The price limit is for the reserved price: with at most half off, Vast is
+        // asked for up to twice it, and rental_price keeps the ones that fit.
+        if let Some(x) = q["dph_total"]["lte"].as_f64() {
+            q["dph_total"] = json!({ "lte": x * 2.0 });
+        }
+    }
     if let Some(d) = f["minDriver"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
         let n = driver_number(d).ok_or("A driver version looks like 570 or 570.86.05.")?;
         q["driver_version"] = json!({ "gte": n });
@@ -1112,6 +1133,74 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
     Ok(q)
 }
 
+/// Days in a month, as VastDeck counts a reserved term (730 hours).
+pub const MONTH_DAYS: f64 = 730.0 / 24.0;
+
+/// The rental type asked for: "ondemand" (also when none is given), "bid" or "reserved".
+pub fn rent_type(f: &Value) -> Result<&'static str, String> {
+    match f["rent"].as_str().unwrap_or("ondemand") {
+        "ondemand" => Ok("ondemand"),
+        "bid" => Ok("bid"),
+        "reserved" => Ok("reserved"),
+        _ => Err("Unknown rental type.".into()),
+    }
+}
+
+/// A reserved term in months: 1, 3 or 6, the periods Vast offers.
+pub fn reserve_months(f: &Value) -> Result<u64, String> {
+    match num(&f["term"]).unwrap_or(1) {
+        m @ (1 | 3 | 6) => Ok(m),
+        _ => Err("A reserved term is 1, 3 or 6 months.".into()),
+    }
+}
+
+/// What an offer (offer_summary form) costs with the rental type asked for, added to
+/// it: "rent", "rent_dph" (the price per hour that is billed), and
+///  - for a bid: "bid", the lowest bid that wins now raised by the margin asked for
+///    ("bid", in percent), rounded up to a tenth of a cent; per machine, as Vast
+///    takes bids;
+///  - for a reservation: "ondemand_dph", "off" (the discount), "months" and "prepay"
+///    (the deposit for the term). VastDeck's estimate: Vast's default schedule gives
+///    half the host's largest discount for 1 month, three quarters for 3 and all of it
+///    for 6; Vast works out the real discount when the deposit is paid.
+///
+/// None when the offer does not suit: no reserved discount or too short a listing,
+/// or over the price limit ("maxDph").
+pub fn rental_price(o: &Value, f: &Value) -> Option<Value> {
+    let rent = rent_type(f).ok()?;
+    let dph = o["dph_total"].as_f64().filter(|x| x.is_finite() && *x > 0.0)?;
+    let mut o = o.clone();
+    let paid = match rent {
+        "bid" => {
+            let margin = f["bid"].as_f64().unwrap_or(0.0).clamp(0.0, 400.0);
+            let bid = ((dph * (1.0 + margin / 100.0) * 1000.0).ceil() / 1000.0).clamp(0.001, 128.0);
+            o["bid"] = json!(bid);
+            bid
+        }
+        "reserved" => {
+            let months = reserve_months(f).ok()?;
+            let max = o["discount_max"].as_f64().filter(|x| x.is_finite() && *x > 0.0)?.min(0.9);
+            if o["max_days"].as_f64().is_some_and(|d| d < months as f64 * MONTH_DAYS) {
+                return None;
+            }
+            let off = max * match months { 1 => 0.5, 3 => 0.75, _ => 1.0 };
+            let per_hour = dph * (1.0 - off);
+            o["ondemand_dph"] = json!(dph);
+            o["off"] = json!((off * 1000.0).round() / 1000.0);
+            o["months"] = json!(months);
+            o["prepay"] = json!((per_hour * 730.0 * months as f64 * 100.0).round() / 100.0);
+            per_hour
+        }
+        _ => dph,
+    };
+    if f["maxDph"].as_f64().is_some_and(|m| m > 0.0 && paid > m + 1e-9) {
+        return None;
+    }
+    o["rent"] = json!(rent);
+    o["rent_dph"] = json!((paid * 10000.0).round() / 10000.0);
+    Some(o)
+}
+
 /// Puts the offers of several searches into one list: each offer once, ordered the
 /// way the window asked ("price", "down" for download speed, "reliability", "dlperf"
 /// for the fastest GPU or "value" for the most DLPerf per dollar, each then by
@@ -1120,7 +1209,8 @@ pub fn rank_offers(mut offers: Vec<Value>, sort: &str, limit: usize) -> Vec<Valu
     let mut seen = std::collections::HashSet::new();
     offers.retain(|o| o["id"].as_u64().map(|id| seen.insert(id)).unwrap_or(false));
     let field = |o: &Value, k: &str| o[k].as_f64().unwrap_or(0.0);
-    let price = |o: &Value| o["dph_total"].as_f64().unwrap_or(f64::MAX);
+    // The price billed with the rental type chosen (rental_price), else the listed one.
+    let price = |o: &Value| o["rent_dph"].as_f64().or(o["dph_total"].as_f64()).unwrap_or(f64::MAX);
     offers.sort_by(|a, b| {
         let first = match sort {
             "down" => field(b, "inet_down").total_cmp(&field(a, "inet_down")),
@@ -1444,6 +1534,63 @@ mod tests {
         assert_eq!(q["datacenter"], json!({ "eq": true }));
         assert!(q.get("direct_port_count").is_none());
         assert_eq!(q["order"][0], json!(["inet_down", "desc"]));
+    }
+
+    #[test]
+    fn the_rental_type_shapes_the_search() {
+        let base = json!({ "gpuNames": ["RTX 5090"], "disk": 50, "maxDph": 1.0 });
+        let with = |k: &str, v: Value| { let mut f = base.clone(); f[k] = v; f };
+        let q = offer_query(&base).unwrap();
+        assert_eq!((q["type"].clone(), q["dph_total"].clone()), (json!("on-demand"), json!({ "lte": 1.0 })));
+        assert!(q.get("duration").is_none());
+        assert_eq!(offer_query(&with("rent", json!("bid"))).unwrap()["type"], "bid");
+        let mut f = with("rent", json!("reserved"));
+        f["term"] = json!(3);
+        let q = offer_query(&f).unwrap();
+        assert_eq!(q["type"], "on-demand");
+        assert_eq!(q["dph_total"], json!({ "lte": 2.0 }));
+        assert_eq!(q["duration"], json!({ "gte": 3.0 * MONTH_DAYS * 86400.0 }));
+        // A longer "rentable for at least" stays.
+        f["minDays"] = json!(200);
+        assert_eq!(offer_query(&f).unwrap()["duration"], json!({ "gte": 200.0 * 86400.0 }));
+        f["term"] = json!(2);
+        assert_eq!(offer_query(&f).unwrap_err(), "A reserved term is 1, 3 or 6 months.");
+        assert_eq!(offer_query(&with("rent", json!("spot"))).unwrap_err(), "Unknown rental type.");
+    }
+
+    #[test]
+    fn offers_are_priced_for_the_rental_type() {
+        let o = json!({ "id": 1, "dph_total": 0.5, "discount_max": 0.4, "max_days": 200.0 });
+        let f = |v: Value| v;
+        // On demand: the listed price.
+        let r = rental_price(&o, &f(json!({}))).unwrap();
+        assert_eq!((r["rent"].clone(), r["rent_dph"].clone()), (json!("ondemand"), json!(0.5)));
+        // A bid 10% over the lowest, rounded up to a tenth of a cent.
+        let r = rental_price(&json!({ "id": 2, "dph_total": 0.2345 }), &f(json!({ "rent": "bid", "bid": 10 }))).unwrap();
+        assert_eq!((r["bid"].clone(), r["rent_dph"].clone()), (json!(0.258), json!(0.258)));
+        assert_eq!(rental_price(&o, &f(json!({ "rent": "bid" }))).unwrap()["bid"], json!(0.5));
+        // Reserved: half the largest discount for 1 month, three quarters for 3, all for 6.
+        for (m, off, per_hour, prepay) in [(1, 0.2, 0.4, 292.0), (3, 0.3, 0.35, 766.5), (6, 0.4, 0.3, 1314.0)] {
+            let r = rental_price(&o, &f(json!({ "rent": "reserved", "term": m }))).unwrap();
+            assert_eq!((r["off"].clone(), r["rent_dph"].clone(), r["prepay"].clone(), r["ondemand_dph"].clone()),
+                       (json!(off), json!(per_hour), json!(prepay), json!(0.5)), "{m} months");
+        }
+        // No discount, or listed for too short a time: not for a reservation.
+        assert!(rental_price(&json!({ "id": 3, "dph_total": 0.5, "discount_max": 0.0 }), &f(json!({ "rent": "reserved" }))).is_none());
+        assert!(rental_price(&json!({ "id": 4, "dph_total": 0.5, "discount_max": 0.4, "max_days": 40.0 }), &f(json!({ "rent": "reserved", "term": 3 }))).is_none());
+        assert!(rental_price(&json!({ "id": 5, "dph_total": 0.5, "discount_max": 0.4 }), &f(json!({ "rent": "reserved", "term": 6 }))).is_some());
+        // The price limit holds for what is billed.
+        assert!(rental_price(&o, &f(json!({ "rent": "bid", "bid": 50, "maxDph": 0.7 }))).is_none());
+        assert!(rental_price(&o, &f(json!({ "rent": "reserved", "term": 6, "maxDph": 0.3 }))).is_some());
+        assert!(rental_price(&json!({ "id": 6 }), &f(json!({}))).is_none());
+    }
+
+    #[test]
+    fn a_reserved_price_ranks_by_what_is_billed() {
+        let a = json!({ "id": 1, "dph_total": 0.5, "rent_dph": 0.45 });
+        let b = json!({ "id": 2, "dph_total": 0.48, "rent_dph": 0.48 });
+        let ids = |v: Vec<Value>| v.iter().map(|x| x["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(rank_offers(vec![b, a], "price", 12)), vec![1, 2]);
     }
 
     #[test]
