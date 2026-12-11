@@ -70,6 +70,7 @@ impl Place {
         match self {
             Place::Wsl => "This PC (WSL2)",
             Place::Windows => "This PC (Windows)",
+            Place::Local if cfg!(target_os = "macos") => "This Mac",
             Place::Local => "This computer",
         }
     }
@@ -79,15 +80,30 @@ impl Place {
 /// WSL2 running), its port and where it runs.
 static RUNNING: Mutex<Option<(Child, u16, Place)>> = Mutex::new(None);
 
-/// A shell script run in WSL2's default distribution on Windows, in bash elsewhere. A
-/// login shell, so the person's PATH is there.
+/// The shell that runs VastDeck's scripts on Linux and macOS: the person's own login
+/// shell when it is zsh or bash (`shell` is $SHELL), else zsh on a Mac and bash on
+/// Linux. A Mac's tools (Homebrew's among them) are put on the PATH by zsh's login
+/// files, and an app opened from the Finder has none of that.
+pub(crate) fn login_shell(shell: &str, mac: bool) -> String {
+    let name = shell.rsplit('/').next().unwrap_or("");
+    if shell.starts_with('/') && (name == "zsh" || name == "bash") {
+        shell.to_string()
+    } else if mac {
+        "/bin/zsh".into()
+    } else {
+        "bash".into()
+    }
+}
+
+/// A shell script run in WSL2's default distribution on Windows, in the person's login
+/// shell elsewhere, so their PATH is there. (The scripts keep to what bash and zsh share.)
 fn shell(script: &str) -> Command {
     let mut c = if cfg!(windows) {
         let mut c = Command::new("wsl.exe");
         c.args(["-e", "bash", "-lc", script]);
         c
     } else {
-        let mut c = Command::new("bash");
+        let mut c = Command::new(login_shell(&std::env::var("SHELL").unwrap_or_default(), cfg!(target_os = "macos")));
         c.args(["-lc", script]);
         c
     };
@@ -135,7 +151,7 @@ fn run_cmd(mut c: Command, input: Option<&str>, limit: Duration) -> Result<(i32,
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| match what.as_str() {
         "wsl.exe" => format!("Could not start WSL (wsl.exe): {e}. Install WSL2 with a Linux distribution, or run the terminal in Windows."),
-        _ => format!("Could not start {what}: {e}"),
+        _ => format!("Could not start your shell ({what}): {e}"),
     })?;
     if let (Some(t), Some(mut w)) = (input, child.stdin.take()) {
         let _ = w.write_all(t.as_bytes());
@@ -569,6 +585,17 @@ pub async fn webui_terminal(app: AppHandle, port: u16, token: String, on: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scripts_run_in_the_login_shell() {
+        assert_eq!(login_shell("/bin/zsh", true), "/bin/zsh");
+        assert_eq!(login_shell("/opt/homebrew/bin/bash", true), "/opt/homebrew/bin/bash");
+        assert_eq!(login_shell("/usr/local/bin/fish", true), "/bin/zsh");
+        assert_eq!(login_shell("", true), "/bin/zsh");
+        assert_eq!(login_shell("/usr/bin/fish", false), "bash");
+        assert_eq!(login_shell("/usr/bin/zsh", false), "/usr/bin/zsh");
+        assert_eq!(login_shell("zsh; rm -rf ~", false), "bash");
+    }
 
     #[test]
     fn it_runs_where_it_is_set_to() {

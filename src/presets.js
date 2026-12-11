@@ -984,6 +984,7 @@ function termRender(){
   if(phone) how.append(!s.termux ? "It needs Termux (the F-Droid or GitHub build): install it and open it once." :
     "Termux runs it in " + capFirst1(s.distro) + " (proot-distro) as its own user, never as root, when VastDeck asks it to." +
     (s.allowed ? "" : " For that, Set up turns on allow-external-apps in Termux's settings."));
+  else if(s && !s.places.length) how.append("It runs in your own account, with the tools of your login shell" + (os === "macos" ? " (Homebrew's too)." : "."));
   else if(s && s.places.length){
     if(s.place === "windows") how.append("In Windows its commands run in cmd; the model is told to use ", el("span", "nw", "powershell -Command"), " for PowerShell.");
     else how.append("In WSL2 it has your Linux distribution's tools, as your Linux user.");

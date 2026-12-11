@@ -202,7 +202,9 @@ On Windows, choose where it runs:
 - **Windows**: Windows itself. Open Terminal runs its commands in cmd there, and the
   model is told to use `powershell -Command` for PowerShell.
 
-On Linux and macOS it runs in your own account. **Set up** installs it with uv, and uv
+On Linux and macOS it runs in your own account, started from your login shell, so it
+has that shell's tools (on a Mac, Homebrew's too). When the model first reaches into
+Documents, Desktop or Downloads on a Mac, macOS asks whether VastDeck may. **Set up** installs it with uv, and uv
 too if it is missing, then starts it. **Start in** is the folder it starts in, `~` or a
 folder in it, like `~/projects`. **Start it with VastDeck** starts it whenever VastDeck
 opens.

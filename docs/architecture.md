@@ -437,7 +437,10 @@ tools are. On Windows `terminal.where` in settings.json picks the place:
   distribution.
 - `windows` runs `open-terminal.exe` itself.
 
-On Linux and macOS it runs through `bash -lc` in the person's own account.
+On Linux and macOS it runs through the person's login shell (`$SHELL -lc` when that is
+zsh or bash, else zsh on a Mac and bash on Linux): an app opened from the Finder has
+only the system's PATH, and zsh's login files are where Homebrew puts its own. The
+scripts keep to what bash and zsh share.
 
 **Set up** (`terminal_install`) runs `uv tool install --upgrade --python 3.12
 open-terminal`, after Astral's uv installer when uv is missing. In Windows this is a

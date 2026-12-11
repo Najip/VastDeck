@@ -2448,7 +2448,20 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     t = await open(browser, {os: 'linux'});
     await t.page.click('.tabs button[data-tab="presets"]');
     await t.page.waitForFunction(() => document.getElementById('txt-term').textContent !== '', null, {timeout: 3000});
-    ok(await t.page.locator('#term-where-f').isHidden() && await t.page.locator('#term-how').isHidden() && await t.text('txt-term') === 'Not set up in your account yet.', 'Linux: in your own account, nothing to choose: ' + await t.text('txt-term'));
+    ok(await t.page.locator('#term-where-f').isHidden() && await t.text('term-how') === 'It runs in your own account, with the tools of your login shell.' && await t.text('txt-term') === 'Not set up in your account yet.', 'Linux: in your own account, nothing to choose: ' + await t.text('txt-term'));
+    await t.ctx.close();
+    // A Mac: the same, in the login shell (Homebrew's tools too), and named This Mac in the chat.
+    t = await open(browser, {os: 'macos', ow: owSeed(), term: {versions: {local: '0.19.1'}, chat: true}});
+    {
+      const {waitText, out} = psTools(t);
+      await t.page.click('.tabs button[data-tab="presets"]');
+      await t.page.waitForFunction(() => document.getElementById('txt-term').textContent !== '', null, {timeout: 3000});
+      ok(await t.text('term-how') === 'It runs in your own account, with the tools of your login shell (Homebrew\'s too).' && await t.page.locator('#term-where-f').isHidden(), 'a Mac: ' + await t.text('term-how'));
+      await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+      await waitText('ps-ow-out', /Done/);
+      ok(((await t.fake()).ow.machines || []).some(x => x.id === 'vastdeck-terminal' && x.name === 'This Mac') && (await out()).some(l => /^Terminal “This Mac” added\./.test(l)), 'given to the chat as This Mac');
+      ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    }
     await t.ctx.close();
   }
   {

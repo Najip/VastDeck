@@ -343,7 +343,7 @@
     terminal_stop: () => { delete tm().running; return termStatus(); },
     webui_terminal: a => {
       const t = tm(), place = termStatus().place;
-      const names = {wsl: "This PC (WSL2)", windows: "This PC (Windows)", local: "This computer", termux: "This phone (" + (termStatus().distro || "").replace(/^./, c => c.toUpperCase()) + " in Termux)"};
+      const names = {wsl: "This PC (WSL2)", windows: "This PC (Windows)", local: st.os === "macos" ? "This Mac" : "This computer", termux: "This phone (" + (termStatus().distro || "").replace(/^./, c => c.toUpperCase()) + " in Termux)"};
       let path = "/api/v1/configs/machines", name = "MACHINE_CONNECTIONS", g = owCall({port: a.port, method: "GET", path, token: a.token});
       if(g.status === 404){ path = "/api/v1/configs/terminal_servers"; name = "TERMINAL_SERVER_CONNECTIONS"; g = owCall({port: a.port, method: "GET", path, token: a.token}); }
       if(g.status === 401 || g.status === 403) throw "Adding the terminal needs an admin account in Open WebUI.";
