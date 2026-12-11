@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-fn settings_read(app: &AppHandle) -> Value {
+pub(crate) fn settings_read(app: &AppHandle) -> Value {
     data_dir(app)
         .ok()
         .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
@@ -50,7 +50,7 @@ pub async fn settings_status(app: AppHandle) -> Result<SettingsStatus, String> {
 }
 
 /// Writes settings.json, readable by its owner only (it holds the keys).
-fn settings_write(app: &AppHandle, s: &Value) -> Result<(), String> {
+pub(crate) fn settings_write(app: &AppHandle, s: &Value) -> Result<(), String> {
     let path = data_dir(app)?.join("settings.json");
     std::fs::write(&path, serde_json::to_string_pretty(s).unwrap_or_default()).map_err(|e| format!("Could not save settings: {e}"))?;
     #[cfg(unix)]

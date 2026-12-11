@@ -299,6 +299,11 @@ pub fn run() {
         }
     });
     let app = builder
+        // GitHub's tools for the chat on this PC go through VastDeck's relay (ghapp.rs).
+        .setup(|app| {
+            crate::ghapp::relay_start(app.handle().clone());
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if hold_close(window.app_handle()) {
@@ -363,6 +368,11 @@ pub fn run() {
             crate::github::github_set_token,
             crate::github::github_check,
             crate::github::webui_github,
+            crate::ghapp::github_signin_start,
+            crate::ghapp::github_signin_wait,
+            crate::ghapp::github_signin_cancel,
+            crate::ghapp::github_renew,
+            crate::ghapp::github_signout,
             vast::vast_user,
             vast::vast_instances,
             vast::vast_instance,

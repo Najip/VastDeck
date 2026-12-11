@@ -1,18 +1,22 @@
-//! GitHub for the chat: the token (kept beside the Vast API key, basics.rs), a check
-//! of whose it is and what it can do, and the chat's connection to GitHub's own MCP
-//! tool server, set up in Open WebUI on this device.
+//! GitHub for the chat: a sign-in with a code (ghapp.rs) or a pasted token (kept beside
+//! the Vast API key, basics.rs), a check of whose it is and what it can do, and the
+//! chat's connection to GitHub's own MCP tool server, set up in Open WebUI on this
+//! device. On the desktop that connection goes through VastDeck's relay (ghapp.rs), so
+//! Open WebUI never holds a GitHub token.
 //!
-//! The token goes to GitHub and to the chat on this device, and nowhere else: not to
-//! the rented machine, not to the page (it only sees the last four characters) and
-//! never to the log. In backups and in the cloud it is locked with a passphrase or
-//! the sync code, like the other keys (backup.rs).
+//! A token goes to GitHub, and nowhere else: not to the rented machine, not to the page
+//! (it only sees who signed in, or a pasted token's last four characters) and never to
+//! the log. A pasted token is in backups and in the cloud locked with a passphrase or
+//! the sync code, like the other keys (backup.rs); a sign-in stays on its device.
 
 use crate::basics::{github_token, set_github_token, webui_req};
+#[cfg(feature = "desktop")]
+use crate::basics::{settings_read, settings_write};
 use crate::host::AppHandle;
 use crate::{blocking, build_label, log};
 use serde_json::{json, Value};
 
-const API: &str = "https://api.github.com";
+pub(crate) const API: &str = "https://api.github.com";
 /// GitHub's remote MCP server. Read-only mode and the toolsets are asked for with
 /// the X-MCP-Readonly and X-MCP-Toolsets headers.
 pub(crate) const MCP_URL: &str = "https://api.githubcopilot.com/mcp/";
@@ -44,14 +48,22 @@ fn kind_of(t: &str) -> &'static str {
     }
 }
 
-fn status(app: &AppHandle) -> Value {
-    match github_token(app) {
+/// What the page may know: the sign-in (who, when it renews and ends), the pasted
+/// token's kind and last four characters, which of the two the chat uses, and the
+/// relay's port (desktop).
+pub(crate) fn status(app: &AppHandle) -> Value {
+    let signin = crate::ghapp::signin_status(app);
+    let mut v = match github_token(app) {
         Some(t) => {
             let hint: String = t.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
             json!({ "hasToken": true, "hint": hint, "kind": kind_of(&t) })
         }
         None => json!({ "hasToken": false }),
-    }
+    };
+    v["using"] = if !signin.is_null() { json!("signin") } else if v["hasToken"] == json!(true) { json!("token") } else { Value::Null };
+    v["signin"] = signin;
+    v["relay"] = json!(crate::ghapp::relay_port());
+    v
 }
 
 /// The toolsets asked for, only from the known list, in its order.
@@ -92,7 +104,7 @@ pub async fn github_set_token(app: AppHandle, token: String) -> Result<Value, St
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn github_check(app: AppHandle, toolsets: Vec<String>, readonly: bool) -> Result<Value, String> {
     blocking(move || {
-        let token = github_token(&app).ok_or("Save a GitHub token first.")?;
+        let (token, signed) = crate::ghapp::current_token(&app, false)?.ok_or("Sign in to GitHub or paste a token first.")?;
         let c = crate::vast::client()?;
         let r = c
             .get(format!("{API}/user"))
@@ -103,7 +115,11 @@ pub async fn github_check(app: AppHandle, toolsets: Vec<String>, readonly: bool)
             .map_err(|e| format!("Could not reach GitHub: {e}"))?;
         let code = r.status().as_u16();
         if code == 401 {
-            return Err("GitHub does not accept this token: it was revoked, it has expired, or it was pasted wrong.".into());
+            return Err(if signed {
+                "GitHub no longer accepts the sign-in: VastDeck's access was revoked on GitHub. Sign in to GitHub again.".into()
+            } else {
+                "GitHub does not accept this token: it was revoked, it has expired, or it was pasted wrong.".into()
+            });
         }
         let header = |n: &str| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let (scopes, expires) = (header("x-oauth-scopes"), header("github-authentication-token-expiration"));
@@ -112,10 +128,13 @@ pub async fn github_check(app: AppHandle, toolsets: Vec<String>, readonly: bool)
             return Err(format!("GitHub answered {code}: {}", user["message"].as_str().unwrap_or("no details")));
         }
         let mcp = mcp_check(&token, &toolsets_ok(&toolsets), readonly);
-        log(&app, false, format!("GitHub token checked: {} ({}); tool server {}", user["login"].as_str().unwrap_or("?"), kind_of(&token),
+        log(&app, false, format!("GitHub {} checked: {}; tool server {}", if signed { "sign-in" } else { "token" }, user["login"].as_str().unwrap_or("?"),
             if mcp["ok"] == json!(true) { "answers" } else { "does not answer" }));
         Ok(json!({
-            "login": user["login"], "name": user["name"], "kind": kind_of(&token),
+            "login": user["login"], "name": user["name"], "kind": if signed { "signin" } else { kind_of(&token) },
+            // Signed in: where VastDeck's GitHub App is installed, and on which repositories.
+            "installs": if signed { crate::ghapp::installs(API, &token) } else { Value::Null },
+            "signin": if signed { crate::ghapp::signin_status(&app) } else { Value::Null },
             "expires": if expires.is_empty() { Value::Null } else { json!(expires) },
             "scopes": scopes.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
             "writes": write_scopes(&scopes),
@@ -180,7 +199,7 @@ fn mcp_check(token: &str, toolsets: &[&str], readonly: bool) -> Value {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn webui_github(app: AppHandle, port: u16, token: String, on: bool, toolsets: Vec<String>, readonly: bool) -> Result<Value, String> {
     blocking(move || {
-        let gh = if on { Some(github_token(&app).ok_or("Save a GitHub token first (Keys for the chat, in Presets).")?) } else { None };
+        let conn = if on { Some(connection(&app, &toolsets_ok(&toolsets), readonly)?) } else { None };
         // Open WebUI 0.14 calls them connectors; older ones tool_servers.
         let mut path = "/api/v1/configs/connectors";
         let (mut code, mut cur) = webui_req(&app, port, "GET", path, Some(&token), None)?;
@@ -197,36 +216,56 @@ pub async fn webui_github(app: AppHandle, port: u16, token: String, on: bool, to
         let mut list: Vec<Value> = cur["TOOL_SERVER_CONNECTIONS"].as_array().cloned().unwrap_or_default();
         let had = list.len();
         list.retain(|c| c["info"]["id"] != json!(MCP_ID));
-        if gh.is_none() && list.len() == had {
+        if conn.is_none() && list.len() == had {
             // Off, and not there: nothing to change.
             return Ok(json!({ "on": false, "changed": false, "tool": format!("server:mcp:{MCP_ID}") }));
         }
-        let sets = toolsets_ok(&toolsets);
-        if let Some(gh) = gh {
-            let mut headers = serde_json::Map::new();
-            if readonly {
-                headers.insert("X-MCP-Readonly".into(), json!("true"));
-            }
-            if !sets.is_empty() {
-                headers.insert("X-MCP-Toolsets".into(), json!(sets.join(",")));
-            }
-            list.push(json!({
-                "url": MCP_URL, "path": "", "type": "mcp", "auth_type": "bearer", "key": gh,
-                "headers": if headers.is_empty() { Value::Null } else { Value::Object(headers) },
-                "config": { "enable": true },
-                "info": { "id": MCP_ID, "name": "GitHub",
-                          "description": format!("GitHub's own tools, {}: {}. Set by VastDeck.", if readonly { "read-only" } else { "read and write" },
-                                                 if sets.is_empty() { "GitHub's default toolsets".to_string() } else { sets.join(", ") }) },
-            }));
+        let relayed = conn.as_ref().map(|c| c["url"] != json!(MCP_URL)).unwrap_or(false);
+        if let Some(c) = conn {
+            list.push(c);
         }
         let (code, _) = webui_req(&app, port, "POST", path, Some(&token), Some(json!({ "TOOL_SERVER_CONNECTIONS": list })))?;
         if code != 200 {
             return Err(format!("Open WebUI refused the tool servers ({code})."));
         }
         log(&app, false, if on { "GitHub's tools set in the chat on this device" } else { "GitHub's tools taken out of the chat on this device" });
-        Ok(json!({ "on": on, "changed": true, "tool": format!("server:mcp:{MCP_ID}") }))
+        Ok(json!({ "on": on, "changed": true, "relay": relayed, "tool": format!("server:mcp:{MCP_ID}") }))
     })
     .await
+}
+
+/// Open WebUI's connection to GitHub's tools. On the desktop: VastDeck's relay, with
+/// the relay's own key; the relay adds the GitHub token and these choices (ghapp.rs).
+/// On the phone there is no relay, and Open WebUI gets a pasted token itself (a
+/// sign-in renews every 8 hours, which Open WebUI cannot do).
+fn connection(app: &AppHandle, sets: &[&str], readonly: bool) -> Result<Value, String> {
+    let info = json!({ "id": MCP_ID, "name": "GitHub",
+        "description": format!("GitHub's own tools, {}: {}. Set by VastDeck.", if readonly { "read-only" } else { "read and write" },
+                               if sets.is_empty() { "GitHub's default toolsets".to_string() } else { sets.join(", ") }) });
+    #[cfg(feature = "desktop")]
+    {
+        crate::ghapp::current_token(app, false)?.ok_or("Sign in to GitHub or paste a token first (Keys for the chat, in Presets).")?;
+        let port = crate::ghapp::relay_port().ok_or("VastDeck's relay for GitHub's tools is not running. Start VastDeck again.")?;
+        let key = crate::ghapp::relay_key(app)?;
+        let mut s = settings_read(app);
+        s["github_relay"] = json!({ "readonly": readonly, "toolsets": sets });
+        settings_write(app, &s)?;
+        Ok(json!({ "url": format!("http://127.0.0.1:{port}/mcp"), "path": "", "type": "mcp", "auth_type": "bearer", "key": key,
+                   "headers": null, "config": { "enable": true }, "info": info }))
+    }
+    #[cfg(not(feature = "desktop"))]
+    {
+        let gh = github_token(app).ok_or("On the phone, GitHub's tools in the chat need a pasted token (Keys for the chat, in Presets).")?;
+        let mut headers = serde_json::Map::new();
+        if readonly {
+            headers.insert("X-MCP-Readonly".into(), json!("true"));
+        }
+        if !sets.is_empty() {
+            headers.insert("X-MCP-Toolsets".into(), json!(sets.join(",")));
+        }
+        Ok(json!({ "url": MCP_URL, "path": "", "type": "mcp", "auth_type": "bearer", "key": gh,
+                   "headers": if headers.is_empty() { Value::Null } else { Value::Object(headers) }, "config": { "enable": true }, "info": info }))
+    }
 }
 
 #[cfg(test)]

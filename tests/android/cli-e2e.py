@@ -589,14 +589,18 @@ try:
     ok(res.get("ok", {}).get("keys") is True and call("cloud_code")["ok"]["code"] == PCC, "the code is taken, and keys sync is on: " + json.dumps(res)[:160])
     ok(json.load(open(os.path.join(HOME, "cloud.json"))).get("drop") is False, "turned on again: nothing is taken out of the cloud")
     # GitHub: the token is checked for its form, kept in settings.json, never shown whole.
-    ok(call("github_status")["ok"] == {"hasToken": False}, "GitHub: no token yet")
+    ok(call("github_status")["ok"] == {"hasToken": False, "using": None, "signin": None, "relay": None}, "GitHub: no sign-in or token yet, and no relay on the phone")
+    ok("not set up in this VastDeck" in call("github_signin_start", {"client": "nope"}).get("err", ""), "signing in needs a GitHub App's client ID")
+    ok("No sign-in is waiting" in call("github_signin_wait").get("err", ""), "nothing to wait for before a sign-in starts")
+    ok("Nobody is signed in" in call("github_renew").get("err", ""), "nothing to renew before a sign-in")
+    ok(call("github_signin_cancel")["ok"]["signin"] is None and call("github_signout")["ok"]["signin"] is None, "cancel and sign out with nothing there: fine")
     ok("not a GitHub token" in call("github_set_token", {"token": "hello"}).get("err", ""), "something else is refused")
     tok = "github_pat_11AAAAAAA0" + "x" * 72 + "Wq9Z"
     g = call("github_set_token", {"token": tok})["ok"]
-    ok(g == {"hasToken": True, "hint": "Wq9Z", "kind": "fine-grained"}, "a fine-grained token saved; only its last 4 shown: " + json.dumps(g))
+    ok(g == {"hasToken": True, "hint": "Wq9Z", "kind": "fine-grained", "using": "token", "signin": None, "relay": None}, "a fine-grained token saved; only its last 4 shown: " + json.dumps(g))
     log_text = "\n".join(call("log_since", {"from": 0})["ok"]["lines"])
     ok(tok not in log_text and "GitHub token saved" in log_text, "the token is not logged")
-    ok(call("github_set_token", {"token": ""})["ok"] == {"hasToken": False}, "an empty token removes it")
+    ok(call("github_set_token", {"token": ""})["ok"]["hasToken"] is False, "an empty token removes it")
     del ENV["VASTDECK_DOWNLOADS"]
 
     if os.environ.get("VD_CLI_GATE"):
