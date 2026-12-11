@@ -425,6 +425,40 @@ One log with an on/off switch and two levels: Normal (each step and its result) 
 Diagnostic (also every command, API call and line of instance output). **Save log**
 writes it to a text file in the Downloads folder.
 
+## Window drawing
+
+`drawing.rs`, desktop only. The way is chosen in `prepare` before the window exists,
+from `settings.json` (`drawing`: `mode`, `failed`), read straight from the data folder
+because the app does not exist yet:
+
+- **Windows** (WebView2): `vulkan` sets `--use-angle=vulkan` (offered only when
+  `System32\vulkan-1.dll` is there), `directx` leaves WebView2's default (ANGLE on
+  Direct3D 11), `cpu` sets `--disable-gpu --disable-gpu-compositing`; the window's
+  `additionalBrowserArgs` replace wry's own, so those are repeated. Automatic is
+  Vulkan → DirectX → CPU in Full and DirectX → CPU in Lite. Microsoft does not promise
+  to keep such switches, one more reason for the fallback.
+- **Linux** (WebKitGTK): `WEBKIT_DISABLE_DMABUF_RENDERER=1` always (blank windows with
+  some drivers), and `WEBKIT_DISABLE_COMPOSITING_MODE=1` for the CPU; a value the
+  person set already stays.
+- **macOS**: WKWebView draws with Metal; nothing to choose.
+
+After start the page reads WebGL's renderer (`WEBGL_debug_renderer_info`) and calls
+`drawing_report`. A GPU way that got another API, a software renderer (SwiftShader,
+Microsoft Basic Render Driver, llvmpipe) or no WebGL, or whose window says nothing
+within 30 seconds (`watch`), is added to `failed`, and `plan` passes over it at the
+next start (the last way always stays). WebKit names every GPU "Apple GPU", so on
+Linux the way asked for stands. `drawing_set` keeps a choice and clears `failed`;
+`--draw=<choice>` on the command line does the same before the window opens (the way
+out of a window that stays black).
+
+WebView2 runs one browser per data folder (`%LOCALAPPDATA%\<identifier>\EBWebView`,
+the same for the portable program) and refuses a window whose switches differ. A start
+whose way differs from the last one (`window-drawing-last.txt` there) waits up to 5
+seconds while Chromium's `lockfile` is held; if the browser keeps running (another
+VastDeck window), the start takes that window's way (`settle`, `shared` in the status)
+so the window always opens. A change applies from the next start; there is no restart
+from inside the app.
+
 ## Spec check
 
 On launch the app reads the machine's cores and RAM (`detect_specs`) and, if they fall

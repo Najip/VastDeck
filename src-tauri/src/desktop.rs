@@ -288,6 +288,9 @@ fn quit_from_menu(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // How the window is drawn is chosen before it exists (drawing.rs).
+    let mut context = tauri::generate_context!();
+    crate::drawing::prepare(&mut context);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -302,6 +305,7 @@ pub fn run() {
         // GitHub's tools for the chat on this PC go through VastDeck's relay (ghapp.rs).
         .setup(|app| {
             crate::ghapp::relay_start(app.handle().clone());
+            crate::drawing::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -378,6 +382,8 @@ pub fn run() {
             crate::search::search_set_key,
             crate::search::search_check,
             crate::search::webui_search,
+            crate::drawing::drawing_report,
+            crate::drawing::drawing_set,
             vast::vast_user,
             vast::vast_instances,
             vast::vast_instance,
@@ -395,7 +401,7 @@ pub fn run() {
             vast::vast_add_key,
             vast::vast_attach_key,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building VastDeck");
 
     app.run(|handle, event| {

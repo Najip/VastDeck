@@ -34,6 +34,9 @@ tauri = { version = "2", features = [], optional = true }
 tauri-plugin-shell = { version = "2", optional = true }
 tauri-plugin-store = { version = "2", optional = true }
 sysinfo = { version = "0.33", optional = true }
+# The config folder Tauri uses (dirs::config_dir), read before the app starts to
+# choose how its window is drawn (drawing.rs).
+dirs = { version = "7", optional = true }
 # TLS: the OS's own on the desktop (Schannel on Windows: no extra build tools).
 # On Android (a program outside any app, so no system TLS library) rustls, trusting
 # both its built-in root list and the phone's own certificate store.
@@ -53,7 +56,7 @@ libc = { version = "0.2", optional = true }
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-shell", "dep:tauri-plugin-store", "dep:sysinfo", "dep:tauri-build", "reqwest/native-tls"]
+desktop = ["dep:tauri", "dep:tauri-plugin-shell", "dep:tauri-plugin-store", "dep:sysinfo", "dep:dirs", "dep:tauri-build", "reqwest/native-tls"]
 # Full is the superset desktop build; the default desktop build is Lite.
 full = ["desktop"]
 # The Android command-line program.

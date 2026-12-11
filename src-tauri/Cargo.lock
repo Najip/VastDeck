@@ -4404,6 +4404,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
+ "dirs",
  "getrandom 0.4.4",
  "libc",
  "pbkdf2",

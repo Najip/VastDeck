@@ -19,6 +19,8 @@ mod cloudflare;
 mod cloudflared;
 #[cfg(feature = "desktop")]
 mod desktop;
+#[cfg(feature = "desktop")]
+mod drawing;
 mod basics;
 mod ghapp;
 mod github;
