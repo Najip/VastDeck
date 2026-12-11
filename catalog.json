@@ -157,5 +157,10 @@
     "rental": [
       { "id": "default", "name": "VastDeck default", "image": "ghcr.io/open-webui/open-webui:ollama", "keep": "-1", "flash": true, "env": "", "deck": null }
     ]
+  },
+  "github": {
+    "note": "VastDeck's GitHub App, for signing in with a code (device flow). The client ID is public; VastDeck holds no secret of the App. The app's copy is CAT.github in src/app.js.",
+    "clientId": "Iv23liPfQPM9erhGCGkA",
+    "app": "https://github.com/apps/vastdeck"
   }
 }

@@ -115,15 +115,25 @@ memories in use to an Open WebUI running on this PC (for example at
 email and password; the password is used once and never saved. Memories already there
 are not added twice.
 
-**Keys for the chat** holds your GitHub token. A fine-grained one is best: **Make a
-token on GitHub** opens GitHub's page for a new one in your browser, already filled in
-for VastDeck (90 days; Contents, Issues, Pull requests and Actions read-only), and you
-choose its repositories there. VastDeck keeps it and shows only its last 4 characters;
-**Check** asks GitHub whose it is, when it ends, what it may change, and whether
-GitHub's tool server answers with it. Apply presets puts GitHub's tool server in Open
-WebUI with the token and gives the chat model its tools; with GitHub tools off, or the
-token removed, the next apply takes them out again. The token goes only to GitHub and
-to the chat on this PC (and in backups and keys sync only locked).
+**Keys for the chat** connects VastDeck to GitHub. **Sign in to GitHub** works like
+`gh auth login`: VastDeck shows a code and opens GitHub's page, where you enter it and
+allow [VastDeck's GitHub App](https://github.com/apps/vastdeck). **Choose repositories**
+opens the App's install page, where you pick the repositories the chat may reach. The
+sign-in lasts 8 hours at a time and VastDeck renews it by itself for 6 months (**Renew
+now** does it at once); **Check** shows whose it is, where the App is installed, and
+whether GitHub's tool server answers. A sign-in stays on its device: sign in on each
+device.
+
+Or paste a token instead (for example a fine-grained one: **Make a token on GitHub**
+opens GitHub's page for a new one, filled in for VastDeck with read-only permissions).
+A pasted token goes in backups and keys sync, locked; a sign-in comes first when both
+are there.
+
+Apply presets gives the chat model GitHub's tools. Open WebUI reaches them through
+VastDeck on this PC (`http://127.0.0.1:47216/mcp`, with a key of VastDeck's own), which
+adds your sign-in or token: Open WebUI never holds a GitHub token, and GitHub's tools
+work while VastDeck is open. With GitHub tools off, or no sign-in or token, the next
+apply takes them out again.
 
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed
@@ -138,7 +148,7 @@ follow. It lives in VastDeck's own hidden folder in your Drive, which VastDeck a
 see; it cannot see your other files.
 
 **Sync keys too** sends the keys as well (the Vast API key, the SSH key, Cloudflare and
-GitHub), locked on the device with a **sync code** before they leave it. The code is
+a pasted GitHub token; a GitHub sign-in stays on its device), locked on the device with a **sync code** before they leave it. The code is
 made on the first device and never goes to the cloud. To set up another device, turn on
 Sync keys too there and either type the code (**Show** it on the first device), or, on a
 phone, press **Scan with this phone** and point the camera at the code's QR code on the

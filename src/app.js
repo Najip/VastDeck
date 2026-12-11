@@ -44,7 +44,10 @@ const CAT = {
     github:[{id:"read", name:"Read only (recommended)", on:true, readonly:true, toolsets:["context", "repos", "issues", "pull_requests", "actions"]}],
     memories:[{id:"none", name:"No memories", text:""}],
     rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/open-webui/open-webui:ollama", keep:"-1", flash:true, env:"", deck:null}]
-  }
+  },
+  // VastDeck's GitHub App, for signing in with a code (ghapp.rs). Its client ID is
+  // public; VastDeck holds no secret of it.
+  github:{clientId:"Iv23liPfQPM9erhGCGkA", app:"https://github.com/apps/vastdeck"}
 };
 // Country codes per region, as the official Vast CLI groups them.
 const REGIONS = {

@@ -290,13 +290,15 @@ logs only the method and path. The page:
    address (also when written with `localhost`) and keeping the others;
 4. reads the account's memories and adds only the lines not there yet (blank lines and
    `#` comments skipped);
-5. for an admin: sets GitHub's tool server with `webui_github` (`github.rs`), so the
-   token goes from the program to Open WebUI and never through the page. It reads the
-   tool servers (`/api/v1/configs/connectors`, or `tool_servers` before 0.14), drops
-   VastDeck's entry and, with GitHub tools on and a token saved, adds it again:
-   `type: mcp`, `url: https://api.githubcopilot.com/mcp/`, bearer auth with the token,
-   and the headers `X-MCP-Readonly: true` and `X-MCP-Toolsets` from the preset. With no
-   access grants the server is for admins only. Off and not there, nothing is written;
+5. for an admin: sets GitHub's tool server with `webui_github` (`github.rs`). It reads
+   the tool servers (`/api/v1/configs/connectors`, or `tool_servers` before 0.14), drops
+   VastDeck's entry and, with GitHub tools on and a sign-in or token, adds it again:
+   `type: mcp`, `url: http://127.0.0.1:<relay port>/mcp`, bearer auth with the relay's
+   own key (`github_relay_key` in settings.json), no headers. The preset's read-only
+   choice and toolsets are kept for the relay (`github_relay`). On the Android module,
+   which has no relay, the entry points at GitHub's server itself with a pasted token
+   and the headers. With no access grants the server is for admins only. Off and not
+   there, nothing is written;
 6. creates or updates the model `vd-<name>` on the model the Deck loads, with the
    system prompt, `num_ctx`, `think` and `function_calling` in `params`, and the web
    search, memory and built-in tools capabilities and default features in `meta`.
@@ -304,6 +306,30 @@ logs only the method and path. The page:
    made by hand in Open WebUI survive. `meta.toolIds` keeps the tools added by hand and
    holds `server:mcp:vastdeck-github` only when step 5 set it (Open WebUI refuses a
    model whose tool server is gone).
+
+**Signing in with a code** (`ghapp.rs`): VastDeck's GitHub App (`CAT.github`, mirrored
+in `catalog.json`: its public client ID and `https://github.com/apps/vastdeck`) with
+GitHub's device flow. `github_signin_start` posts the client ID to
+`https://github.com/login/device/code` and gives the page only the user code and the
+address; the device code stays in `github-device.json` (owner-only) for
+`github_signin_wait`, which asks `/login/oauth/access_token` at GitHub's interval (more
+slowly after `slow_down`) until the code is entered, refused, cancelled (the file is
+removed) or runs out. The kept sign-in (`github_app` in settings.json) holds the user
+token (8 hours), the renewal token (6 months), when each ends, and the login.
+`signin_token` renews it when it ends within 5 minutes, one renewal at a time; a token
+from the device flow renews without a client secret, so VastDeck has none. Renewing
+replaces both tokens, so a sign-in is never in backups or keys sync. The token GitHub's
+tools use is the sign-in's, else a pasted token. `github_check` also lists the App's
+installations for the person (`/user/installations` and their repositories).
+
+**The relay** (desktop): started with the app on `127.0.0.1:47216` (another free port
+when that one is taken; the next Apply gives Open WebUI the new address). It takes only
+`/mcp`, only from `Host: 127.0.0.1` or `localhost` with its port (no DNS rebinding),
+only GET, POST and DELETE with a Content-Length, and only with its key. It passes
+`Content-Type`, `Accept`, `Mcp-Session-Id`, `MCP-Protocol-Version` and `Last-Event-ID`
+to `https://api.githubcopilot.com/mcp/` with the current token and the read-only and
+toolset headers, renews a signed-in token once when GitHub answers 401, and streams the
+answer back (events as they come). It logs the method and GitHub's status only.
 
 **GitHub token:** **Make a token on GitHub** opens
 `https://github.com/settings/personal-access-tokens/new` with GitHub's template

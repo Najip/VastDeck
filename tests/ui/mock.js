@@ -90,7 +90,10 @@
     return r(404, {detail: "Not Found"});
   };
   const ghKind = t => t.startsWith("github_pat_") ? "fine-grained" : t.startsWith("ghp_") ? "classic" : "app";
-  const ghStatus = () => { const t = (st.gh || {}).token; return t ? {hasToken: true, hint: t.slice(-4), kind: ghKind(t)} : {hasToken: false}; };
+  const ghStatus = () => { const g = st.gh || {}, t = g.token, si = g.signin;
+    const v = t ? {hasToken: true, hint: t.slice(-4), kind: ghKind(t)} : {hasToken: false};
+    v.signin = si ? {login: si.login, name: si.name, until: si.until, ends: si.ends} : null;
+    v.using = si ? "signin" : t ? "token" : null; v.relay = st.relayOff ? null : 47216; return v; };
   // Cloud sync (cloud.rs): st.cloud = {clientId, connected, account, file: {version, modified, text}}.
   // It lives on through a page reload (taking the cloud's settings starts the page again).
   const cl = () => {
@@ -163,27 +166,59 @@
       if(t) st.gh.token = t; else delete st.gh.token;
       return ghStatus();
     },
+    // Signing in with a code (ghapp.rs): st.ghApprove / st.ghDeny say what happens on
+    // GitHub's page; st.gh.signin is the kept sign-in.
+    github_signin_start: a => {
+      if(!/^Iv[0-9A-Za-z.]{4,38}$/.test(a.client || "")) throw "Sign-in with a code is not set up in this VastDeck yet (its GitHub App has no client ID). Paste a token instead.";
+      if(st.ghFlowOff) throw "Sign-in with a code is switched off for VastDeck's GitHub App (Enable Device Flow, in the App's settings on GitHub).";
+      st.gh = st.gh || {}; st.gh.device = {client: a.client, n: (st.gh.n = (st.gh.n || 0) + 1)};
+      return {code: "WDJB-MJHT", url: "https://github.com/login/device", expires: 900};
+    },
+    github_signin_wait: () => new Promise((res, rej) => {
+      const g = st.gh = st.gh || {}; if(!g.device) return rej("No sign-in is waiting. Press Sign in to GitHub.");
+      const mine = g.device.n, t0 = performance.now();
+      const look = () => {
+        if(!g.device || g.device.n !== mine) return rej("Sign-in cancelled.");
+        if(st.ghDeny){ delete g.device; return rej("The sign-in was cancelled on GitHub."); }
+        if(st.ghApprove){ const now = Math.floor(Date.now() / 1000);
+          g.signin = {login: "octo-me", name: "Octo Me", until: now + 28800, ends: now + 15897600}; delete g.device; return res(ghStatus()); }
+        if(performance.now() - t0 > 5000){ delete g.device; return rej("The code ran out before it was entered. Press Sign in to GitHub for a new one."); }
+        realST(look, 20);
+      };
+      realST(look, 20);
+    }),
+    github_signin_cancel: () => { delete (st.gh || {}).device; return ghStatus(); },
+    github_renew: () => { const g = st.gh || {}; if(!g.signin) throw "Nobody is signed in to GitHub here.";
+      g.renews = (g.renews || 0) + 1; g.signin.until = Math.floor(Date.now() / 1000) + 28800 + g.renews; return ghStatus(); },
+    github_signout: () => { delete (st.gh || {}).signin; return ghStatus(); },
     github_check: a => {
-      const t = (st.gh || {}).token; if(!t) throw "Save a GitHub token first.";
+      const g = st.gh || {}, t = g.token;
+      if(!g.signin && !t) throw "Sign in to GitHub or paste a token first.";
       if(st.ghRevoked) throw "GitHub does not accept this token: it was revoked, it has expired, or it was pasted wrong.";
-      return Object.assign({login: "octo-me", name: "Octo Me", kind: ghKind(t), expires: "2027-03-01 00:00:00 UTC", scopes: [], writes: [],
-                            mcp: {ok: true, server: "github-mcp-server", version: "1.0.4", tools: a.readonly ? 38 : 91}}, st.ghCheck || {});
+      const mcp = {ok: true, server: "github-mcp-server", version: "1.0.4", tools: a.readonly ? 38 : 91};
+      if(g.signin) return {login: "octo-me", name: "Octo Me", kind: "signin", expires: null, scopes: [], writes: [], mcp, signin: ghStatus().signin,
+                           installs: st.ghInstalls === undefined ? [{account: "octo-me", all: false, count: 2, repos: ["octo-me/one", "octo-me/two"]}] : st.ghInstalls};
+      return Object.assign({login: "octo-me", name: "Octo Me", kind: ghKind(t), expires: "2027-03-01 00:00:00 UTC", scopes: [], writes: [], mcp}, st.ghCheck || {});
     },
     webui_github: a => {
-      const gh = a.on ? (st.gh || {}).token : null;
-      if(a.on && !gh) throw "Save a GitHub token first (Keys for the chat, in Presets).";
+      const kept = st.gh || {}, relay = !st.relayOff, has = !!(kept.signin || kept.token);
+      if(a.on && !has) throw "Sign in to GitHub or paste a token first (Keys for the chat, in Presets).";
+      const gh = a.on ? (relay ? "vdr_test_key" : kept.token) : null;
+      if(a.on && !gh) throw "On the phone, GitHub's tools in the chat need a pasted token (Keys for the chat, in Presets).";
       const path = "/api/v1/configs/connectors", g = owCall({port: a.port, method: "GET", path, token: a.token});
       if(g.status === 401 || g.status === 403) throw "Adding GitHub needs an admin account in Open WebUI.";
       const list = g.body.TOOL_SERVER_CONNECTIONS.filter(c => (c.info || {}).id !== "vastdeck-github");
       if(!gh && list.length === g.body.TOOL_SERVER_CONNECTIONS.length) return {on: false, changed: false, tool: "server:mcp:vastdeck-github"};
       if(gh){
+        // The desktop: VastDeck's relay with its own key; the relay adds the token and these choices.
         const headers = {}; if(a.readonly) headers["X-MCP-Readonly"] = "true"; if(a.toolsets.length) headers["X-MCP-Toolsets"] = a.toolsets.join(",");
-        list.push({url: "https://api.githubcopilot.com/mcp/", path: "", type: "mcp", auth_type: "bearer", key: gh, headers: Object.keys(headers).length ? headers : null,
-                   config: {enable: true}, info: {id: "vastdeck-github", name: "GitHub", description: "Set by VastDeck."}});
+        if(relay) st.ghRelay = {readonly: !!a.readonly, toolsets: a.toolsets.slice()};
+        list.push({url: relay ? "http://127.0.0.1:47216/mcp" : "https://api.githubcopilot.com/mcp/", path: "", type: "mcp", auth_type: "bearer", key: gh,
+                   headers: relay || !Object.keys(headers).length ? null : headers, config: {enable: true}, info: {id: "vastdeck-github", name: "GitHub", description: "Set by VastDeck."}});
       }
       const w = owCall({port: a.port, method: "POST", path, token: a.token, body: {TOOL_SERVER_CONNECTIONS: list}});
       if(w.status !== 200) throw "Open WebUI refused the tool servers (" + w.status + ").";
-      return {on: !!a.on, changed: true, tool: "server:mcp:vastdeck-github"};
+      return {on: !!a.on, changed: true, relay: !!(gh && relay), tool: "server:mcp:vastdeck-github"};
     },
     // Presets files: st.presetFiles is the Downloads folder.
     presets_save: a => {

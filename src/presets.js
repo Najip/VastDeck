@@ -681,12 +681,12 @@ async function psApply(){
     let ghOn = null;
     if(!admin) say("GitHub tools (" + gh.name + ") skipped: they need an admin account.", "dim");
     else await step("GitHub tools", async () => {
-      const s = await inv("github_status"), on = !!gh.on && !!s.hasToken;
+      const s = await inv("github_status"), on = !!gh.on && !!(s.signin || s.hasToken);
       const r = await inv("webui_github", {port, token: tok, on, toolsets: gh.toolsets || [], readonly: gh.readonly !== false});
       ghOn = on;
-      if(on) say("GitHub tools “" + gh.name + "”: " + (gh.readonly !== false ? "read only" : "read and write") + ", " +
+      if(on) say("GitHub tools “" + gh.name + "”" + (r && r.relay ? " (through VastDeck on this PC)" : "") + ": " + (gh.readonly !== false ? "read only" : "read and write") + ", " +
                  (gh.toolsets && gh.toolsets.length ? gh.toolsets.map(k => { const t = (GH_SETS.find(x => x[0] === k) || [, k])[1]; return t[0].toLowerCase() + t.slice(1); }).join(", ") : "GitHub's usual set") + ".", "good");
-      else say((gh.on ? "GitHub tools: no GitHub token is saved (Keys for the chat), so the chat has none" : "GitHub tools off") +
+      else say((gh.on ? "GitHub tools: VastDeck has no GitHub sign-in or token (Keys for the chat), so the chat has none" : "GitHub tools off") +
                (r && r.changed ? "; the ones set before were taken out." : "."), "dim");
     });
 
@@ -732,18 +732,64 @@ async function psApply(){
 }
 
 // ---------------------------------------------------------------- keys for the chat
-// The GitHub token is kept by the program (settings.json; in backups and keys sync
-// only locked). The page sends it once and is told only its kind and last 4 characters.
-let ghSt = null;
+// GitHub: a sign-in with a code (VastDeck's GitHub App, ghapp.rs) or a pasted token,
+// both kept by the program. The page only learns who signed in and when the sign-in
+// renews and ends, or a pasted token's kind and last 4 characters.
+let ghSt = null, ghWaiting = false, ghLeftTimer = null;
+const GH_APP = () => CAT.github || {};
 function ghNote(text, warn){ const n = $("gh-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
+const ghTime = s => new Date(s * 1000).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
+const ghDay = s => new Date(s * 1000).toLocaleDateString(undefined, {dateStyle: "medium"});
 function ghRender(){
-  const s = ghSt || {hasToken: false};
-  $("txt-gh").textContent = !s.hasToken ? "No GitHub token saved." :
-    "Saved: a " + (s.kind === "fine-grained" ? "fine-grained token" : s.kind === "classic" ? "classic token" : "token") + " ending in " + s.hint + ".";
-  $("btn-gh-check").disabled = $("btn-gh-remove").disabled = !s.hasToken;
+  const s = ghSt || {hasToken: false}, si = s.signin, app = !!GH_APP().clientId;
+  const tok = s.hasToken ? "a " + (s.kind === "fine-grained" ? "fine-grained token" : s.kind === "classic" ? "classic token" : "token") + " ending in " + s.hint : "";
+  $("txt-gh").textContent = si ? "Signed in as " + (si.login || "?") + (si.name ? " (" + si.name + ")" : "") + ". VastDeck renews the sign-in by itself" +
+      (si.until ? " (next by " + ghTime(si.until) + ")" : "") + (si.ends ? " until " + ghDay(si.ends) : "") + "; after that, sign in again." :
+    s.hasToken ? "Not signed in: the chat uses the pasted token, " + tok + "." : "Not signed in to GitHub.";
+  $("txt-gh-token").textContent = s.hasToken ? "Saved: " + tok + "." + (si ? " The sign-in comes first while there is one." : "") : "No token pasted.";
+  $("btn-gh-signin").hidden = !!si || !app;
+  $("btn-gh-signin").disabled = ghWaiting;
+  $("btn-gh-repos").hidden = !app;
+  $("btn-gh-renew").hidden = $("btn-gh-signout").hidden = !si;
+  $("btn-gh-check").disabled = !(si || s.hasToken);
+  $("btn-gh-remove").disabled = !s.hasToken;
   $("in-gh-token").placeholder = s.hasToken ? "Paste a new token to replace it" : "github_pat_… or ghp_…";
 }
 async function ghLoad(){ if(inApp){ try{ ghSt = await inv("github_status"); }catch(e){} } ghRender(); }
+// Sign in with a code, as `gh auth login` does: the code shows here, GitHub's page
+// opens in the browser, and VastDeck waits until the code is entered there.
+async function ghSignin(){
+  if(!inApp){ ghNote("Keys work inside the VastDeck app.", true); return; }
+  if(ghWaiting) return;
+  const client = GH_APP().clientId;
+  if(!client){ ghNote("Sign-in with a code is not set up in this VastDeck. Paste a token instead.", true); return; }
+  ghWaiting = true; ghRender(); ghNote(""); $("gh-out").innerHTML = "";
+  try{
+    const d = await inv("github_signin_start", {client});
+    $("gh-code-txt").textContent = d.code; $("gh-code").hidden = false;
+    $("btn-gh-code-open").onclick = () => inv("open_url", {url: d.url}).catch(() => window.open(d.url, "_blank"));
+    const end = Date.now() + (d.expires || 900) * 1000;
+    const left = () => { const m = Math.max(0, Math.ceil((end - Date.now()) / 60000));
+      $("gh-code-left").textContent = "Waiting for you on GitHub… the code works for " + m + " more minute" + (m === 1 ? "" : "s") + "."; };
+    left(); clearInterval(ghLeftTimer); ghLeftTimer = setInterval(left, 20000);
+    inv("open_url", {url: d.url}).catch(() => window.open(d.url, "_blank"));
+    ghSt = await inv("github_signin_wait");
+    const si = ghSt.signin || {};
+    act("Signed in to GitHub as " + (si.login || "?") + ".", "good");
+    ghNote("Signed in. Choose repositories picks what the chat may reach; Apply presets gives the chat GitHub's tools.");
+  }catch(e){ ghNote(msg(e), !/cancelled\.$/.test(msg(e)) || /on GitHub/.test(msg(e))); }
+  finally{ ghWaiting = false; clearInterval(ghLeftTimer); $("gh-code").hidden = true; ghRender(); }
+}
+async function ghRenew(){
+  try{ ghSt = await inv("github_renew"); ghRender(); ghNote("Renewed" + (ghSt.signin && ghSt.signin.until ? ": good until " + ghTime(ghSt.signin.until) + ", then renewed again by itself." : ".")); }
+  catch(e){ ghNote(msg(e), true); await ghLoad(); }
+}
+async function ghSignout(){
+  try{
+    ghSt = await inv("github_signout"); ghRender(); $("gh-out").innerHTML = "";
+    ghNote("Signed out on this PC. To take VastDeck's access away on GitHub too: Settings → Applications → Authorized GitHub Apps.");
+  }catch(e){ ghNote(msg(e), true); }
+}
 async function ghSave(){
   if(!inApp){ ghNote("Keys work inside the VastDeck app.", true); return; }
   const v = $("in-gh-token").value.trim();
@@ -760,8 +806,9 @@ async function ghRemove(){
     ghNote("Removed from VastDeck. Apply presets to take GitHub's tools out of the chat too.");
   }catch(e){ ghNote(msg(e), true); }
 }
-// Whose token it is, when it ends, what it may change, and whether GitHub's tool
-// server answers with the GitHub preset in use.
+// Whose sign-in or token it is, until when, what it may change, where VastDeck's
+// GitHub App is installed, and whether GitHub's tool server answers with the GitHub
+// preset in use.
 async function ghCheck(){
   const b = $("btn-gh-check"), out = $("gh-out"), say = (t, c) => appendLine(out, t, c);
   if(b.disabled) return;
@@ -770,20 +817,30 @@ async function ghCheck(){
   say("Asking GitHub…", "step");
   try{
     const r = await inv("github_check", {toolsets: g.toolsets || [], readonly: ro});
-    say("GitHub knows this token: it is " + r.login + "'s" + (r.name ? " (" + r.name + ")" : "") + ".", "good");
-    const kind = r.kind === "fine-grained" ? "Fine-grained token" : r.kind === "classic" ? "Classic token" : "Token";
-    say(kind + (r.expires ? ", ends on " + String(r.expires).slice(0, 10) : ", with no end date") + ".", r.expires ? "" : "dim");
-    if(r.kind === "classic"){
-      const w = r.writes || [];
-      say(!(r.scopes || []).length ? "No scopes: it reaches public things only." :
-          "Scopes: " + r.scopes.join(", ") + "." + (w.length ? " It can change things (" + w.join(", ") + ")" + (ro ? "; Read only keeps the chat from doing so." : ", and so can the chat: Read only is off.") : " It can only read."),
-          w.length && !ro ? "err" : "dim");
-    }else say("What it reaches is what was chosen on GitHub when it was made (its repositories and permissions).", "dim");
+    if(r.kind === "signin"){
+      say("GitHub knows this sign-in: it is " + r.login + "'s" + (r.name ? " (" + r.name + ")" : "") + ".", "good");
+      if(r.signin && r.signin.ends) say("Signed in with VastDeck's GitHub App, renewed by itself until " + ghDay(r.signin.ends) + ".", "dim");
+      const ins = r.installs;
+      if(!Array.isArray(ins)) say("Could not read where VastDeck's GitHub App is installed.", "dim");
+      else if(!ins.length) say("VastDeck's GitHub App is not installed on any of your repositories yet: press Choose repositories, pick them, and press Install.", "err");
+      else ins.forEach(i => say("Installed on " + i.account + ": " + (i.all ? "all repositories" : (i.count || 0) + " repositor" + (i.count === 1 ? "y" : "ies") +
+                                (i.repos && i.repos.length ? " (" + i.repos.slice(0, 8).join(", ") + (i.count > 8 ? ", …" : "") + ")" : "")) + ".", "good"));
+    }else{
+      say("GitHub knows this token: it is " + r.login + "'s" + (r.name ? " (" + r.name + ")" : "") + ".", "good");
+      const kind = r.kind === "fine-grained" ? "Fine-grained token" : r.kind === "classic" ? "Classic token" : "Token";
+      say(kind + (r.expires ? ", ends on " + String(r.expires).slice(0, 10) : ", with no end date") + ".", r.expires ? "" : "dim");
+      if(r.kind === "classic"){
+        const w = r.writes || [];
+        say(!(r.scopes || []).length ? "No scopes: it reaches public things only." :
+            "Scopes: " + r.scopes.join(", ") + "." + (w.length ? " It can change things (" + w.join(", ") + ")" + (ro ? "; Read only keeps the chat from doing so." : ", and so can the chat: Read only is off.") : " It can only read."),
+            w.length && !ro ? "err" : "dim");
+      }else say("What it reaches is what was chosen on GitHub when it was made (its repositories and permissions).", "dim");
+    }
     const m = r.mcp || {};
     if(m.ok) say("GitHub's tool server answers" + (m.tools != null ? " with " + m.tools + " tools" : "") + " for “" + g.name + "” (" + (ro ? "read only" : "read and write") + "). Apply presets to give them to the chat.", "good");
     else say(m.error || "GitHub's tool server did not answer.", "err");
   }catch(e){ say(msg(e), "err"); }
-  finally{ b.disabled = false; ghRender(); }
+  finally{ b.disabled = false; ghLoad(); }
 }
 
 // ---------------------------------------------------------------- start
@@ -802,4 +859,11 @@ function psInit(){
   $("in-gh-token").addEventListener("keydown", e => { if(e.key === "Enter") ghSave(); });
   $("btn-gh-check").onclick = ghCheck;
   confirmClick($("btn-gh-remove"), "Click again to remove it", ghRemove);
+  $("btn-gh-signin").onclick = ghSignin;
+  // Installing VastDeck's GitHub App is where the repositories are chosen.
+  $("btn-gh-repos").onclick = () => { const u = GH_APP().app + "/installations/new"; inv("open_url", {url: u}).catch(() => window.open(u, "_blank")); };
+  $("btn-gh-code-copy").onclick = () => { copy($("gh-code-txt").textContent); toast("Code copied."); };
+  $("btn-gh-code-cancel").onclick = () => inv("github_signin_cancel").catch(() => {});
+  $("btn-gh-renew").onclick = ghRenew;
+  confirmClick($("btn-gh-signout"), "Click again to sign out", ghSignout);
 }

@@ -317,3 +317,6 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 .pschecks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px 12px;margin-top:4px}
 .pschecks label{font-size:13px;color:var(--txt)}
 #ps-keys h3{font-size:14px;margin:12px 0 6px}
+/* The sign-in code, to read off and type on GitHub's page. */
+.gh-code{font-size:22px;letter-spacing:3px;font-weight:600}
+#gh-out:empty{display:none}
