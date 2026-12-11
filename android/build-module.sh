@@ -34,10 +34,14 @@ if [ -n "${KMI_DIR:-}" ]; then
   [ "$n" -gt 0 ] || { echo "no kernel modules in $KMI_DIR"; exit 1; }
 fi
 
-# The WebUI: the desktop app's page, plus the bridge to the module's program and
-# the system-bar insets the manager provides.
+# The WebUI: the desktop app's page (every file of it, so a script added to the page
+# is never left out), plus the bridge to the module's program and the system-bar
+# insets the manager provides.
 mkdir -p "$STAGE/webroot"
-cp "$ROOT"/src/index.html "$ROOT"/src/app.js "$ROOT"/src/manual.js "$ROOT"/src/app.css "$ROOT"/src/bridge-ksu.js "$STAGE/webroot/"
+cp -R "$ROOT/src/." "$STAGE/webroot/"
+for s in $(grep -o '<script src="[^"]*"' "$STAGE/webroot/index.html" | cut -d'"' -f2); do
+  [ -f "$STAGE/webroot/$s" ] || { echo "the page's $s is missing"; exit 1; }
+done
 cp "$HERE/module/webui.css" "$STAGE/webroot/"
 # VastDeck's own icon: the page's icon, and (module.prop's webuiIcon) the icon of a
 # WebUI shortcut on the home screen.

@@ -57,6 +57,11 @@ unzip -l "$T/m.zip" 2>/dev/null | grep -q " hot.sh$"; ok $? "the zip carries hot
 unzip -p "$T/m.zip" module.prop | grep -qx "webuiIcon=webroot/icon.png"; ok $? "module.prop names the WebUI shortcut icon"
 unzip -p "$T/m.zip" webroot/icon.png | head -c 8 | od -An -c | grep -q "P   N   G"; ok $? "and the icon is in the zip, as a PNG"
 unzip -p "$T/m.zip" webroot/index.html | grep -q 'rel="icon" type="image/png" href="icon.png"'; ok $? "the page uses it too"
+missing=""
+for s in $(unzip -p "$T/m.zip" webroot/index.html | grep -o '<script src="[^"]*"' | cut -d'"' -f2); do
+  unzip -l "$T/m.zip" "webroot/$s" >/dev/null 2>&1 || missing="$missing $s"
+done
+[ -z "$missing" ]; ok $? "every script the page loads is in the zip${missing:+ (missing:$missing)}"
 rm -rf "$T"
 
 echo "6. the kernel check at install"
