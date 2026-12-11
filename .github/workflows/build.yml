@@ -37,9 +37,9 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+# Newer commits cancel an older build of the same branch, set on each build job (not
+# the whole run) so that a docs-only push, whose build jobs are skipped, leaves a
+# build that is still running alone.
 
 jobs:
   meta:
@@ -140,6 +140,9 @@ jobs:
   build-windows:
     needs: [meta]
     if: needs.meta.outputs.skip != 'true'
+    concurrency:
+      group: build-windows-${{ github.ref }}-${{ matrix.edition }}-${{ matrix.arch }}
+      cancel-in-progress: ${{ github.ref_type != 'tag' }}
     strategy:
       fail-fast: false
       matrix:
@@ -245,6 +248,9 @@ jobs:
   build-macos:
     needs: [meta]
     if: needs.meta.outputs.skip != 'true' && (needs.meta.outputs.macos == 'arm64' || needs.meta.outputs.macos == 'universal')
+    concurrency:
+      group: build-macos-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref_type != 'tag' }}
     runs-on: macos-latest
     continue-on-error: true
     env:
@@ -331,6 +337,9 @@ jobs:
   build-android:
     needs: [meta]
     if: needs.meta.outputs.skip != 'true'
+    concurrency:
+      group: build-android-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref_type != 'tag' }}
     runs-on: ubuntu-latest
     env:
       VASTDECK_BUILD_TAG: ${{ needs.meta.outputs.tag }}
