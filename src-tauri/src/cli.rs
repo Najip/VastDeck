@@ -30,7 +30,7 @@
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
 use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_candidates, url_ok_to_open};
 use crate::basics::{local_http_ready, presets_save, settings_set_key, settings_status, webui_call};
-use crate::{api_key, backup, build_label, cloudflare, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
+use crate::{api_key, backup, build_label, cloud, cloudflare, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -282,6 +282,21 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "backup_list" => to_json(block_on(backup::backup_list(h()))),
         "backup_read" => to_json(block_on(backup::backup_read(h(), a["path"].as_str().map(str::to_string), a["text"].as_str().map(str::to_string)))),
         "backup_restore" => to_json(block_on(backup::backup_restore(h(), arg_str(a, "text")?, a["passphrase"].as_str().unwrap_or("").to_string()))),
+        "cloud_status" => to_json(block_on(cloud::cloud_status(h()))),
+        "gdrive_connect" => to_json(block_on(cloud::gdrive_connect(
+            h(),
+            a["clientId"].as_str().unwrap_or("").to_string(),
+            a["clientSecret"].as_str().unwrap_or("").to_string(),
+        ))),
+        "gdrive_disconnect" => to_json(block_on(cloud::gdrive_disconnect(h()))),
+        "cloud_peek" => to_json(block_on(cloud::cloud_peek(h()))),
+        "cloud_push" => to_json(block_on(cloud::cloud_push(
+            h(),
+            a["settings"].clone(),
+            a["base"].as_str().unwrap_or("").to_string(),
+            a["force"].as_bool().unwrap_or(false),
+        ))),
+        "cloud_pull" => to_json(block_on(cloud::cloud_pull(h()))),
         "vast_user" => to_json(block_on(vast::vast_user(h()))),
         "vast_instances" => to_json(block_on(vast::vast_instances(h()))),
         "vast_instance" => to_json(block_on(vast::vast_instance(h(), arg_u64(a, "id")?))),

@@ -516,8 +516,51 @@ try:
     ok(r["keysLeft"] is True and r["restored"] == ["settings"], "a backup from Windows x64 restores here; without the passphrase only its settings")
     del ENV["VASTDECK_DOWNLOADS"]
 
+    print("7. presets, the chat on this device, cloud sync")
+    ENV["VASTDECK_DOWNLOADS"] = DL
+
+    class Echo(http.server.BaseHTTPRequestHandler):
+        """Open WebUI's API as far as webui_call can tell: it echoes the request."""
+        def answer(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.dumps({"method": self.command, "path": self.path, "auth": self.headers.get("Authorization"),
+                               "body": json.loads(self.rfile.read(n) or b"null")}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_GET = do_POST = answer
+
+        def log_message(self, *a):
+            pass
+    echo = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Echo)
+    threading.Thread(target=echo.serve_forever, daemon=True).start()
+    SERVERS_HTTP.append(echo)
+    eport = echo.server_address[1]
+    r = call("webui_call", {"port": eport, "method": "POST", "path": "/api/v1/auths/signin", "token": "tok-1", "body": {"email": "me@example.com"}})["ok"]
+    ok(r["status"] == 200 and r["body"] == {"method": "POST", "path": "/api/v1/auths/signin", "auth": "Bearer tok-1", "body": {"email": "me@example.com"}},
+       "webui_call: method, path, sign-in and body reach the chat: " + json.dumps(r))
+    r = call("webui_call", {"port": eport, "method": "GET", "path": "/api/models", "token": None, "body": None})["ok"]
+    ok(r["body"]["auth"] is None and r["body"]["body"] is None, "no token and no body when none are given")
+    ok("not an address of the chat's API" in call("webui_call", {"port": eport, "method": "GET", "path": "/admin"}).get("err", ""), "only the chat's API is reached")
+    ok("Nothing answered on port" in call("webui_call", {"port": free_port(), "method": "GET", "path": "/api/config"}).get("err", ""), "nothing on the port: said")
+    log_text = "\n".join(call("log_since", {"from": 0})["ok"]["lines"])
+    ok("tok-1" not in log_text and "me@example.com" not in log_text, "the token and the body are not logged")
+    pr = call("presets_save", {"text": json.dumps({"format": "vastdeck-presets", "version": 1, "presets": {"own": {"prompt": [{"id": "u1", "name": "Mine", "text": "Be brief."}]}}})})["ok"]
+    ok(os.path.dirname(pr) == DL and os.path.basename(pr).startswith("VastDeck-presets-") and json.load(open(pr))["presets"]["own"]["prompt"][0]["text"] == "Be brief.",
+       "presets saved in Download: " + os.path.basename(pr))
+    ok("key or token" in call("presets_save", {"text": json.dumps({"format": "vastdeck-presets", "presets": {"x": "ghp_abc"}})}).get("err", ""), "presets with a key are refused")
+    ok("not VastDeck presets" in call("presets_save", {"text": "{}"}).get("err", ""), "other text is refused")
+    st = call("cloud_status")["ok"]
+    ok(st["provider"] == "gdrive" and st["connected"] is False and st["hasClient"] is False, "cloud sync: not connected yet")
+    ok("not a Google client ID" in call("gdrive_connect", {"clientId": "nope", "clientSecret": "x"}).get("err", ""), "a wrong client ID is refused")
+    ok("Paste the client ID" in call("gdrive_connect", {"clientId": "", "clientSecret": ""}).get("err", ""), "connecting with no client asks for one")
+    ok(call("cloud_peek").get("err") == "Google Drive is not connected.", "nothing to sync before connecting")
+    del ENV["VASTDECK_DOWNLOADS"]
+
     if os.environ.get("VD_CLI_GATE"):
-        print("7. release build on an unsupported kernel")
+        print("8. release build on an unsupported kernel")
         r = call("app_info", cli=os.environ["VD_CLI_GATE"])
         ok(r["ok"]["supported"] is False and r["ok"]["unsupported"] == "VastDeck does not support this device.", "app_info says so: " + json.dumps(r["ok"]))
         ok(call("vast_user", cli=os.environ["VD_CLI_GATE"]).get("err") == "VastDeck does not support this device.", "and every step is refused")

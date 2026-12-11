@@ -13,6 +13,7 @@ compile_error!("Build VastDeck with the \"desktop\" or the \"cli\" feature.");
 mod backup;
 #[cfg(feature = "cli")]
 pub mod cli;
+mod cloud;
 mod cloudflare;
 #[cfg(feature = "desktop")]
 mod cloudflared;
