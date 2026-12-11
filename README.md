@@ -18,7 +18,7 @@ drives are credited in [CREDITS.md](CREDITS.md).
    **Other GPU** shows every GPU type Vast offers as a tree, the way Vast's own search
    does: tick one or more types, or whole groups such as RTX 4000 Series. **Fastest for
    AI** shows the same types as one list, measured by Vast on the offers up right now:
-   **My model** ranks them by how fast your chosen model would answer on each, among
+   **Best fit** ranks them by how fast your chosen model would answer on each, among
    the cards where it and your Context fit fully in GPU memory; or rank by chat speed,
    DLPerf or speed per dollar.
 3. VastDeck checks for OpenSSH (on Windows it can install it for you) and creates its

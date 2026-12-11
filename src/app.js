@@ -645,7 +645,7 @@ function renderGpuTree(){
 // offers up right now (vast_gpu_speeds), taken again after ten minutes. Types
 // nobody offers now cannot be rented and go last.
 const RANK_BY = [
-  {key:"model", name:"My model", val: () => 0},
+  {key:"model", name:"Best fit", val: () => 0},
   {key:"chat", name:"Chat speed", val: s => s.mem_bw,
    hint:"Chat speed: how fast the card's memory is. A chat model reads all of it for every word it writes, so this sets how fast answers come."},
   {key:"dlperf", name:"DLPerf", val: s => s.dlperf,
@@ -653,7 +653,7 @@ const RANK_BY = [
   {key:"value", name:"Speed per $", val: s => s.mem_bw && s.dph ? s.mem_bw / s.dph : 0,
    hint:"Speed per $: chat speed for each dollar per hour, at the cheapest price seen right now."}
 ];
-// My model: rough estimates for the chosen model on each GPU type.
+// Best fit: rough estimates for the chosen model on each GPU type.
 // Size: the model's file plus the context, which Ollama keeps in 8-bit on cards of
 // 40 GB or more and in 4-bit on smaller ones (as VastDeck sets it), plus about
 // 1.2 GB per card for the rest. A model that does not fit spills over to the CPU
