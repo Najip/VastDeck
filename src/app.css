@@ -290,3 +290,11 @@ details.odet>summary{cursor:pointer;color:var(--accent);font-size:11.5px;list-st
 /* An instance's log, read through Vast without SSH. */
 .logbox{max-height:260px;overflow:auto;background:#070a10;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:8px 0 0;
   font:11.5px/1.45 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:#cdd6e6;white-space:pre-wrap;word-break:break-word}
+/* The reservation calculator: four small fields, then what they come to. */
+.calc-in{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:6px}
+@media (max-width:560px){.calc-in{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.calc-f label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
+.calc-f .rbox input,.calc-f .rbox select{width:100%;min-width:0}
+.calc-f select{padding:4px 7px;font-size:12px}
+.calc-out{margin-top:8px}
+details.sub.calc{margin-top:8px;border-top:1px dashed var(--border)}

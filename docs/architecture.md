@@ -79,6 +79,10 @@ disk, upload speed, costs and the parts of the price) for each offer's Details.
   deposit is read with `GET /instances/balance/{id}/` (`vast_deposit`: refundable now,
   discount so far, term), at most once a minute; one found there marks the instance as
   reserved. A reserved instance is left out of the credit runway.
+- *Calculator* (`rsvCalc`, in Options with Rental on Reserved and in card 5's Reserve
+  fold): price on demand × (1 − discount for the term) × 730 h a month; how long the
+  deposit lasts counts running hours only (Vast does not document a deposit's use while
+  the instance is stopped).
 - *Fixing in place*: `vast_restart` asks Vast to reboot the container
   (`/instances/reboot/{id}/`) or recycle it from a freshly pulled image
   (`/instances/recycle/{id}/`); both keep the machine and the GPU's priority, then

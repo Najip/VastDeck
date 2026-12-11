@@ -2146,6 +2146,40 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AG. the reservation calculator: hours, the term and the discount, before renting and for the followed instance');
+  {
+    const kv = async sel => (await t.page.locator(sel + ' .calc-out').innerText()).replace(/\t/g, ' ').split('\n').filter(Boolean).join(' | ');
+    const setv = async (sel, v) => { await t.page.fill(sel, String(v)); await t.page.dispatchEvent(sel, 'input'); };
+    let t = await open(browser, {});
+    ok(await t.page.locator('#calc-opt').isHidden(), 'on demand: no calculator');
+    await t.page.selectOption('#o-rent', 'reserved');
+    ok(await t.page.locator('#calc-opt').isVisible() && !(await t.page.locator('#calc-opt').evaluate(d => d.open)), 'Reserved: a folded "Work out a reservation"');
+    await t.page.click('#calc-opt > summary');
+    const f = '#calc-opt-body input';
+    ok(Number(await t.page.locator(f).nth(0).inputValue()) > 0 && await t.page.locator(f).nth(1).inputValue() === '40' && await t.page.locator(f).nth(2).inputValue() === '24' &&
+       await t.page.locator('#calc-opt-body select').inputValue() === '1', 'starts from the GPU\'s price now, 40%, the term chosen, 24 h a day');
+    await setv(f + ' >> nth=0', 0.5); await t.page.selectOption('#calc-opt-body select', '6');
+    ok(await kv('#calc-opt-body') === 'Reserved | $0.300/hr, 40% off | Prepay | $1314.00 for 4380 running hours | Lasts | about 6 months, kept running | On demand | $2190.00 for the same hours: reserving saves $876.00',
+       'kept running for 6 months: ' + await kv('#calc-opt-body'));
+    await setv(f + ' >> nth=2', 8);
+    ok(/Lasts \| about 548 days at 8 h a day/.test(await kv('#calc-opt-body')), 'off 16 h a day: the deposit lasts longer: ' + await kv('#calc-opt-body'));
+    await t.page.selectOption('#o-term', '3');
+    ok(await t.page.locator('#calc-opt-body select').inputValue() === '6' && await t.page.locator(f).nth(0).inputValue() === '0.5', 'what was typed stays when the options change');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+    // Card 5: from the followed instance's price and its host's discount.
+    const inst = {id: 95, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]], discount_max: 0.3};
+    t = await open(browser, { instances: [inst] },
+      {'vd.conn': {id: 95, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", sshOk: "ssh4.vast.ai:12345", dph: 0.6, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForFunction(() => !document.getElementById('rsv').hidden, null, {timeout: 5000});
+    await t.page.click('#rsv > summary'); await t.page.selectOption('#sel-rsv', '3'); await t.page.click('#calc-rsv-w > summary');
+    await t.page.waitForTimeout(200);
+    ok(await kv('#calc-rsv') === 'Reserved | $0.465/hr, 22.5% off | Prepay | $1018.35 for 2190 running hours | Lasts | about 3 months, kept running | On demand | $1314.00 for the same hours: reserving saves $295.65',
+       'from #95: $0.600/hr, up to 30% off: ' + await kv('#calc-rsv'));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('AA. how the window is drawn: the way in use, the choice, and the fallback');
   {
     // Windows, Lite: Automatic is DirectX, else the CPU.

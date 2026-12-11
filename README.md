@@ -46,7 +46,11 @@ more to a reserved one: choose 1, 3 or 6 months, and the button names the amount
 a first reservation, less VastDeck's estimate of the host's discount; Vast works out
 the real one and VastDeck shows its figures). The **Reserved** line shows what would
 come back if it were destroyed now, the discount so far and the term, as Vast reports
-them. **Fix it without renting again** reads the instance's log without SSH, restarts
+them. **Work it out** (under Reserve, and in Options when Rental is Reserved) is a
+calculator: from the price on demand, the host's discount, the term and the hours a day
+it runs, it gives the reserved price, the deposit, how long it lasts and what the same
+hours cost on demand. While an instance is off its GPU is free for others to rent and
+its disk is still billed. **Fix it without renting again** reads the instance's log without SSH, restarts
 it, or starts it fresh from its image (downloaded models are then gone); both keep the
 machine and its GPU, so the reservation stays, and VastDeck reconnects by itself.
 

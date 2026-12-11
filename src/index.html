@@ -67,6 +67,11 @@
           <div id="o-term-w" hidden><label for="o-term">Reserve for</label><select id="o-term"></select></div>
         </div>
         <p class="hint" id="txt-rent" hidden></p>
+        <!-- With Rental on Reserved: what a reservation costs, and how long it lasts. -->
+        <details class="more" id="calc-opt" hidden>
+          <summary>Work out a reservation</summary>
+          <div id="calc-opt-body"></div>
+        </details>
         <div class="ranges" id="o-ranges"></div>
         <label class="chk"><input type="checkbox" id="o-dc" /> Secure Cloud only (datacenter hosts)</label>
         <details class="more" id="o-more">
@@ -285,6 +290,7 @@
             <summary>Reserve: prepay for a discount <span class="moren" id="rsv-n"></span></summary>
             <div class="rsv-row"><select id="sel-rsv" aria-label="How long to prepay for"></select><span class="grow" id="txt-rsv"></span>
               <button class="btn sm" id="btn-rsv">Prepay</button></div>
+            <details class="sub calc" id="calc-rsv-w"><summary>Work it out</summary><div id="calc-rsv"></div></details>
             <p class="hint">The prepaid credit stays with this instance and pays its hours at the host's discount. Destroying it early takes the discount back, plus a fee; stopping it frees its GPU for others. Prepay a whole term at once: a little added near the end can lower the discount.</p>
           </details>
           <!-- Fixing the followed instance on its machine, so a reservation is kept. -->

@@ -141,7 +141,58 @@ const RENT_TEXT = {
        "The prepaid credit stays with that instance: destroying it early takes back the discount plus a 5% fee, and stopping it frees its GPU for others. Only machines that give a discount and stay listed that long are shown."};
 const rentalWant = () => opt.rent === "bid" ? " Interruptible, bidding " + (opt.bid ? opt.bid + "% over the lowest bid" : "the lowest bid that wins") + "."
   : opt.rent === "reserved" ? " Reserved for " + monthsText(opt.term) + "." : "";
+// A calculator for a reservation: from the price on demand, the host's largest
+// discount, the term and the hours a day it runs, the reserved price, the deposit, how
+// long it lasts and what the same hours cost on demand. The discount for a term is
+// VastDeck's estimate (half the largest for 1 month, three quarters for 3, all for 6).
+// While off, an instance's GPU is free for others and its disk is still billed. How
+// long the deposit lasts counts running hours only; Vast does not document how a
+// deposit is used while the instance is off.
+// `pre()` gives the starting values; a field the person typed in keeps its value
+// until `reset` (another instance).
+function rsvCalc(box, pre){
+  const ins = el("div", "calc-in"), out = el("div", "okv calc-out"), typed = new Set();
+  const field = (label, unit, make) => {
+    const w = el("div", "calc-f"), b = el("span", "rbox"), i = make();
+    w.appendChild(el("label", null, label)); b.appendChild(i); if(unit) b.appendChild(el("i", null, unit));
+    w.appendChild(b); ins.appendChild(w);
+    i.addEventListener("input", () => { typed.add(i); calc(); }); i.addEventListener("change", () => { typed.add(i); calc(); });
+    return i;
+  };
+  const num = (min, max) => () => { const i = document.createElement("input"); i.type = "number"; i.min = String(min); i.max = String(max); i.step = "any"; return i; };
+  const price = field("On demand", "$/hr", num(0, 1000)), disc = field("Host's discount up to", "%", num(0, 90));
+  const term = field("Prepay for", "", () => { const t = document.createElement("select"); TERMS.forEach(n => { const o = el("option", null, monthsText(n)); o.value = String(n); t.appendChild(o); }); return t; });
+  const hours = field("Running a day", "h", num(1, 24));
+  box.appendChild(ins); box.appendChild(out);
+  box.appendChild(el("p", "hint", "While it is off, its GPU is free for others to rent, so it may not start again at once, and its disk is still billed. " +
+    "Lasts counts running hours only: Vast does not say how a deposit is used while the instance is off."));
+  function calc(){
+    const p = Math.max(0, Number(price.value) || 0), d = Math.min(90, Math.max(0, Number(disc.value) || 0)) / 100;
+    const m = parseInt(term.value, 10) || 1, h = Math.min(24, Math.max(1, Number(hours.value) || 24));
+    const off = d * ({1: 0.5, 3: 0.75, 6: 1})[m], r = p * (1 - off), hrs = Math.round(730 * m), pay = r * hrs, od = p * hrs, days = hrs / h;
+    out.innerHTML = "";
+    const line = (k, v) => { out.appendChild(el("span", "k", k)); out.appendChild(el("span", null, v)); };
+    if(!(p > 0)){ line("Reserved", "type the price on demand"); return; }
+    line("Reserved", "$" + r.toFixed(3) + "/hr" + (off > 0 ? ", " + Math.round(off * 1000) / 10 + "% off" : ", no discount"));
+    line("Prepay", "$" + pay.toFixed(2) + " for " + hrs + " running hours");
+    line("Lasts", h >= 24 ? "about " + monthsText(m) + ", kept running" : "about " + Math.round(days) + " days at " + fmtNum(h) + " h a day");
+    line("On demand", "$" + od.toFixed(2) + " for the same hours" + (od - pay >= 0.005 ? ": reserving saves $" + (od - pay).toFixed(2) : ""));
+  }
+  return {
+    // Fills the fields the person has not typed in; `reset` forgets what was typed.
+    fill(reset){
+      if(reset) typed.clear();
+      const v = pre() || {};
+      if(!typed.has(price) && v.price != null) price.value = v.price > 0 ? String(Math.round(v.price * 1000) / 1000) : "";
+      if(!typed.has(disc) && v.disc != null) disc.value = String(Math.round(v.disc * 10) / 10);
+      if(!typed.has(term) && v.term) term.value = String(v.term);
+      if(!typed.has(hours)) hours.value = String(v.hours || 24);
+      calc();
+    }
+  };
+}
 // Instances VastDeck reserved (prepaid), by id: what was paid and what Vast gave for it.
+let calcOpt = {fill(){}}, calcRsv = {fill(){}}, calcRsvFor = null;
 const reservedAll = () => { const m = store.get("vd.reserved", {}); return m && typeof m === "object" ? m : {}; };
 const reservedOf = id => id ? reservedAll()[id] || null : null;
 function reservedSet(id, r){ const m = reservedAll(); if(r) m[id] = Object.assign({at: Math.floor(Date.now() / 1000)}, r); else delete m[id]; store.set("vd.reserved", m); }
@@ -363,6 +414,8 @@ function render(){
   $("o-rent").value = opt.rent; $("o-bid").value = String(opt.bid); $("o-term").value = String(opt.term);
   $("o-bid-w").hidden = opt.rent !== "bid"; $("o-term-w").hidden = opt.rent !== "reserved";
   $("txt-rent").hidden = opt.rent === "ondemand";
+  $("calc-opt").hidden = opt.rent !== "reserved";
+  if(opt.rent === "reserved") calcOpt.fill();
   $("txt-rent").textContent = opt.rent === "bid" ? RENT_TEXT.bid : opt.rent === "reserved" ? RENT_TEXT.reserved(opt.term) : "";
 
   // Summary line and the "does it fit" warning.
@@ -1811,6 +1864,8 @@ function renderReserve(){
   $("btn-rsv").disabled = !can;
   $("btn-rsv").textContent = on ? "Prepay more" : "Reserve";
   $("txt-rsv").textContent = conn.bid ? "An interruptible instance cannot be reserved." : a >= 1 ? "about $" + a.toFixed(2) + (on ? " more" : "") : "Refresh to read its price.";
+  // The calculator starts from the followed instance and the term chosen (afresh for another instance).
+  if(conn.id){ calcRsv.fill(calcRsvFor !== conn.id); calcRsvFor = conn.id; }
 }
 async function reserveFollowed(){
   const id = conn.id, m = parseInt($("sel-rsv").value, 10) || 1, amount = reserveAmount(m);
@@ -2700,6 +2755,10 @@ function wire(){
   $("in-cmd").addEventListener("input", () => { tookSecret($("in-cmd"), "txt-cmd"); });
   wireHelp(); wireQuit(); wireWeb();
   $("sel-draw").onchange = drawingSet;
+  // The reservation calculators: before renting (Options, from the GPU chosen and the
+  // term) and for the followed instance (its price and its host's discount).
+  calcOpt = rsvCalc($("calc-opt-body"), () => { const c = gpuCostFrom(curGpu()); return {price: isFinite(c) ? c * plan.n : 0, disc: 40, term: opt.term}; });
+  calcRsv = rsvCalc($("calc-rsv"), () => ({price: Number(conn.dph) || 0, disc: conn.discountMax > 0 ? conn.discountMax * 100 : 40, term: parseInt($("sel-rsv").value, 10) || 1}));
   TERMS.forEach(n => { const o = el("option", null, monthsText(n)); o.value = String(n); $("sel-rsv").appendChild(o); });
   $("sel-rsv").onchange = renderReserve;
   confirmClick($("btn-rsv"), () => "Click again: prepays $" + reserveAmount(parseInt($("sel-rsv").value, 10) || 1).toFixed(2), () => guarded("Reserve", reserveFollowed));
