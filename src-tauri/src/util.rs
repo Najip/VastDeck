@@ -222,7 +222,7 @@ pub fn instance_summary(v: &Value) -> Value {
 
 /// The few fields of a rental offer that the offer list shows.
 pub fn offer_summary(v: &Value) -> Value {
-    json!({
+    let mut summary = json!({
         "id": num(&v["id"]),
         "gpu_name": text(&v["gpu_name"]),
         "num_gpus": num(&v["num_gpus"]),
@@ -250,7 +250,48 @@ pub fn offer_summary(v: &Value) -> Value {
         // and how many days the machine can still be rented.
         "discount_max": v["credit_discount_max"].as_f64(),
         "max_days": v["duration"].as_f64().map(|s| round1(s / 86400.0)),
-    })
+    });
+    // The rest of what Vast's own offer card shows, for the offer's details.
+    let card = json!({
+        "host_id": num(&v["host_id"]),
+        "machine_id": num(&v["machine_id"]),
+        "total_flops": v["total_flops"].as_f64().map(round1),
+        "flops_per_dph": v["flops_per_dphtotal"].as_f64().map(round1),
+        "compute_cap": v["compute_cap"].as_f64().map(|c| c / 100.0),
+        "driver": short(&v["driver_version"]),
+        "pci_gen": v["pci_gen"].as_f64(),
+        "gpu_lanes": num(&v["gpu_lanes"]),
+        "pcie_bw": v["pcie_bw"].as_f64().map(round1),
+        "nvlink_bw": v["bw_nvlink"].as_f64().map(round1),
+        "mobo": short(&v["mobo_name"]),
+        "cpu_name": short(&v["cpu_name"]),
+        "cpu_cores_all": num(&v["cpu_cores"]),
+        "cpu_ghz": v["cpu_ghz"].as_f64().map(round1),
+        "cpu_arch": short(&v["cpu_arch"]),
+        "avx": v["has_avx"].as_bool().or(v["has_avx"].as_i64().map(|x| x != 0)),
+        "disk_name": short(&v["disk_name"]),
+        "disk_bw": v["disk_bw"].as_f64().map(|x| x.round()),
+        "inet_up": v["inet_up"].as_f64(),
+        "up_cost": v["inet_up_cost"].as_f64(),
+        "storage_cost": v["storage_cost"].as_f64(),
+        // The hourly price in parts: the GPUs, and the disk asked for.
+        "dph_base": v["dph_base"].as_f64(),
+        "storage_dph": v["storage_total_cost"].as_f64(),
+        "static_ip": v["static_ip"].as_bool(),
+        // Share of the machine's GPUs in this offer (1: the whole machine).
+        "gpu_frac": v["gpu_frac"].as_f64(),
+        "min_bid": v["min_bid"].as_f64(),
+    });
+    if let (Some(o), Value::Object(c)) = (summary.as_object_mut(), card) {
+        o.extend(c);
+    }
+    summary
+}
+
+/// A short text from an offer field: at most 60 characters, or null when empty.
+fn short(v: &Value) -> Value {
+    let t: String = text(v).trim().chars().take(60).collect();
+    if t.is_empty() { Value::Null } else { json!(t) }
 }
 
 /// The memory of one card and the lowest price of each GPU type among offers (in
@@ -977,7 +1018,7 @@ fn round1(x: f64) -> f64 {
 /// unit). 0 or nothing means "any". Units as Vast's search takes them, checked
 /// against live offers: duration in seconds, RAM in MB (1000 per GB, as Vast's own
 /// tool counts, so a "24 GB" card of 24564 MB still counts), costs in $ per GB.
-const MORE_FILTERS: [(&str, &str, &str, &str, f64, f64, f64); 18] = [
+const MORE_FILTERS: [(&str, &str, &str, &str, f64, f64, f64); 21] = [
     ("minDays", "Rental time", "duration", "gte", 0.0, 3650.0, 86400.0),
     ("minCuda", "CUDA version", "cuda_max_good", "gte", 0.0, 99.0, 1.0),
     ("maxDownCost", "Download cost", "inet_down_cost", "lte", 0.0, 10000.0, 0.001),
@@ -996,6 +1037,9 @@ const MORE_FILTERS: [(&str, &str, &str, &str, f64, f64, f64); 18] = [
     ("minCpuGhz", "CPU clock", "cpu_ghz", "gte", 0.0, 10.0, 1.0),
     ("minDiskBw", "Disk speed", "disk_bw", "gte", 0.0, 1000000.0, 1.0),
     ("minUp", "Upload speed", "inet_up", "gte", 0.0, 100000.0, 1.0),
+    ("minComputeCap", "Compute capability", "compute_cap", "gte", 0.0, 20.0, 100.0),
+    ("minPciGen", "PCIe generation", "pci_gen", "gte", 0.0, 9.0, 1.0),
+    ("maxStorageCost", "Storage cost", "storage_cost", "lte", 0.0, 100.0, 1.0),
 ];
 
 /// A driver version as Vast's search compares it: 570.86.05 is 570086005. A major
@@ -1012,9 +1056,11 @@ pub fn driver_number(v: &str) -> Option<u64> {
 /// Builds the body of a Vast offer search from the choices made in the window.
 /// Expected fields (all but `gpuNames` optional): gpuNames, numGpus, disk (GB),
 /// maxDph ($/hr), minDown (Mbps), minReliability (percent), countries (two-letter
-/// codes), datacenter, direct, sort ("price", "down", "reliability", "dlperf" or
-/// "value"), and the "More filters": unverified, staticIp, minDriver ("570" or
-/// "570.86.05"), minUbuntu ("22.04"), minPorts and those in MORE_FILTERS.
+/// codes), datacenter, direct, sort ("price", "down", "up", "reliability", "dlperf",
+/// "value", "flops", "flopsValue" or "duration"), rent, bid and term (rental_price),
+/// and the "More filters": unverified, staticIp, wholeMachine, noDisplay, avx, cpuArch
+/// ("amd64" or "arm64"), minDriver ("570" or "570.86.05"), minUbuntu ("22.04"),
+/// minPorts and those in MORE_FILTERS.
 /// Everything is checked here, so nothing typed into a field reaches Vast unchecked.
 pub fn offer_query(f: &Value) -> Result<Value, String> {
     let names: Vec<String> = f["gpuNames"]
@@ -1082,6 +1128,23 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
     if f["staticIp"].as_bool().unwrap_or(false) {
         q["static_ip"] = json!({ "eq": true });
     }
+    // All of the machine's GPUs, so nobody else rents part of it.
+    if f["wholeMachine"].as_bool().unwrap_or(false) {
+        q["gpu_frac"] = json!({ "gte": 1.0 });
+    }
+    // No screen attached, which would take some of the GPU's memory.
+    if f["noDisplay"].as_bool().unwrap_or(false) {
+        q["gpu_display_active"] = json!({ "eq": false });
+    }
+    if f["avx"].as_bool().unwrap_or(false) {
+        q["has_avx"] = json!({ "eq": true });
+    }
+    if let Some(a) = f["cpuArch"].as_str().filter(|a| !a.is_empty()) {
+        if a != "amd64" && a != "arm64" {
+            return Err("The CPU architecture is amd64 or arm64.".into());
+        }
+        q["cpu_arch"] = json!({ "eq": a });
+    }
     for (key, label, field, op, lo, hi, factor) in MORE_FILTERS {
         let v = &f[key];
         if v.is_null() {
@@ -1125,6 +1188,10 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
     }
     q["order"] = match f["sort"].as_str().unwrap_or("price") {
         "down" => json!([["inet_down", "desc"], ["dph_total", "asc"]]),
+        "up" => json!([["inet_up", "desc"], ["dph_total", "asc"]]),
+        "flops" => json!([["total_flops", "desc"], ["dph_total", "asc"]]),
+        "flopsValue" => json!([["flops_per_dphtotal", "desc"], ["dph_total", "asc"]]),
+        "duration" => json!([["duration", "desc"], ["dph_total", "asc"]]),
         "reliability" => json!([["reliability", "desc"], ["dph_total", "asc"]]),
         "dlperf" => json!([["dlperf", "desc"], ["dph_total", "asc"]]),
         "value" => json!([["dlperf_per_dphtotal", "desc"], ["dph_total", "asc"]]),
@@ -1214,6 +1281,10 @@ pub fn rank_offers(mut offers: Vec<Value>, sort: &str, limit: usize) -> Vec<Valu
     offers.sort_by(|a, b| {
         let first = match sort {
             "down" => field(b, "inet_down").total_cmp(&field(a, "inet_down")),
+            "up" => field(b, "inet_up").total_cmp(&field(a, "inet_up")),
+            "flops" => field(b, "total_flops").total_cmp(&field(a, "total_flops")),
+            "flopsValue" => field(b, "flops_per_dph").total_cmp(&field(a, "flops_per_dph")),
+            "duration" => field(b, "max_days").total_cmp(&field(a, "max_days")),
             "reliability" => field(b, "reliability").total_cmp(&field(a, "reliability")),
             "dlperf" => field(b, "dlperf").total_cmp(&field(a, "dlperf")),
             "value" => field(b, "dlperf_per_dph").total_cmp(&field(a, "dlperf_per_dph")),
@@ -1534,6 +1605,48 @@ mod tests {
         assert_eq!(q["datacenter"], json!({ "eq": true }));
         assert!(q.get("direct_port_count").is_none());
         assert_eq!(q["order"][0], json!(["inet_down", "desc"]));
+    }
+
+    #[test]
+    fn the_console_filters_and_orders() {
+        let q = offer_query(&json!({
+            "gpuNames": ["RTX 5090"], "disk": 50, "wholeMachine": true, "noDisplay": true, "avx": true, "cpuArch": "arm64",
+            "minComputeCap": 8.9, "minPciGen": 4, "maxStorageCost": 0.2, "sort": "flops"
+        }))
+        .unwrap();
+        assert_eq!(q["gpu_frac"], json!({ "gte": 1.0 }));
+        assert_eq!(q["gpu_display_active"], json!({ "eq": false }));
+        assert_eq!(q["has_avx"], json!({ "eq": true }));
+        assert_eq!(q["cpu_arch"], json!({ "eq": "arm64" }));
+        assert!((q["compute_cap"]["gte"].as_f64().unwrap() - 890.0).abs() < 1e-6);
+        assert_eq!(q["pci_gen"], json!({ "gte": 4.0 }));
+        assert_eq!(q["storage_cost"], json!({ "lte": 0.2 }));
+        assert_eq!(q["order"][0], json!(["total_flops", "desc"]));
+        assert_eq!(offer_query(&json!({ "gpuNames": ["RTX 5090"], "cpuArch": "sparc" })).unwrap_err(), "The CPU architecture is amd64 or arm64.");
+        assert_eq!(offer_query(&json!({ "gpuNames": ["RTX 5090"], "minPciGen": 12 })).unwrap_err(), "PCIe generation must be between 0 and 9.");
+        let o = |id: u64, flops: f64, up: f64, days: f64| json!({ "id": id, "dph_total": 1.0, "total_flops": flops, "inet_up": up, "max_days": days, "flops_per_dph": flops });
+        let ids = |v: Vec<Value>| v.iter().map(|x| x["id"].as_u64().unwrap()).collect::<Vec<_>>();
+        let all = vec![o(1, 80.0, 900.0, 10.0), o(2, 200.0, 100.0, 300.0), o(3, 120.0, 5000.0, 60.0)];
+        assert_eq!(ids(rank_offers(all.clone(), "flops", 12)), vec![2, 3, 1]);
+        assert_eq!(ids(rank_offers(all.clone(), "up", 12)), vec![3, 1, 2]);
+        assert_eq!(ids(rank_offers(all.clone(), "duration", 12)), vec![2, 3, 1]);
+        assert_eq!(ids(rank_offers(all, "flopsValue", 12)), vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn an_offer_carries_what_vasts_card_shows() {
+        let s = offer_summary(&json!({
+            "id": 7, "host_id": 1234, "machine_id": 5678, "total_flops": 104.83, "compute_cap": 1200, "driver_version": "570.86.05",
+            "pci_gen": 5.0, "gpu_lanes": 16, "pcie_bw": 53.21, "mobo_name": "ROMED8-2T", "cpu_name": "AMD EPYC 7543 32-Core Processor",
+            "cpu_cores": 64, "cpu_cores_effective": 16.0, "cpu_ghz": 3.7, "cpu_arch": "amd64", "has_avx": 1, "disk_name": "Samsung SSD 990",
+            "disk_bw": 5821.4, "inet_up": 820.5, "inet_up_cost": 0.003, "storage_cost": 0.15, "dph_base": 0.6, "storage_total_cost": 0.0103,
+            "static_ip": true, "gpu_frac": 0.5, "min_bid": 0.3, "duration": 864000.0
+        }));
+        assert_eq!((s["host_id"].clone(), s["machine_id"].clone(), s["total_flops"].clone()), (json!(1234), json!(5678), json!(104.8)));
+        assert_eq!((s["compute_cap"].clone(), s["driver"].clone(), s["gpu_lanes"].clone()), (json!(12.0), json!("570.86.05"), json!(16)));
+        assert_eq!((s["mobo"].clone(), s["cpu_cores_all"].clone(), s["avx"].clone(), s["disk_bw"].clone()), (json!("ROMED8-2T"), json!(64), json!(true), json!(5821.0)));
+        assert_eq!((s["dph_base"].clone(), s["storage_dph"].clone(), s["max_days"].clone()), (json!(0.6), json!(0.0103), json!(10.0)));
+        assert!(offer_summary(&json!({ "id": 8, "cpu_name": "  " }))["cpu_name"].is_null());
     }
 
     #[test]

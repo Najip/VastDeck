@@ -50,6 +50,12 @@ status, stop, destroy, SSH keys), so no Vast CLI or Python is needed. The API ke
 kept in `settings.json` on the user's computer and is never logged. Renting by hand in
 the Vast console and pasting the SSH line remains available as a fallback.
 
+**Offer search** mirrors Vast's console. `util::offer_query` takes Vast's filters
+(MORE_FILTERS for the numbers, plus the checkboxes and the CPU architecture) and its
+orders; `util::offer_summary` keeps what Vast's offer card shows (host and machine,
+TFLOPS, compute capability, driver, PCIe generation, lanes and bandwidth, board, CPU,
+disk, upload speed, costs and the parts of the price) for each offer's Details.
+
 **Rental types** (Options → Rental), as Vast has them:
 
 - *On-demand*: a fixed price; the search's `type` is `on-demand`.
