@@ -353,6 +353,9 @@ pub(crate) fn note(have: &Value, windows: bool) -> String {
         if p.id == "re-python" {
             let py = if windows { "%USERPROFILE%\\.vastdeck\\re-venv\\Scripts\\python.exe" } else { "~/.vastdeck/re-venv/bin/python" };
             format!("Python reversing libraries (capstone, keystone, unicorn, pwntools, lief, pefile, frida-tools): run scripts with {py}")
+        } else if p.id == "ghidra" {
+            // Ghidra is used without its window: the headless script reads a program and runs scripts that print.
+            "Ghidra: use it without its window, through its support/analyzeHeadless script (locate it with: find / -name analyzeHeadless), which imports a binary, analyzes it and runs Ghidra scripts that print results such as decompiled code".to_string()
         } else {
             format!("{}: {}", p.name, p.about.split(" (").next().unwrap_or(p.about))
         }
@@ -447,6 +450,7 @@ mod tests {
         assert!(n.starts_with("Installed here") && n.contains("Compilers and build tools: git, make") && n.contains("~/.vastdeck/re-venv/bin/python") && !n.contains("Go"));
         assert!(!n.contains('\'') && !n.contains('$'));
         assert!(note(&json!({"re-python": true}), true).contains("Scripts\\python.exe"));
+        assert!(note(&json!({"ghidra": true}), false).contains("support/analyzeHeadless"));
     }
 
     #[test]
