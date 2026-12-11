@@ -244,11 +244,39 @@ pub async fn terminal_install(app: AppHandle) -> Result<Value, String> {
     Ok(json!({ "version": version, "out": last, "status": status(&app) }))
 }
 
+/// Has Termux run a script in the distribution and waits for it. Answers what it printed.
+fn in_distro(app: &AppHandle, script: &str, limit: Duration) -> Result<String, String> {
+    need_termux()?;
+    let distro = distro_of(&saved(app), &distros());
+    if !rootfs(&distro).exists() {
+        return Err("Press Set up first: the Linux distribution is not installed in Termux yet.".into());
+    }
+    allow(app)?;
+    let (p, h, w) = (prefix(), home(), work());
+    put(&w.join("tools-in.sh"), script, 0o700)?;
+    put(&w.join("tools.sh"), &termux_tools(&p.to_string_lossy(), &h.to_string_lossy(), &distro), 0o700)?;
+    let done = w.join("tools.exit");
+    let _ = std::fs::remove_file(&done);
+    ask_termux(app, "tools.sh")?;
+    let t0 = Instant::now();
+    while exit_of(&done).is_none() {
+        if t0.elapsed() > limit {
+            return Err(format!("It took longer than {} minutes. It may still run in Termux: see ~/.vastdeck/tools.log there.", limit.as_secs() / 60));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Ok(std::fs::read_to_string(w.join("tools.log")).unwrap_or_default())
+}
+
 /// Tools for programming and reverse engineering in the distribution (devtools.rs), with
 /// its apt: "list" (from the last check), "check" or "install". Termux does the work.
 pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) -> Result<Value, String> {
     use crate::devtools::{self, Kind};
-    let listed = |app: &AppHandle| json!({ "packs": devtools::list(Kind::Apt, &saved(app)["tools"]["termux"]), "manager": "apt", "place": "termux" });
+    let listed = |app: &AppHandle| {
+        let t = saved(app);
+        json!({ "packs": devtools::list(Kind::Apt, &t["tools"]["termux"]), "manager": "apt", "place": "termux",
+                "opencode": { "plugins": devtools::opencode_list(&t["opencode"]["plugins"]), "model": t["opencode"]["model"]["termux"] } })
+    };
     if action == "list" {
         return Ok(listed(&app));
     }
@@ -257,29 +285,10 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
         return Err("Tick at least one pack.".into());
     }
     devtools::select(&ids)?;
-    need_termux()?;
-    let distro = distro_of(&saved(&app), &distros());
-    if !rootfs(&distro).exists() {
-        return Err("Press Set up first: the Linux distribution is not installed in Termux yet.".into());
-    }
-    allow(&app)?;
-    let (p, h, w) = (prefix(), home(), work());
-    put(&w.join("tools-in.sh"), &if install { devtools::unix_script(Kind::Apt, &ids)? } else { devtools::check_script() }, 0o700)?;
-    put(&w.join("tools.sh"), &termux_tools(&p.to_string_lossy(), &h.to_string_lossy(), &distro), 0o700)?;
-    let done = w.join("tools.exit");
-    let _ = std::fs::remove_file(&done);
     if install {
-        log(&app, false, format!("terminal: installing tools in {distro} (Termux): {}", ids.join(", ")));
+        log(&app, false, format!("terminal: installing tools in Termux's distribution: {}", ids.join(", ")));
     }
-    ask_termux(&app, "tools.sh")?;
-    let t0 = Instant::now();
-    while exit_of(&done).is_none() {
-        if t0.elapsed() > Duration::from_secs(60 * 60) {
-            return Err("It took longer than an hour. It may still run in Termux: see ~/.vastdeck/tools.log there.".into());
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    let out = std::fs::read_to_string(w.join("tools.log")).unwrap_or_default();
+    let out = in_distro(&app, &if install { devtools::unix_script(Kind::Apt, &ids)? } else { devtools::check_script() }, Duration::from_secs(60 * 60))?;
     let a = devtools::answer(&out);
     if !a.need.is_empty() {
         return Err(format!("The tools are installed with apt, which is not there: it needs {}. Choose Ubuntu or Debian.", a.need));
@@ -298,6 +307,22 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
     v["restarted"] = json!(restarted);
     v["status"] = status(&app);
     Ok(v)
+}
+
+/// Points OpenCode in the distribution at the model behind VastDeck's tunnel on the phone.
+pub async fn terminal_opencode(app: AppHandle, port: u16, model: String, context: u64, plugins: Vec<String>) -> Result<Value, String> {
+    let out = in_distro(&app, &crate::devtools::opencode_unix(port, &model, context, &plugins)?, Duration::from_secs(120))?;
+    let how = field(&out, "VD_CONFIG");
+    if how.is_empty() {
+        return Err(format!("OpenCode's config could not be written: {}", tail(&work().join("tools.log"), 1)));
+    }
+    let mut t = saved(&app);
+    t["opencode"]["plugins"] = json!(plugins);
+    if how == "new" || how == "merged" {
+        t["opencode"]["model"]["termux"] = json!(model);
+    }
+    save(&app, t)?;
+    Ok(json!({ "config": how, "reach": field(&out, "VD_REACH") == "1", "place": "termux", "model": model, "port": port }))
 }
 
 /// Starts Open Terminal (again, if it runs) and waits until it answers.

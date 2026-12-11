@@ -556,6 +556,19 @@ only makes scripts and reads their answers; `terminal.rs` and `termux.rs` run th
   `OPEN_TERMINAL_EXECUTE_DESCRIPTION` with the packs found (`devtools::note`), which
   it appends to the description of its run-a-command tool. After a change, a running
   terminal is started again.
+- **OpenCode** is a pack without system packages of its own: its installer
+  (`opencode.ai/install`, into `~/.opencode/bin`), or `npm install -g --prefix ~/.local
+  opencode-ai` when that does not work; in Windows `npm install -g opencode-ai`. None
+  needs root. `terminal_opencode(port, model, context, plugins)` writes
+  `~/.config/opencode/opencode.json` (`devtools::opencode_config`): a provider `vastdeck`
+  (`@ai-sdk/openai-compatible`, `baseURL` Ollama's `/v1` on the tunnel's local port), the
+  Deck's model with `limit.context`, `model: "vastdeck/<id>"` and the `plugin` list. A
+  config that is there is merged (python3; PowerShell's JSON in Windows): other
+  providers, settings and add-ons stay, and one that cannot be parsed (comments) is left
+  alone (`VD_CONFIG=new|merged|kept|unreadable`). The script then asks `/v1/models`
+  (`VD_REACH`), so the page can say when the tunnel is closed, or that WSL2 (its own
+  network) cannot reach Windows' 127.0.0.1. The add-ons offered are in `OC_PLUGINS`;
+  OpenCode fetches them from npm itself when it starts. Checked with OpenCode 1.19.6.
 - On the phone, Termux runs `tools-in.sh` in the distribution (`tools.sh`, output in
   `~/.vastdeck/tools.log`), asked through RUN_COMMAND like Set up.
 

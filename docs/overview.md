@@ -48,6 +48,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   Rust, Go) and reverse engineering (radare2, gdb, binwalk, apktool, jadx, Python
   reversing libraries, Ghidra), installed from VastDeck with apt, Homebrew or winget;
   the model is told what is there.
+- **OpenCode** — the open-source coding agent, installed as one of those packs and set
+  to use the Deck's model through the tunnel, with add-ons to tick (context pruning,
+  background terminals, oh-my-opencode).
 - **Keys for the chat** — sign in to GitHub with a code (the chat reaches GitHub's tools
   through VastDeck, which keeps the token) and keep a web search engine's key; both
   stay on your device and go into Open WebUI only as it needs them.

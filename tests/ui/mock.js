@@ -349,12 +349,16 @@
                    ["python", "Python", "build", 1, 0, "python3, pip, venv and pipx", ["python3"]], ["node", "Node.js", "build", 1, 0, "node and npm", ["nodejs"]],
                    ["cli", "Everyday tools", "build", 1, 0, "curl, wget, unzip, jq, ripgrep, tree", ["jq"]], ["java", "Java (JDK)", "build", 0, 0, "a JDK", ["default-jdk-headless"]],
                    ["rust", "Rust", "build", 0, 0, "rustc and cargo (Windows: rustup)", ["rustc"]], ["go", "Go", "build", 0, 0, "the Go compiler and tools", ["golang-go"]],
+                   ["opencode", "OpenCode", "agent", 1, 0, "the open-source coding agent for the terminal", ["opencode"]],
                    ["re-core", "Disassemble and debug", "re", 1, 0, "radare2, binutils, gdb", ["radare2"]], ["re-firmware", "Firmware and packers", "re", 1, 0, "binwalk and UPX", ["binwalk"]],
                    ["re-android", "Android apps", "re", 1, 0, "apktool, jadx and adb", ["apktool", "jadx"]], ["re-python", "Python reversing libraries", "re", 1, 0, "capstone, pwntools and more", ["pwntools"]],
                    ["ghidra", "Ghidra", "re", 0, 1, "the NSA's reverse engineering suite", ["ghidra"]]]
         .filter(p => mgr === "winget" ? !["re-core", "re-firmware", "re-android", "ghidra"].includes(p[0]) : mgr === "Homebrew" ? p[0] !== "java" : true);
       const tl = (st.tools = st.tools || {}), have = (tl[s.place] = tl[s.place] || {});
-      const listed = () => ({packs: all.map(p => ({id: p[0], name: p[1], group: p[2], rec: !!p[3], big: !!p[4], about: p[5], have: !!have[p[0]]})), manager: mgr, place: s.place});
+      const ocs = (st.opencode = st.opencode || {});
+      const listed = () => ({packs: all.map(p => ({id: p[0], name: p[1], group: p[2], rec: !!p[3], big: !!p[4], about: p[5], have: !!have[p[0]]})), manager: mgr, place: s.place,
+        opencode: {plugins: [["@tarquinen/opencode-dcp", "Dynamic context pruning", true], ["opencode-pty", "Background terminals", false], ["oh-my-opencode", "oh-my-opencode", false]]
+          .map(p => ({id: p[0], name: p[1], about: "about " + p[1], on: ocs.plugins ? ocs.plugins.includes(p[0]) : p[2]})), model: (ocs.model || {})[s.place] || null}});
       st.toolCalls = (st.toolCalls || []).concat([[a.action, (a.ids || []).slice()]]);
       if(a.action === "list") return res(listed());
       if(a.action === "install" && !(a.ids || []).length) return rej("Tick at least one pack.");
@@ -368,6 +372,15 @@
       res(Object.assign(listed(), {ok, missing, notes: [], restarted, status: termStatus()}));
     }, 30)),
     terminal_stop: () => { delete tm().running; return termStatus(); },
+    // OpenCode's config (devtools.rs): st.opencode = {plugins, model: {<place>: id}, calls}.
+    // st.ocConfig answers another outcome than "new"; st.ocReach: the model answers (never from WSL2).
+    terminal_opencode: a => new Promise((res, rej) => realST(() => {
+      const s = termStatus(), o = (st.opencode = st.opencode || {}), how = st.ocConfig || (o.calls ? "merged" : "new");
+      if(!/^[A-Za-z0-9._:\/@-]{1,200}$/.test(a.model || "")) return rej("Choose a model on the Deck first.");
+      o.calls = (o.calls || []).concat([a]); o.plugins = a.plugins.slice();
+      if(how === "new" || how === "merged") o.model = Object.assign({}, o.model, {[s.place]: a.model});
+      res({config: how, reach: !!st.ocReach && s.place !== "wsl", place: s.place, model: a.model, port: a.port});
+    }, 20)),
     webui_terminal: a => {
       const t = tm(), place = termStatus().place;
       const names = {wsl: "This PC (WSL2)", windows: "This PC (Windows)", local: st.os === "macos" ? "This Mac" : "This computer", termux: "This phone (" + (termStatus().distro || "").replace(/^./, c => c.toUpperCase()) + " in Termux)"};

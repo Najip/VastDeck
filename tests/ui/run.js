@@ -2388,13 +2388,13 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await t.page.evaluate(() => !document.getElementById('term-tools').open) && !((await t.fake()).toolCalls || []).length, 'folded at first, nothing asked');
     await t.page.click('#term-tools > summary');
     await t.page.waitForSelector('#tools-list .tool');
-    ok(JSON.stringify(await ticked()) === JSON.stringify(["build", "python", "node", "cli", "re-core", "re-firmware", "re-android", "re-python"]), 'the recommended packs are ticked: ' + (await ticked()).join(' '));
-    ok(await t.page.locator('#tools-list .tools-g').allInnerTexts().then(a => a.join('|').toUpperCase() === 'PROGRAMMING|REVERSE ENGINEERING') && await t.page.locator('#tools-list .tool').count() === 12 &&
-       await stOf('ghidra') === 'large' && await stOf('build') === 'recommended' && await stOf('go') === '', 'two groups, twelve packs, large and recommended marked');
+    ok(JSON.stringify(await ticked()) === JSON.stringify(["build", "python", "node", "cli", "opencode", "re-core", "re-firmware", "re-android", "re-python"]), 'the recommended packs are ticked: ' + (await ticked()).join(' '));
+    ok(await t.page.locator('#tools-list .tools-g').allInnerTexts().then(a => a.join('|').toUpperCase() === 'PROGRAMMING|CODING AGENT|REVERSE ENGINEERING') && await t.page.locator('#tools-list .tool').count() === 13 &&
+       await stOf('ghidra') === 'large' && await stOf('build') === 'recommended' && await stOf('go') === '', 'three groups, thirteen packs, large and recommended marked');
     ok(/^Installed in WSL2 \(Ubuntu\) with apt, .*VastDeck runs apt as WSL2's root, so no password is asked\. The model is told which packs are there\.$/.test(await t.text('tools-how')) &&
-       await t.text('btn-tools-install') === 'Install ticked (8)', 'says where and how: ' + await t.text('tools-how'));
+       await t.text('btn-tools-install') === 'Install ticked (9)' && await t.page.evaluate(() => document.getElementById('oc-box').hidden), 'says where and how: ' + await t.text('tools-how'));
     // Untick all but two, install: one is complete, one misses a package and stays ticked.
-    for(const id of ["python", "node", "cli", "re-core", "re-firmware", "re-python"]) await t.page.click('#tools-list input[data-pack="' + id + '"]');
+    for(const id of ["python", "node", "cli", "opencode", "re-core", "re-firmware", "re-python"]) await t.page.click('#tools-list input[data-pack="' + id + '"]');
     ok(await t.text('btn-tools-install') === 'Install ticked (2)', 'the button counts the ticks');
     await t.page.click('#btn-tools-install'); await done();
     let o = await toolsOut();
@@ -2404,15 +2404,37 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await stOf('build') === 'installed' && JSON.stringify(await ticked()) === '["re-android"]' && (await t.fake()).term.starts === 1, 'installed is marked, the failed one stays ticked, the terminal started again');
     // Tick recommended again: what is there is left out. Check alone installs nothing.
     await t.page.click('#btn-tools-rec');
-    ok(!(await ticked()).includes('build') && (await ticked()).length === 7, 'recommended ticks leave out what is there');
+    ok(!(await ticked()).includes('build') && (await ticked()).length === 8, 'recommended ticks leave out what is there');
     await t.page.click('#btn-tools-check'); await done();
     o = await toolsOut();
     ok(o[0] === 'Looking in WSL2 (Ubuntu)…' && o[o.length - 1] === 'There now: Compilers and build tools.' && (await t.fake()).toolCalls.slice(-1)[0][0] === 'check', 'a check only looks: ' + o.join(' / '));
     // Windows: fewer packs, winget, and the note about WSL2.
     await t.page.selectOption('#sel-term-where', 'windows');
     await t.page.waitForFunction(() => /with winget/.test(document.getElementById('tools-how').textContent));
-    ok(await t.page.locator('#tools-list .tool').count() === 8 && /More reverse engineering tools are offered in WSL2/.test(await t.text('tools-how')) &&
-       await stOf('build') === 'recommended', 'Windows: its own list (8 packs), nothing there yet');
+    ok(await t.page.locator('#tools-list .tool').count() === 9 && /More reverse engineering tools are offered in WSL2/.test(await t.text('tools-how')) &&
+       await stOf('build') === 'recommended', 'Windows: its own list (9 packs), nothing there yet');
+    // OpenCode in Windows: installed, then pointed at the Deck's model through the tunnel, with the add-ons ticked.
+    for(const id of await ticked()) if(id !== 'opencode') await t.page.click('#tools-list input[data-pack="' + id + '"]');
+    await t.page.click('#btn-tools-install'); await done();
+    const want = await t.page.evaluate(() => ({id: plan.id, ctx: plan.ctx}));
+    ok(await t.page.evaluate(() => !document.getElementById('oc-box').hidden) && (await t.text('oc-how')).startsWith("OpenCode in Windows uses the Deck's model (" + want.id + ", context " + (want.ctx / 1024) + "K) through VastDeck's tunnel, at http://127.0.0.1:11434/v1.") &&
+       JSON.stringify(await t.page.evaluate(() => [...document.querySelectorAll('#oc-plugins input')].map(c => [c.dataset.plugin, c.checked]))) ===
+       JSON.stringify([["@tarquinen/opencode-dcp", true], ["opencode-pty", false], ["oh-my-opencode", false]]), 'OpenCode is there: its model and add-ons show: ' + await t.text('oc-how'));
+    await t.page.click('#oc-plugins input[data-plugin="opencode-pty"]');
+    await t.page.click('#btn-oc-apply');
+    await t.page.waitForFunction(() => /now uses/.test(document.getElementById('oc-note').textContent));
+    let oc = (await t.fake()).opencode;
+    ok(JSON.stringify(oc.calls[0]) === JSON.stringify({port: 11434, model: want.id, context: want.ctx, plugins: ["@tarquinen/opencode-dcp", "opencode-pty"]}) &&
+       await t.text('oc-note') === 'OpenCode in Windows now uses ' + want.id + '. The model does not answer on port 11434 yet: open the tunnel on the Deck and it will.',
+       'its config gets the model, the port and the add-ons; no tunnel is said: ' + await t.text('oc-note'));
+    await t.page.evaluate(() => { window.__FAKE.ocReach = true; });
+    await t.page.click('#btn-oc-apply');
+    await t.page.waitForFunction(() => /the rest of your config is as it was\.$/.test(document.getElementById('oc-note').textContent));
+    ok(await t.page.evaluate(() => document.getElementById('oc-note').className) === 'hint', 'again with the tunnel open: merged, no warning: ' + await t.text('oc-note'));
+    await t.page.evaluate(() => { window.__FAKE.ocConfig = "unreadable"; });
+    await t.page.click('#btn-oc-apply');
+    await t.page.waitForFunction(() => /left it alone\.$/.test(document.getElementById('oc-note').textContent));
+    ok(await t.text('oc-note') === 'Your opencode.json could not be read (it may have comments), so VastDeck left it alone.', 'a config it cannot read is left alone and said');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
     // Linux where sudo asks for a password: the command to run is shown.
@@ -2421,13 +2443,13 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
     await t.page.click('#btn-tools-install'); await done();
     o = await toolsOut();
-    ok(/^Installing needs your password for sudo/.test(o[1]) && /^sudo apt-get install -y cmake python3 /.test(o[2]) && (await ticked()).length === 8, 'sudo with a password: the command is given, the ticks stay: ' + o.slice(1).join(' / '));
+    ok(/^Installing needs your password for sudo/.test(o[1]) && /^sudo apt-get install -y cmake python3 /.test(o[2]) && (await ticked()).length === 9, 'sudo with a password: the command is given, the ticks stay: ' + o.slice(1).join(' / '));
     await t.ctx.close();
     // A Mac: Homebrew, and when it is missing that is said.
     t = await open(browser, {os: "macos", term: {versions: {local: "0.19.1"}}, toolsNeed: "Homebrew (brew.sh)"});
     await t.page.click('.tabs button[data-tab="presets"]');
     await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
-    ok(/^Installed in your account with Homebrew/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 11, 'a Mac: Homebrew, eleven packs');
+    ok(/^Installed in your account with Homebrew/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 12, 'a Mac: Homebrew, twelve packs');
     await t.page.click('#btn-tools-check'); await done();
     o = await toolsOut();
     ok(o[1] === 'The tools are installed with Homebrew, which is not there: it needs Homebrew (brew.sh).', 'no Homebrew: ' + o[1]);
@@ -2436,10 +2458,11 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     t = await open(browser, {os: "android", term: {versions: {termux: {ubuntu: "0.19.1"}}, termux: {installed: true, distros: ["ubuntu"], allowed: true}}});
     await t.page.click('.tabs button[data-tab="presets"]');
     await t.page.click('#term-tools > summary'); await t.page.waitForSelector('#tools-list .tool');
-    ok(/^Installed in Ubuntu in Termux with apt/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 12, 'the phone: apt in Ubuntu in Termux');
+    ok(/^Installed in Ubuntu in Termux with apt/.test(await t.text('tools-how')) && await t.page.locator('#tools-list .tool').count() === 13, 'the phone: apt in Ubuntu in Termux');
     await t.page.click('#btn-tools-rec'); await t.page.click('#btn-tools-install'); await done();
     o = await toolsOut();
     ok(/^Installed: Compilers and build tools, Python, /.test(o[1]) && (await ticked()).length === 0, 'installed there: ' + o[1]);
+    ok((await t.text('oc-how')).startsWith("OpenCode in Ubuntu in Termux uses the Deck's model"), 'OpenCode on the phone: ' + (await t.text('oc-how')).slice(0, 60));
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

@@ -388,6 +388,7 @@ pub fn run() {
             crate::terminal::terminal_start,
             crate::terminal::terminal_stop,
             crate::terminal::terminal_tools,
+            crate::terminal::terminal_opencode,
             crate::terminal::webui_terminal,
             crate::drawing::drawing_set,
             vast::vast_user,

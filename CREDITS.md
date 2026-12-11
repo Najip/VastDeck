@@ -36,6 +36,9 @@ VastDeck claims no affiliation with or endorsement by any of them.
   (on a rooted phone the terminal runs there; VastDeck only asks Termux to run it, nothing of theirs
   is bundled)
 
+- **OpenCode** — MIT. https://opencode.ai (installed on your device when you ask for its pack;
+  its add-ons **Dynamic Context Pruning** (`@tarquinen/opencode-dcp`), **opencode-pty** and
+  **oh-my-opencode** come from npm when OpenCode starts; nothing of theirs is bundled)
 - The **tool packs** for the terminal (git, cmake, radare2, gdb, binwalk, apktool, jadx, Ghidra,
   capstone, pwntools, frida-tools and others) are installed by your system's package manager or pip
   when you ask for them, each under its own licence; nothing of theirs is bundled.

@@ -366,7 +366,11 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
     blocking(move || {
         let place = Place::here(&saved(&app));
         let k = kind(place);
-        let listed = |app: &AppHandle| json!({ "packs": devtools::list(k, &saved(app)["tools"][place.key()]), "manager": k.name(), "place": place.key() });
+        let listed = |app: &AppHandle| {
+            let t = saved(app);
+            json!({ "packs": devtools::list(k, &t["tools"][place.key()]), "manager": k.name(), "place": place.key(),
+                    "opencode": { "plugins": devtools::opencode_list(&t["opencode"]["plugins"]), "model": t["opencode"]["model"][place.key()] } })
+        };
         if action == "list" {
             return Ok(listed(&app));
         }
@@ -423,6 +427,35 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
         v["restarted"] = json!(restarted);
         v["status"] = status(&app);
         Ok(v)
+    })
+    .await
+}
+
+/// Points OpenCode, where the terminal runs, at the model behind VastDeck's tunnel
+/// (`port` on this PC, the Deck's `model` and its context) and sets its add-ons. Answers
+/// how the config was written and whether the model answers from there.
+#[tauri::command]
+pub async fn terminal_opencode(app: AppHandle, port: u16, model: String, context: u64, plugins: Vec<String>) -> Result<Value, String> {
+    blocking(move || {
+        let place = Place::here(&saved(&app));
+        let limit = Duration::from_secs(120);
+        let out = match place {
+            Place::Windows => run_ps(&devtools::opencode_windows(port, &model, context, &plugins)?, limit)?.1,
+            _ => run(&devtools::opencode_unix(port, &model, context, &plugins)?, None, limit)?.1,
+        };
+        let how = field(&out, "VD_CONFIG");
+        if how.is_empty() {
+            let first = out.lines().map(str::trim).find(|l| !l.is_empty() && !clixml(l)).unwrap_or("nothing was answered");
+            return Err(format!("OpenCode's config could not be written: {}", first.chars().take(200).collect::<String>()));
+        }
+        let mut t = saved(&app);
+        t["opencode"]["plugins"] = json!(plugins);
+        if how == "new" || how == "merged" {
+            t["opencode"]["model"][place.key()] = json!(model);
+        }
+        save(&app, t)?;
+        log(&app, false, format!("terminal: OpenCode's config ({}) {how}, model {model}", place.key()));
+        Ok(json!({ "config": how, "reach": field(&out, "VD_REACH") == "1", "place": place.key(), "model": model, "port": port }))
     })
     .await
 }

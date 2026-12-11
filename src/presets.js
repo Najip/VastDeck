@@ -1057,7 +1057,7 @@ function toolsRender(){
      s.place === "local" && s.manager === "apt" ? "apt needs sudo without a password here; otherwise VastDeck gives you the command to run. " : "") +
     "The model is told which packs are there.";
   box.innerHTML = "";
-  if(s) [["build", "Programming"], ["re", "Reverse engineering"]].forEach(([g, title]) => {
+  if(s) [["build", "Programming"], ["agent", "Coding agent"], ["re", "Reverse engineering"]].forEach(([g, title]) => {
     const packs = s.packs.filter(p => p.group === g); if(!packs.length) return;
     box.appendChild(el("div", "tools-g", title));
     packs.forEach(p => {
@@ -1072,6 +1072,49 @@ function toolsRender(){
   $("btn-tools-install").textContent = toolsBusy ? "Working…" : n ? "Install ticked (" + n + ")" : "Install ticked";
   $("btn-tools-install").disabled = off || !n;
   $("btn-tools-check").disabled = off; $("btn-tools-rec").disabled = off;
+  ocRender(off);
+}
+// OpenCode, once its pack is there: which model it uses (the Deck's, through the tunnel) and its add-ons.
+let ocOn = null;
+const ocPort = () => parseInt(conn.liveApi, 10) || 11434;
+function ocNote(text, warn){ const n = $("oc-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
+function ocRender(off){
+  const s = toolsSt, oc = s && s.opencode, have = !!s && s.packs.some(p => p.id === "opencode" && p.have);
+  $("oc-box").hidden = !have || !oc; if(!have || !oc) return;
+  if(!ocOn || ocOn.place !== s.place) ocOn = {place: s.place, ids: oc.plugins.filter(p => p.on).map(p => p.id)};
+  const how = $("oc-how"); how.textContent = "";
+  how.append("OpenCode in " + toolsWhere() + " uses the Deck's model (" + plan.id + ", context " + (plan.ctx / 1024) + "K) through VastDeck's tunnel, at ",
+    el("span", "nw", "http://127.0.0.1:" + ocPort() + "/v1"), ". Open a terminal there and run ", el("span", "nw", "opencode"), " in a project folder; the chat's model can start it too, with ",
+    el("span", "nw", "opencode run"), "." + (oc.model && oc.model !== plan.id ? " It is still set to " + oc.model + ": press the button to change it." : ""));
+  const box = $("oc-plugins"); box.innerHTML = "";
+  oc.plugins.forEach(p => {
+    const row = el("label", "tool"), c = el("input"); c.type = "checkbox"; c.dataset.plugin = p.id; c.checked = ocOn.ids.includes(p.id); c.disabled = off;
+    c.onchange = () => { ocOn.ids = ocOn.ids.filter(i => i !== p.id).concat(c.checked ? [p.id] : []); };
+    row.append(c, el("span", null, p.name), el("span", "tl-st", "add-on"), el("small", null, p.about));
+    box.appendChild(row);
+  });
+  $("btn-oc-apply").disabled = off;
+}
+async function ocApply(){
+  if(toolsBusy || !inApp || !toolsSt) return;
+  toolsBusy = true; toolsRender(); ocNote("Writing OpenCode's config in " + toolsWhere() + "…");
+  try{
+    // In the order of the list, whatever order they were ticked in.
+    const plugins = toolsSt.opencode.plugins.map(p => p.id).filter(i => ocOn.ids.includes(i));
+    const r = await inv("terminal_opencode", {port: ocPort(), model: plan.id, context: plan.ctx, plugins});
+    if(r.config === "new" || r.config === "merged") toolsSt.opencode.model = r.model;
+    toolsSt.opencode.plugins.forEach(p => p.on = plugins.includes(p.id));
+    const done = r.config === "new" ? "OpenCode in " + toolsWhere() + " now uses " + r.model + "." :
+      r.config === "merged" ? "OpenCode in " + toolsWhere() + " now uses " + r.model + "; the rest of your config is as it was." :
+      r.config === "unreadable" ? "Your opencode.json could not be read (it may have comments), so VastDeck left it alone." :
+      "You have an opencode.json already, and adding to it needs python3 there: install the Python pack, then press again.";
+    const ok = r.config === "new" || r.config === "merged";
+    const reach = !ok || r.reach ? "" : r.place === "wsl" ?
+      " From WSL2 the model did not answer: WSL2 has its own network and cannot reach the tunnel on Windows' 127.0.0.1. For now, run OpenCode in Windows (Runs in: Windows)." :
+      " The model does not answer on port " + r.port + " yet: open the tunnel on the Deck and it will.";
+    ocNote(done + reach, !ok || !!reach);
+  }catch(e){ ocNote(msg(e), true); }
+  finally{ toolsBusy = false; toolsRender(); }
 }
 async function toolsRun(install){
   if(toolsBusy || !inApp || !toolsSt) return;
@@ -1205,6 +1248,7 @@ function psInit(){
   $("term-tools").addEventListener("toggle", () => { if($("term-tools").open) toolsLoad(); });
   $("btn-tools-install").onclick = () => toolsRun(true);
   $("btn-tools-check").onclick = () => toolsRun(false);
+  $("btn-oc-apply").onclick = ocApply;
   $("btn-tools-rec").onclick = () => { if(toolsSt){ toolsTicked.ids = toolsSt.packs.filter(p => p.rec && !p.have).map(p => p.id); toolsRender(); } };
   ["sel-term-where", "in-term-dir", "chk-term-chat", "chk-term-auto"].forEach(id => $(id).addEventListener("change", termSave));
   $("in-term-dir").addEventListener("keydown", e => { if(e.key === "Enter") $("in-term-dir").blur(); });

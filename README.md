@@ -231,6 +231,7 @@ runs, with that system's own package manager:
 | Compilers and build tools | git, make, cmake, pkg-config, a C/C++ compiler |
 | Python · Node.js · Everyday tools | python3 with pip, venv and pipx · node and npm · curl, wget, unzip, jq, ripgrep, tree |
 | Java · Rust · Go | a JDK · rustc and cargo · the Go tools (not ticked at first) |
+| OpenCode | the open-source coding agent for the terminal, set to use your model (see below) |
 | Disassemble and debug | radare2, binutils (objdump, readelf, strings), gdb, strace, ltrace, nasm, patchelf |
 | Firmware and packers · Android apps | binwalk, UPX · apktool, jadx, adb |
 | Python reversing libraries | capstone, keystone, unicorn, pwntools, lief, pefile and frida-tools, in their own environment (`~/.vastdeck/re-venv`) |
@@ -244,6 +245,23 @@ reverse engineering packs are offered in WSL2. On Linux, apt needs `sudo` withou
 password; when it asks for one, VastDeck shows the command to run yourself. A package
 your system does not have is named, and the rest still installs. Open Terminal then
 tells the chat's model which packs are there, so it uses them without looking first.
+
+**OpenCode** ([opencode.ai](https://opencode.ai)) is a coding agent you run in a terminal
+in a project folder. Once its pack is installed, **Point OpenCode at my model** writes
+its config (`~/.config/opencode/opencode.json`) so it uses the Deck's model through
+VastDeck's tunnel (`http://127.0.0.1:11434/v1`, with the context you chose): no account
+and no API key. A config you already have keeps its own settings; only VastDeck's
+provider, the model in use and these add-ons change. Tick the add-ons to use:
+
+- **Dynamic context pruning** (ticked): drops old tool output from the conversation, so
+  a long task fits the model's context.
+- **Background terminals**: lets the agent start long-running programs and read them later.
+- **oh-my-opencode**: a large set of extra agents and tools; it changes how OpenCode works.
+
+Then run `opencode` in a folder (the tunnel must be open), or let the chat's model start
+it with `opencode run "…"`. OpenCode works best with a context of 64K or more. In
+**WSL2** OpenCode cannot reach the tunnel, because WSL2 has its own network and the
+tunnel listens on Windows' 127.0.0.1 only: for now, use it with **Runs in: Windows**.
 
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed

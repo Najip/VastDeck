@@ -675,7 +675,7 @@ try:
     # has no ghidra), then the check; the model is told what is there at the next start.
     script(os.path.join(FAKE, "apt-get"), '#!/bin/bash\nfor a in "$@"; do [ "$a" = ghidra ] && exit 100; done\nexit 0\n')
     r = call("terminal_tools", {"action": "list", "ids": []})["ok"]
-    ok(r["manager"] == "apt" and r["place"] == "termux" and len(r["packs"]) == 12 and not any(p["have"] for p in r["packs"]), "tools: the list, nothing there yet")
+    ok(r["manager"] == "apt" and r["place"] == "termux" and len(r["packs"]) == 13 and r["opencode"]["plugins"][0]["on"] is True and not any(p["have"] for p in r["packs"]), "tools: the list, nothing there yet")
     ok(call("terminal_tools", {"action": "install", "ids": ["nope"]}).get("err") == "There is no tool pack called nope.", "tools: an unknown pack is refused")
     r = call("terminal_tools", {"action": "install", "ids": ["cli", "ghidra"]})
     have = {p["id"]: p["have"] for p in r.get("ok", {}).get("packs", [])}
@@ -684,6 +684,20 @@ try:
     ok("inst cli curl wget" in ins and "</dev/null" in ins and "--force-confold" in ins, "tools: apt is not left waiting for an answer")
     ok("OPEN_TERMINAL_EXECUTE_DESCRIPTION='Installed here and ready to use" in open(os.path.join(W, "server.sh")).read() and call("terminal_status")["ok"]["running"],
        "tools: the terminal started again and the model is told what is there")
+    # OpenCode's config in the distribution: the model behind the tunnel, kept apart from what is there.
+    ocf = os.path.join(ROOTFS, "root/.config/opencode/opencode.json")
+    r = call("terminal_opencode", {"port": 11434, "model": "hf.co/u/Qwen-GGUF:Q4_K_M", "context": 65536, "plugins": ["@tarquinen/opencode-dcp"]})
+    cfg = json.load(open(ocf)) if os.path.exists(ocf) else {}
+    ok(r.get("ok", {}).get("config") == "new" and r["ok"]["reach"] is False and cfg.get("model") == "vastdeck/hf.co/u/Qwen-GGUF:Q4_K_M" and
+       cfg["provider"]["vastdeck"]["options"]["baseURL"] == "http://127.0.0.1:11434/v1" and cfg["plugin"] == ["@tarquinen/opencode-dcp"] and
+       cfg["provider"]["vastdeck"]["models"]["hf.co/u/Qwen-GGUF:Q4_K_M"]["limit"]["context"] == 65536, "OpenCode: its config is written in the distribution: " + json.dumps(r)[:200])
+    cfg["theme"] = "mine"; cfg["plugin"] = ["their-own", "@tarquinen/opencode-dcp"]; json.dump(cfg, open(ocf, "w"))
+    r = call("terminal_opencode", {"port": 11435, "model": "qwen:1", "context": 0, "plugins": []})
+    cfg = json.load(open(ocf))
+    ok(r.get("ok", {}).get("config") == "merged" and cfg["theme"] == "mine" and cfg["plugin"] == ["their-own"] and cfg["model"] == "vastdeck/qwen:1" and
+       call("terminal_tools", {"action": "list", "ids": []})["ok"]["opencode"]["model"] == "qwen:1", "OpenCode: a config that is there keeps its own settings and add-ons")
+    ok(call("terminal_opencode", {"port": 11434, "model": "x'; id", "context": 0, "plugins": []}).get("err") == "Choose a model on the Deck first." and
+       call("terminal_opencode", {"port": 11434, "model": "m", "context": 0, "plugins": ["evil"]}).get("err") == "There is no OpenCode add-on called evil.", "OpenCode: odd model names and unknown add-ons are refused")
     call("terminal_stop")
     open(os.path.join(ROOT, "deaf"), "w").close()
     r = call("terminal_start")
