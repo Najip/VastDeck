@@ -369,12 +369,13 @@
         <section class="card ps" id="ps-chat"></section>
         <section class="card ps" id="ps-prompt"></section>
         <section class="card ps" id="ps-admin"></section>
+        <section class="card ps" id="ps-github"></section>
         <section class="card ps" id="ps-memories"></section>
       </div>
       <div class="col">
         <section class="card" id="ps-apply">
           <h2>Apply to the chat on this PC</h2>
-          <p class="hint top">Sends the chat model, chat settings and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
+          <p class="hint top">Sends the chat model, chat settings, GitHub tools and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
           <div class="psgrid three">
             <div class="psf"><label class="lbl" for="ps-ow-port">Port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="8080" /></div>
             <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
@@ -382,7 +383,29 @@
           </div>
           <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button></div>
           <div class="out ps-out" id="ps-ow-out"></div>
-          <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings need an admin account.</p>
+          <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings and GitHub tools need an admin account.</p>
+        </section>
+        <section class="card" id="ps-keys">
+          <h2>Keys for the chat</h2>
+          <p class="hint top">Kept by VastDeck on this PC, never in presets. They go only to GitHub and to the chat on this PC, never to the rented machine; to the cloud only with Sync keys too, locked.</p>
+          <h3>GitHub</h3>
+          <div class="inrow"><input type="password" id="in-gh-token" placeholder="github_pat_… or ghp_…" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-gh-save">Save</button></div>
+          <p class="hint" id="txt-gh">No GitHub token saved.</p>
+          <div class="btns"><button class="btn sm" id="btn-gh-check" disabled>Check</button><button class="btn sm" id="btn-gh-remove" disabled>Remove</button>
+            <!-- GitHub's new fine-grained token page, filled in by its URL parameters: name, description, 90 days, read-only Contents, Issues, Pull requests and Actions. -->
+            <button class="btn sm" id="btn-gh-make" data-url="https://github.com/settings/personal-access-tokens/new?name=VastDeck&amp;description=GitHub+tools+for+the+chat+on+this+PC+(VastDeck)&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read&amp;actions=read">Make a token on GitHub</button></div>
+          <div class="out ps-out" id="gh-out"></div>
+          <p class="hint" id="gh-note"></p>
+          <details class="more" id="gh-guide"><summary>Make a token for VastDeck (4 steps)</summary>
+            <ol class="hint">
+              <li>Press <b>Make a token on GitHub</b> (below, or above). Your browser opens GitHub's new fine-grained token page, already filled in: the name <i>VastDeck</i>, 90 days, and <b>Contents</b>, <b>Issues</b>, <b>Pull requests</b> and <b>Actions</b> read-only. Sign in to GitHub if it asks.</li>
+              <li>Choose the repositories the chat may reach (all, or only some), and change the end date if you like.</li>
+              <li>Read and write only if you turn Read only off in the GitHub tools preset: then set those permissions to <b>Read and write</b>. <b>Metadata</b> comes by itself.</li>
+              <li><b>Generate token</b>, copy it, paste it above and press <b>Save</b>, then <b>Check</b>.</li>
+            </ol>
+            <div class="btns"><button class="btn sm" data-url="https://github.com/settings/personal-access-tokens/new?name=VastDeck&amp;description=GitHub+tools+for+the+chat+on+this+PC+(VastDeck)&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read&amp;actions=read">Make a token on GitHub</button></div>
+          </details>
         </section>
         <section class="card ps" id="ps-gpu"></section>
         <section class="card ps" id="ps-rental"></section>

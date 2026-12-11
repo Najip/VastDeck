@@ -313,3 +313,7 @@ code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.92em
 /* The QR code stays dark on white whatever the theme: cameras read it best so. */
 .qrbox{background:#fff;border-radius:10px;padding:8px;width:220px;margin-top:8px}
 .qrbox svg{display:block;width:100%;height:auto}
+/* Several choices at once (a preset's "checks" field). */
+.pschecks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px 12px;margin-top:4px}
+.pschecks label{font-size:13px;color:var(--txt)}
+#ps-keys h3{font-size:14px;margin:12px 0 6px}

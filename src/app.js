@@ -41,6 +41,7 @@ const CAT = {
     ],
     chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", promptUnc:"", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false}],
     admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
+    github:[{id:"read", name:"Read only (recommended)", on:true, readonly:true, toolsets:["context", "repos", "issues", "pull_requests", "actions"]}],
     memories:[{id:"none", name:"No memories", text:""}],
     rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/open-webui/open-webui:ollama", keep:"-1", flash:true, env:"", deck:null}]
   }

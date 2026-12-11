@@ -180,7 +180,7 @@ fn mcp_check(token: &str, toolsets: &[&str], readonly: bool) -> Value {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn webui_github(app: AppHandle, port: u16, token: String, on: bool, toolsets: Vec<String>, readonly: bool) -> Result<Value, String> {
     blocking(move || {
-        let gh = if on { Some(github_token(&app).ok_or("Save a GitHub token first (the GitHub card).")?) } else { None };
+        let gh = if on { Some(github_token(&app).ok_or("Save a GitHub token first (Keys for the chat, in Presets).")?) } else { None };
         // Open WebUI 0.14 calls them connectors; older ones tool_servers.
         let mut path = "/api/v1/configs/connectors";
         let (mut code, mut cur) = webui_req(&app, port, "GET", path, Some(&token), None)?;
@@ -195,7 +195,12 @@ pub async fn webui_github(app: AppHandle, port: u16, token: String, on: bool, to
             return Err(format!("Could not read Open WebUI's tool servers ({code})."));
         }
         let mut list: Vec<Value> = cur["TOOL_SERVER_CONNECTIONS"].as_array().cloned().unwrap_or_default();
+        let had = list.len();
         list.retain(|c| c["info"]["id"] != json!(MCP_ID));
+        if gh.is_none() && list.len() == had {
+            // Off, and not there: nothing to change.
+            return Ok(json!({ "on": false, "changed": false, "tool": format!("server:mcp:{MCP_ID}") }));
+        }
         let sets = toolsets_ok(&toolsets);
         if let Some(gh) = gh {
             let mut headers = serde_json::Map::new();
@@ -218,7 +223,8 @@ pub async fn webui_github(app: AppHandle, port: u16, token: String, on: bool, to
         if code != 200 {
             return Err(format!("Open WebUI refused the tool servers ({code})."));
         }
-        Ok(json!({ "on": on, "tool": format!("server:mcp:{MCP_ID}") }))
+        log(&app, false, if on { "GitHub's tools set in the chat on this device" } else { "GitHub's tools taken out of the chat on this device" });
+        Ok(json!({ "on": on, "changed": true, "tool": format!("server:mcp:{MCP_ID}") }))
     })
     .await
 }

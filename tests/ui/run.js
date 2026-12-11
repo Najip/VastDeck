@@ -1269,8 +1269,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     let f = await t.fake(), o = f.ow;
     ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
       'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /ollama/config', 'POST /ollama/config/update',
-      'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add',
+      'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
       'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create']), 'the calls, in order: ' + f.owLog.join(', '));
+    ok((await out()).some(l => /^GitHub tools: no GitHub token is saved \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub token: said, and nothing set');
     ok(calls(f, 'webui_call').every(c => c[1].port === 8080) && calls(f, 'webui_call').slice(2).every(c => c[1].token === 'tok-0'), 'all to port 8080, signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
     ok(o.web.ENABLE_WEB_SEARCH === true && o.web.WEB_SEARCH_ENGINE === 'duckduckgo' && o.web.WEB_SEARCH_RESULT_COUNT === 5 && o.web.WEB_SEARCH_CONCURRENT_REQUESTS === 1, 'web search set from the preset');
@@ -1679,6 +1680,115 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     sys = (await t.fake()).ow.models['vd-vastdeck-chat'].params.system;
     ok(sys.startsWith('You are llama3:8b, an open-weight language model (regular build, Q4_K_M) running on 1× RTX PRO 6000 with 96 GB of GPU memory. Your context window is 8K tokens.'),
        'filled in for the regular model: ' + sys.slice(0, 110));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('W. GitHub for the chat: the token kept by the program, checked, and GitHub\'s tools in the chat');
+  {
+    const owSeedW = () => Object.assign(owSeed(), {});
+    const t = await open(browser, {ow: owSeedW()}), {P, waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    // The preset: on, read only, five toolsets.
+    ok(await t.page.isChecked('#ps-github-f-on') && await t.page.isChecked('#ps-github-f-readonly'), 'GitHub tools: on and read only by default');
+    const sets = () => t.page.evaluate(() => [...document.querySelectorAll('#ps-github-f-toolsets input:checked')].map(c => c.value));
+    ok(JSON.stringify(await sets()) === '["context","repos","issues","pull_requests","actions"]', 'five toolsets ticked: ' + JSON.stringify(await sets()));
+    await t.page.check('#ps-github-f-toolsets input[value="gists"]');
+    ok(JSON.stringify(((await P()).edits.github.read || {}).toolsets) === '["context","repos","issues","pull_requests","actions","gists"]', 'a change is kept apart from the built-in preset, in GitHub\'s order');
+    await t.page.uncheck('#ps-github-f-toolsets input[value="gists"]');
+    ok(!(await P()).edits.github.read, 'back as built in: no change kept');
+    // The token: refused when it is not one, saved, shown only by its last 4.
+    ok(await t.text('txt-gh') === 'No GitHub token saved.' && await t.page.isDisabled('#btn-gh-check') && await t.page.isDisabled('#btn-gh-remove'), 'no token: Check and Remove wait for one');
+    await t.page.click('#btn-gh-make');
+    await t.page.waitForTimeout(100);
+    const made = (await t.fake()).opened.find(u => u.startsWith('https://github.com/settings/personal-access-tokens/new?')) || 'https://x/', mq = new globalThis.URL(made).searchParams;
+    ok(mq.get('name') === 'VastDeck' && mq.get('expires_in') === '90' && ['contents', 'issues', 'pull_requests', 'actions'].every(k => mq.get(k) === 'read') && ![...mq.values()].includes('write'),
+       'Make a token on GitHub opens its new fine-grained token page in the browser, filled in read-only: ' + made);
+    await t.page.fill('#in-gh-token', 'hello');
+    await t.page.click('#btn-gh-save');
+    ok(await waitText('gh-note', /That is not a GitHub token/), 'something else is refused');
+    const tok = 'github_pat_11AAAAAAA0' + 'x'.repeat(60) + 'Wq9Z';
+    await t.page.fill('#in-gh-token', tok);
+    await t.page.press('#in-gh-token', 'Enter');
+    ok(await waitText('txt-gh', /^Saved: a fine-grained token ending in Wq9Z\.$/) && await t.page.inputValue('#in-gh-token') === '', 'saved; the field emptied; only its last 4 shown');
+    ok(!(await t.page.evaluate(() => Object.keys(localStorage).map(k => localStorage.getItem(k)).join('\n'))).includes('xxxxxxxx'), 'the token is never in the page\'s storage');
+    // Check: whose it is, when it ends, and GitHub's tool server.
+    const ghOut = () => t.page.evaluate(() => [...document.querySelectorAll('#gh-out > div')].map(d => d.textContent));
+    await t.page.click('#btn-gh-check');
+    ok(await waitText('gh-out', /tool server answers with 38 tools for “Read only \(recommended\)” \(read only\)/), 'Check: ' + (await ghOut()).join(' | '));
+    ok((await ghOut()).includes("GitHub knows this token: it is octo-me's (Octo Me).") && (await ghOut()).includes('Fine-grained token, ends on 2027-03-01.'), 'whose, and when it ends');
+    ok(JSON.stringify(calls(await t.fake(), 'github_check')[0][1]) === JSON.stringify({toolsets: ['context', 'repos', 'issues', 'pull_requests', 'actions'], readonly: true}), 'checked with the preset in use');
+    // A classic token that can change things, with Read only off.
+    await t.page.evaluate(() => { window.__FAKE.ghCheck = {kind: 'classic', scopes: ['repo', 'workflow', 'read:org'], writes: ['repo', 'workflow'], expires: null}; });
+    await t.page.uncheck('#ps-github-f-readonly');
+    await t.page.click('#btn-gh-check');
+    ok(await waitText('gh-out', /tool server answers with 91 tools .*read and write/), 'read and write: more tools');
+    ok((await ghOut()).includes('Scopes: repo, workflow, read:org. It can change things (repo, workflow), and so can the chat: Read only is off.') && (await ghOut()).includes('Classic token, with no end date.'),
+       'a classic token: its scopes, and a warning: ' + (await ghOut()).join(' | '));
+    await t.page.check('#ps-github-f-readonly');
+    await t.page.evaluate(() => { window.__FAKE.ghCheck = null; window.__FAKE.ghRevoked = true; });
+    await t.page.click('#btn-gh-check');
+    ok(await waitText('gh-out', /GitHub does not accept this token/), 'a revoked token: said');
+    await t.page.evaluate(() => { window.__FAKE.ghRevoked = false; });
+
+    // Apply: GitHub's tool server in Open WebUI with the program's token, and the chat model gets it.
+    const want = await t.page.evaluate(() => plan.id);
+    await t.page.evaluate(w => { window.__FAKE.ow.list = [w.includes(':') ? w : w + ':latest']; window.__FAKE.ow.ownTools = ['my-tool']; }, want);
+    await t.page.fill('#ps-ow-email', 'me@example.com'); await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\. The chat on this PC uses these presets now\./), 'applied: ' + (await out()).join(' | '));
+    let f = await t.fake(), gh = (f.ow.tools || []).find(x => x.info.id === 'vastdeck-github');
+    ok(gh && gh.type === 'mcp' && gh.url === 'https://api.githubcopilot.com/mcp/' && gh.auth_type === 'bearer' && gh.key === tok && gh.config.enable === true &&
+       JSON.stringify(gh.headers) === JSON.stringify({'X-MCP-Readonly': 'true', 'X-MCP-Toolsets': 'context,repos,issues,pull_requests,actions'}),
+       'GitHub\'s tool server is in Open WebUI, read only, with the five toolsets');
+    ok(!JSON.stringify(calls(f, 'webui_github')).includes('xxxxxxxx'), 'the page never sent the token: the program put it there');
+    ok(JSON.stringify(f.ow.models['vd-vastdeck-chat'].meta.toolIds) === '["server:mcp:vastdeck-github"]' && (await out()).some(l => /, with GitHub's tools\.$/.test(l)), 'the chat model gets GitHub\'s tools');
+    ok((await out()).includes('GitHub tools “Read only (recommended)”: read only, who you are, repositories, issues, pull requests, actions (CI runs).'), 'and says so: ' + (await out()).join(' | '));
+    // A tool added by hand to the chat model stays; Read only off is sent as such.
+    await t.page.evaluate(() => { const F = window.__FAKE; F.ow.models['vd-vastdeck-chat'].meta.toolIds = ['my-tool', 'server:mcp:vastdeck-github']; });
+    await t.page.uncheck('#ps-github-f-readonly');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied again');
+    f = await t.fake(); gh = f.ow.tools.find(x => x.info.id === 'vastdeck-github');
+    ok(f.ow.tools.filter(x => x.info.id === 'vastdeck-github').length === 1 && !('X-MCP-Readonly' in gh.headers), 'one GitHub server, now read and write');
+    ok(JSON.stringify(f.ow.models['vd-vastdeck-chat'].meta.toolIds) === '["my-tool","server:mcp:vastdeck-github"]', 'the tool added by hand stays');
+    // Off: out of Open WebUI and of the chat model (Open WebUI refuses a model whose tool is gone).
+    await t.page.uncheck('#ps-github-f-on');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\. The chat on this PC/), 'applied with GitHub off: ' + (await out()).join(' | '));
+    f = await t.fake();
+    ok(!f.ow.tools.some(x => x.info.id === 'vastdeck-github') && JSON.stringify(f.ow.models['vd-vastdeck-chat'].meta.toolIds) === '["my-tool"]' && (await out()).includes('GitHub tools off; the ones set before were taken out.'),
+       'off: taken out of Open WebUI and of the chat model');
+    // The token removed here: the next apply takes GitHub's tools out of the chat too.
+    await t.page.check('#ps-github-f-on');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    await waitText('ps-ow-out', /Done\./);
+    ok((await t.fake()).ow.tools.some(x => x.info.id === 'vastdeck-github'), 'on again');
+    ok(await dbl(t.page, '#btn-gh-remove') === 'Click again to remove it', 'Remove asks for a second click');
+    ok(await waitText('txt-gh', /^No GitHub token saved\.$/) && /Apply presets to take GitHub's tools out of the chat too/.test(await t.text('gh-note')), 'removed; it says the chat keeps them until the next apply');
+    await t.page.fill('#ps-ow-pass', 'pw-123456'); await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && !(await t.fake()).ow.tools.some(x => x.info.id === 'vastdeck-github') &&
+       (await out()).includes('GitHub tools: no GitHub token is saved (Keys for the chat), so the chat has none; the ones set before were taken out.'), 'the next apply took them out of the chat');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    // A user account: GitHub's tools need an admin; nothing is sent for them.
+    const t = await open(browser, {ow: owSeed(), gh: {token: 'ghp_' + 'a'.repeat(36)}}), {waitText, out} = psTools(t);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    ok(await waitText('txt-gh', /^Saved: a classic token ending in aaaa\.$/), 'a token saved before is shown by its last 4');
+    await t.page.fill('#ps-ow-email', 'kid@example.com'); await t.page.fill('#ps-ow-pass', 'kid-pass-1');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done/), 'applied with a user account');
+    ok((await out()).includes('GitHub tools (Read only (recommended)) skipped: they need an admin account.') && !calls(await t.fake(), 'webui_github').length, 'GitHub tools skipped for a user account');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+  {
+    const t = await open(browser, null);
+    await t.page.click('.tabs button[data-tab="presets"]');
+    await t.page.fill('#in-gh-token', 'ghp_x'); await t.page.click('#btn-gh-save');
+    ok(/work inside the VastDeck app/.test(await t.text('gh-note')), 'outside the app, Save explains');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

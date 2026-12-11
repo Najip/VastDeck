@@ -148,6 +148,9 @@
     "admin": [
       { "id": "private", "name": "Private (recommended)", "signup": false, "memories": true, "openai": false, "ollama": true, "web": false, "engine": "duckduckgo", "results": 3, "concurrent": 1 }
     ],
+    "github": [
+      { "id": "read", "name": "Read only (recommended)", "on": true, "readonly": true, "toolsets": ["context", "repos", "issues", "pull_requests", "actions"] }
+    ],
     "memories": [
       { "id": "none", "name": "No memories", "text": "" }
     ],

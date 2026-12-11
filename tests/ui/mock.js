@@ -70,6 +70,17 @@
       const c = String(b.content || "").trim(); if(!c) return r(400, {detail: "Memory content cannot be empty"});
       const m = {id: "m" + o.memories.length, user: who, content: c}; o.memories.push(m); return r(200, {id: m.id, content: c});
     }
+    // Tool servers ("connectors" in 0.14): admin-only; an MCP one with no access grants
+    // is for admins only too, so a model naming it is refused for anyone else.
+    if(p === "/api/v1/configs/connectors"){ if(!admin) return refuse;
+      o.tools = o.tools || [];
+      if(a.method === "GET") return r(200, {TOOL_SERVER_CONNECTIONS: o.tools});
+      if(!Array.isArray(b.TOOL_SERVER_CONNECTIONS) || b.TOOL_SERVER_CONNECTIONS.some(c => typeof c.url !== "string" || !("key" in c) || !("config" in c))) return r(422, {detail: "Field required"});
+      o.tools = b.TOOL_SERVER_CONNECTIONS; return r(200, {TOOL_SERVER_CONNECTIONS: o.tools}); }
+    const toolOk = id => (o.ownTools || []).includes(id) ||
+      (admin && (o.tools || []).some(c => c.type === "mcp" && c.config && c.config.enable && "server:mcp:" + (c.info || {}).id === id));
+    if(a.method === "POST" && (p === "/api/v1/models/create" || p === "/api/v1/models/model/update") && ((b.meta || {}).toolIds || []).some(i => !toolOk(i)))
+      return r(400, {detail: "A referenced tool is missing or inaccessible."});
     if(a.method === "GET" && p === "/api/models") return r(200, {data: (o.list || []).map(id => ({id}))});
     if(a.method === "GET" && p === "/api/v1/models/model"){ const m = o.models[q.get("id")]; return m ? r(200, Object.assign({}, m, {write_access: true})) : r(404, missing); }
     if(a.method === "POST" && p === "/api/v1/models/create"){
@@ -78,6 +89,8 @@
     if(a.method === "POST" && p === "/api/v1/models/model/update"){ if(!o.models[b.id]) return r(401, missing); o.models[b.id] = b; return r(200, b); }
     return r(404, {detail: "Not Found"});
   };
+  const ghKind = t => t.startsWith("github_pat_") ? "fine-grained" : t.startsWith("ghp_") ? "classic" : "app";
+  const ghStatus = () => { const t = (st.gh || {}).token; return t ? {hasToken: true, hint: t.slice(-4), kind: ghKind(t)} : {hasToken: false}; };
   // Cloud sync (cloud.rs): st.cloud = {clientId, connected, account, file: {version, modified, text}}.
   // It lives on through a page reload (taking the cloud's settings starts the page again).
   const cl = () => {
@@ -142,6 +155,36 @@
       if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
       return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
+    // GitHub (github.rs): st.gh = {token}; st.ghCheck replaces the check's answer.
+    github_status: () => ghStatus(),
+    github_set_token: a => {
+      const t = String(a.token || "").trim(); st.gh = st.gh || {};
+      if(t && !(/^(github_pat_|ghp_|gho_|ghu_)[A-Za-z0-9_]+$/.test(t) && t.length <= 255)) throw "That is not a GitHub token: a fine-grained one starts with github_pat_, a classic one with ghp_.";
+      if(t) st.gh.token = t; else delete st.gh.token;
+      return ghStatus();
+    },
+    github_check: a => {
+      const t = (st.gh || {}).token; if(!t) throw "Save a GitHub token first.";
+      if(st.ghRevoked) throw "GitHub does not accept this token: it was revoked, it has expired, or it was pasted wrong.";
+      return Object.assign({login: "octo-me", name: "Octo Me", kind: ghKind(t), expires: "2027-03-01 00:00:00 UTC", scopes: [], writes: [],
+                            mcp: {ok: true, server: "github-mcp-server", version: "1.0.4", tools: a.readonly ? 38 : 91}}, st.ghCheck || {});
+    },
+    webui_github: a => {
+      const gh = a.on ? (st.gh || {}).token : null;
+      if(a.on && !gh) throw "Save a GitHub token first (Keys for the chat, in Presets).";
+      const path = "/api/v1/configs/connectors", g = owCall({port: a.port, method: "GET", path, token: a.token});
+      if(g.status === 401 || g.status === 403) throw "Adding GitHub needs an admin account in Open WebUI.";
+      const list = g.body.TOOL_SERVER_CONNECTIONS.filter(c => (c.info || {}).id !== "vastdeck-github");
+      if(!gh && list.length === g.body.TOOL_SERVER_CONNECTIONS.length) return {on: false, changed: false, tool: "server:mcp:vastdeck-github"};
+      if(gh){
+        const headers = {}; if(a.readonly) headers["X-MCP-Readonly"] = "true"; if(a.toolsets.length) headers["X-MCP-Toolsets"] = a.toolsets.join(",");
+        list.push({url: "https://api.githubcopilot.com/mcp/", path: "", type: "mcp", auth_type: "bearer", key: gh, headers: Object.keys(headers).length ? headers : null,
+                   config: {enable: true}, info: {id: "vastdeck-github", name: "GitHub", description: "Set by VastDeck."}});
+      }
+      const w = owCall({port: a.port, method: "POST", path, token: a.token, body: {TOOL_SERVER_CONNECTIONS: list}});
+      if(w.status !== 200) throw "Open WebUI refused the tool servers (" + w.status + ").";
+      return {on: !!a.on, changed: true, tool: "server:mcp:vastdeck-github"};
+    },
     // Presets files: st.presetFiles is the Downloads folder.
     presets_save: a => {
       let d; try{ d = JSON.parse(a.text); }catch(e){ throw "These are not VastDeck presets."; }

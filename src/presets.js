@@ -20,7 +20,12 @@
 // calls psInit() from init(); render() reads presets through psState().
 
 const PS_KEY = "vd.presets";
-const PS_KINDS = ["prompt", "chat", "admin", "memories", "rental"];
+const PS_KINDS = ["prompt", "chat", "admin", "github", "memories", "rental"];
+// GitHub's toolsets (github.rs TOOLSETS) and the tool id Open WebUI gives its server.
+const GH_SETS = [["context", "Who you are"], ["repos", "Repositories"], ["issues", "Issues"], ["pull_requests", "Pull requests"],
+                 ["actions", "Actions (CI runs)"], ["code_security", "Code security"], ["discussions", "Discussions"], ["gists", "Gists"],
+                 ["notifications", "Notifications"], ["orgs", "Organizations"], ["users", "Users"], ["projects", "Projects"]];
+const GH_TOOL = "server:mcp:vastdeck-github";
 // A presets file is read here and saved by the program; the Android module's page
 // hands it over as one argument, so it stays small (as PRESETS_MAX in basics.rs).
 const PS_MAX_FILE = 64 * 1024;
@@ -36,8 +41,8 @@ const PS_ENV_MANAGED = {OLLAMA_KV_CACHE_TYPE: "GPU tuning", OLLAMA_CONTEXT_LENGT
 const PS_SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)$/;
 
 let PS = null;   // the state; psState() loads it
-const psEmpty = () => ({v: 1, own: {prompt: [], chat: [], admin: [], memories: [], rental: []},
-                        edits: {prompt: {}, chat: {}, admin: {}, memories: {}, rental: {}}, use: {}, gpu: {}});
+const psEmpty = () => ({v: 1, own: {prompt: [], chat: [], admin: [], github: [], memories: [], rental: []},
+                        edits: {prompt: {}, chat: {}, admin: {}, github: {}, memories: {}, rental: {}}, use: {}, gpu: {}});
 
 // ---------------------------------------------------------------- checking values
 const psOk = v => ({ok: true, v});
@@ -58,6 +63,11 @@ function psInt(v, lo, hi, zeroOk){
   return n >= lo && n <= hi ? psOk(n) : psNo("must be from " + lo + " to " + hi);
 }
 const psEnum = (v, list) => list.includes(v) ? psOk(v) : psNo("is not one of the choices");
+// GitHub's toolsets: known names only, kept in GitHub's order.
+function psSets(v){
+  if(!Array.isArray(v) || !v.every(x => GH_SETS.some(s => s[0] === x))) return psNo("is not a list of GitHub's toolsets");
+  return psOk(GH_SETS.map(s => s[0]).filter(k => v.includes(k)));
+}
 // "KEY=value" lines for the model server. Keys VastDeck sets itself, and keys named
 // like a secret, are refused: a key or token never goes on the rented machine.
 function psEnv(text){
@@ -97,6 +107,7 @@ const PS_SPEC = {
              calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool},
   admin:    {signup: psBool, memories: psBool, openai: psBool, ollama: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
              results: v => psInt(v, 1, 10), concurrent: v => psInt(v, 1, 5)},
+  github:   {on: psBool, readonly: psBool, toolsets: psSets},
   memories: {text: v => psStr(v, 20000, true)},
   rental:   {image: v => { const r = psStr(v, 200, false); return !r.ok ? r : /^[A-Za-z0-9][A-Za-z0-9._\-\/:@]*$/.test(v.trim()) ? psOk(v.trim()) : psNo("is not a container image name (like ollama/ollama:latest)"); },
              keep: v => typeof v === "string" && /^-?\d{1,6}[smh]?$/.test(v.trim()) ? psOk(v.trim()) : psNo("must be like -1 (always), 30m or 24h"),
@@ -299,6 +310,11 @@ const PS_UI = {
              {k: "engine", type: "select", label: "Search engine", options: () => PS_ENGINES},
              {k: "results", type: "num", label: "Results per search", min: 1, max: 10},
              {k: "concurrent", type: "num", label: "Searches at once", min: 1, max: 5}]},
+  github: {title: "GitHub tools", use: true, item: "GitHub preset",
+    help: "GitHub's own tools for the chat on this PC, reached with your GitHub token (Keys for the chat). Read only, the chat can look at your repositories, issues and runs but not change them.",
+    fields: [{k: "on", type: "check", label: "Give the chat GitHub's tools"},
+             {k: "readonly", type: "check", label: "Read only (the chat cannot change anything on GitHub)"},
+             {k: "toolsets", type: "checks", label: "What the chat may reach (none ticked: GitHub's usual set)", options: () => GH_SETS}]},
   memories: {title: "Memories", use: true, item: "memory list",
     help: "Facts the chat keeps about you. Applying adds the ones it does not have yet, and never adds one twice.",
     fields: [{k: "text", type: "area", label: "One memory per line (lines starting with # are skipped)", rows: 8}]},
@@ -320,7 +336,15 @@ function psTag(kind, p){
 function psField(kind, p, f){
   const id = "ps-" + kind + "-f-" + f.k, w = el("div", "psf" + (f.type === "check" ? " chk2" : ""));
   let input;
-  if(f.type === "check"){
+  if(f.type === "checks"){
+    // Several choices at once: the value is the list of the ticked ones.
+    w.appendChild(el("div", "lbl", f.label));
+    input = el("div", "pschecks");
+    const have = new Set(Array.isArray(p[f.k]) ? p[f.k] : []);
+    f.options().forEach(([v, t]) => { const l = el("label"), c = el("input"); c.type = "checkbox"; c.value = v; c.checked = have.has(v);
+      l.appendChild(c); l.appendChild(document.createTextNode(" " + t)); input.appendChild(l); });
+    w.appendChild(input);
+  }else if(f.type === "check"){
     input = el("input"); input.type = "checkbox"; input.checked = !!p[f.k];
     const lab = el("label"); lab.appendChild(input); lab.appendChild(document.createTextNode(" " + f.label)); w.appendChild(lab);
   }else{
@@ -340,7 +364,8 @@ function psField(kind, p, f){
     w.appendChild(input);
   }
   input.id = id;
-  const read = () => f.type === "check" ? input.checked : f.type === "num" ? (input.value.trim() === "" ? NaN : Number(input.value))
+  const read = () => f.type === "checks" ? [...input.querySelectorAll("input:checked")].map(c => c.value)
+    : f.type === "check" ? input.checked : f.type === "num" ? (input.value.trim() === "" ? NaN : Number(input.value))
     : f.type === "select" && f.num ? Number(input.value) : input.value;
   const commit = () => {
     const r = psSet(kind, p.id, f.k, read());
@@ -359,7 +384,7 @@ function psField(kind, p, f){
       if(w) w.textContent = "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(psCtxOf(psGet("chat", p.id))) + " context.";
     }
   };
-  input.addEventListener(f.type === "check" || f.type === "select" ? "change" : "input", commit);
+  input.addEventListener(["check", "checks", "select"].includes(f.type) ? "change" : "input", commit);
   return w;
 }
 function psButtons(kind, p){
@@ -411,7 +436,7 @@ function psRenderCard(kind){
   // fields across the whole card.
   let grid = null;
   ui.fields.forEach(f => {
-    if(f.wide || f.type === "area" || f.type === "check"){ grid = null; box.appendChild(psField(kind, p, f)); return; }
+    if(f.wide || ["area", "check", "checks"].includes(f.type)){ grid = null; box.appendChild(psField(kind, p, f)); return; }
     if(!grid) grid = box.appendChild(el("div", "psgrid"));
     grid.appendChild(psField(kind, p, f));
   });
@@ -507,7 +532,7 @@ function psRenderGpu(){
   const note = el("p", "hint", "Default for " + base.name + ": KV cache " + o.kv + ", " + String(o.prec).toUpperCase() + ", " + Math.round(o.mem * 100) + "% memory, up to " + kOf(o.maxCtx) + " context.");
   note.id = "ps-gpu-note"; box.appendChild(note);
 }
-function psRenderAll(){ ["chat", "prompt", "admin", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); }
+function psRenderAll(){ ["chat", "prompt", "admin", "github", "memories", "rental"].forEach(psRenderCard); psRenderGpu(); ghLoad(); }
 
 // ---------------------------------------------------------------- save and load presets
 function psIoNote(text, warn){ const n = $("ps-io-note"); n.textContent = text; n.className = "hint" + (warn ? " warn" : ""); }
@@ -649,7 +674,23 @@ async function psApply(){
       say("Memories “" + mm.name + "”: " + added + " added, " + had + " already there.", "good");
     });
 
-    // 3. The chat model: VastDeck's own model entry, based on the model the Deck loads.
+    // 3. GitHub's tools (admins only): Open WebUI reaches GitHub's tool server with the
+    // token the program keeps; the page never has it. Off, or with no token, they are
+    // taken out. ghOn: whether the chat model gets them (null: left as they are).
+    const gh = psUsed("github");
+    let ghOn = null;
+    if(!admin) say("GitHub tools (" + gh.name + ") skipped: they need an admin account.", "dim");
+    else await step("GitHub tools", async () => {
+      const s = await inv("github_status"), on = !!gh.on && !!s.hasToken;
+      const r = await inv("webui_github", {port, token: tok, on, toolsets: gh.toolsets || [], readonly: gh.readonly !== false});
+      ghOn = on;
+      if(on) say("GitHub tools “" + gh.name + "”: " + (gh.readonly !== false ? "read only" : "read and write") + ", " +
+                 (gh.toolsets && gh.toolsets.length ? gh.toolsets.map(k => { const t = (GH_SETS.find(x => x[0] === k) || [, k])[1]; return t[0].toLowerCase() + t.slice(1); }).join(", ") : "GitHub's usual set") + ".", "good");
+      else say((gh.on ? "GitHub tools: no GitHub token is saved (Keys for the chat), so the chat has none" : "GitHub tools off") +
+               (r && r.changed ? "; the ones set before were taken out." : "."), "dim");
+    });
+
+    // 4. The chat model: VastDeck's own model entry, based on the model the Deck loads.
     const c = psUsed("chat"), pu = psPromptFor(c), pr = pu.p, want = plan.id;
     await step("Chat model", async () => {
       const ms = await call("GET", "/api/models", undefined, tok);
@@ -665,21 +706,84 @@ async function psApply(){
         params: {system: psFill(pr.text || "", psCtxOf(c)), num_ctx: psCtxOf(c), think: !!c.think, function_calling: c.calling || "native"}};
       const ex = await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
       const there = ex.status === 200 && ex.body && ex.body.id === id;
+      // Its tools: the ones added by hand in Open WebUI stay; GitHub's only when set
+      // just now (Open WebUI refuses a model whose tool server is gone).
+      const om = there && ex.body.meta || {}, tools = (Array.isArray(om.toolIds) ? om.toolIds : []).filter(x => x !== GH_TOOL);
+      if(ghOn) tools.push(GH_TOOL);
       let r;
       if(there){
         // Keep what was changed by hand in Open WebUI; replace what the preset sets.
-        const old = ex.body, om = old.meta || {};
+        const old = ex.body;
         form.params = Object.assign({}, old.params || {}, form.params);
         form.meta = Object.assign({}, om, form.meta, {capabilities: Object.assign({}, om.capabilities || {}, form.meta.capabilities)});
+        if(tools.length || om.toolIds) form.meta.toolIds = tools;
         r = await call("POST", "/api/v1/models/model/update", form, tok);
-      }else r = await call("POST", "/api/v1/models/create", form, tok);
+      }else{
+        if(tools.length) form.meta.toolIds = tools;
+        r = await call("POST", "/api/v1/models/create", form, tok);
+      }
       if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")" + (!admin && [401, 403].includes(r.status) ? ". Adding models may need an admin account" : "");
       say("Chat model “" + shown + "” " + (there ? "updated" : "created") + ": " + base + ", " + kOf(form.params.num_ctx) + " context, prompt “" + pr.name + "”" +
-          (pu.unc ? " (the model is uncensored)" : "") + ", filled in for " + plan.n + "× " + plan.g.name + ".", "good");
+          (pu.unc ? " (the model is uncensored)" : "") + ", filled in for " + plan.n + "× " + plan.g.name + (ghOn ? ", with GitHub's tools" : "") + ".", "good");
     });
     say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
   }catch(e){ say(msg(e), "err"); }
   finally{ psApplying = false; $("btn-ps-apply").disabled = false; passEl.value = ""; }
+}
+
+// ---------------------------------------------------------------- keys for the chat
+// The GitHub token is kept by the program (settings.json; in backups and keys sync
+// only locked). The page sends it once and is told only its kind and last 4 characters.
+let ghSt = null;
+function ghNote(text, warn){ const n = $("gh-note"); n.textContent = text || ""; n.className = "hint" + (warn ? " warn" : ""); }
+function ghRender(){
+  const s = ghSt || {hasToken: false};
+  $("txt-gh").textContent = !s.hasToken ? "No GitHub token saved." :
+    "Saved: a " + (s.kind === "fine-grained" ? "fine-grained token" : s.kind === "classic" ? "classic token" : "token") + " ending in " + s.hint + ".";
+  $("btn-gh-check").disabled = $("btn-gh-remove").disabled = !s.hasToken;
+  $("in-gh-token").placeholder = s.hasToken ? "Paste a new token to replace it" : "github_pat_… or ghp_…";
+}
+async function ghLoad(){ if(inApp){ try{ ghSt = await inv("github_status"); }catch(e){} } ghRender(); }
+async function ghSave(){
+  if(!inApp){ ghNote("Keys work inside the VastDeck app.", true); return; }
+  const v = $("in-gh-token").value.trim();
+  if(!v){ ghNote("Paste the token first.", true); return; }
+  try{
+    ghSt = await inv("github_set_token", {token: v});
+    $("in-gh-token").value = ""; ghRender();
+    ghNote("Saved. Check shows what it can reach; Apply presets gives the chat GitHub's tools.");
+  }catch(e){ ghNote(msg(e), true); }
+}
+async function ghRemove(){
+  try{
+    ghSt = await inv("github_set_token", {token: ""}); ghRender(); $("gh-out").innerHTML = "";
+    ghNote("Removed from VastDeck. Apply presets to take GitHub's tools out of the chat too.");
+  }catch(e){ ghNote(msg(e), true); }
+}
+// Whose token it is, when it ends, what it may change, and whether GitHub's tool
+// server answers with the GitHub preset in use.
+async function ghCheck(){
+  const b = $("btn-gh-check"), out = $("gh-out"), say = (t, c) => appendLine(out, t, c);
+  if(b.disabled) return;
+  b.disabled = true; out.innerHTML = ""; ghNote("");
+  const g = psUsed("github"), ro = g.readonly !== false;
+  say("Asking GitHub…", "step");
+  try{
+    const r = await inv("github_check", {toolsets: g.toolsets || [], readonly: ro});
+    say("GitHub knows this token: it is " + r.login + "'s" + (r.name ? " (" + r.name + ")" : "") + ".", "good");
+    const kind = r.kind === "fine-grained" ? "Fine-grained token" : r.kind === "classic" ? "Classic token" : "Token";
+    say(kind + (r.expires ? ", ends on " + String(r.expires).slice(0, 10) : ", with no end date") + ".", r.expires ? "" : "dim");
+    if(r.kind === "classic"){
+      const w = r.writes || [];
+      say(!(r.scopes || []).length ? "No scopes: it reaches public things only." :
+          "Scopes: " + r.scopes.join(", ") + "." + (w.length ? " It can change things (" + w.join(", ") + ")" + (ro ? "; Read only keeps the chat from doing so." : ", and so can the chat: Read only is off.") : " It can only read."),
+          w.length && !ro ? "err" : "dim");
+    }else say("What it reaches is what was chosen on GitHub when it was made (its repositories and permissions).", "dim");
+    const m = r.mcp || {};
+    if(m.ok) say("GitHub's tool server answers" + (m.tools != null ? " with " + m.tools + " tools" : "") + " for “" + g.name + "” (" + (ro ? "read only" : "read and write") + "). Apply presets to give them to the chat.", "good");
+    else say(m.error || "GitHub's tool server did not answer.", "err");
+  }catch(e){ say(msg(e), "err"); }
+  finally{ b.disabled = false; ghRender(); }
 }
 
 // ---------------------------------------------------------------- start
@@ -694,4 +798,8 @@ function psInit(){
   $("btn-ps-export").onclick = psExport;
   $("btn-ps-import").onclick = () => $("ps-file").click();
   $("ps-file").onchange = e => { psImportFile(e.target.files && e.target.files[0]); e.target.value = ""; };
+  $("btn-gh-save").onclick = ghSave;
+  $("in-gh-token").addEventListener("keydown", e => { if(e.key === "Enter") ghSave(); });
+  $("btn-gh-check").onclick = ghCheck;
+  confirmClick($("btn-gh-remove"), "Click again to remove it", ghRemove);
 }

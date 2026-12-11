@@ -75,8 +75,8 @@ comes with the Android module; it runs on your device, never on the rented machi
 **Backup and restore** in card 2 saves VastDeck's settings as one file in your
 Downloads folder: the model and GPU choice, the options, your presets, the guide's
 progress and the instance you follow. With a passphrase (8 characters or more) the Vast API key,
-VastDeck's SSH key and the Cloudflare settings go along too, locked with that
-passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
+VastDeck's SSH key, the Cloudflare settings and the GitHub token go along too, locked
+with that passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
 can unlock them without it.
 
 The file restores in VastDeck on any system and processor (Windows, macOS, Linux or
@@ -98,6 +98,9 @@ delete and reset:
   the result. The chat model preset can name a separate prompt for uncensored models.
 - **Chat settings**: sign-ups, memories, web search (engine, results, searches at once),
   the OpenAI connection, and reaching the model through VastDeck's tunnel.
+- **GitHub tools**: GitHub's own tools for the chat (its MCP server), read only by
+  default, and which parts it may reach (repositories, issues, pull requests, Actions
+  and more).
 - **Memories**: facts the chat keeps about you, one per line.
 - **GPU tuning**: per GPU type, the KV cache, precision, memory use and largest
   context. The Deck's plan uses it at once.
@@ -106,10 +109,21 @@ delete and reset:
 
 The built-in presets come with VastDeck ([catalog.json](catalog.json)). Your changes to
 them are kept apart, so an update never overwrites them, and **Reset to default**
-forgets them. **Apply presets** sends the chat model, chat settings and memories in use
-to an Open WebUI running on this PC (for example at `http://localhost:8080`), never to
-the rented machine. It signs in with your Open WebUI email and password; the password
-is used once and never saved. Memories already there are not added twice.
+forgets them. **Apply presets** sends the chat model, chat settings, GitHub tools and
+memories in use to an Open WebUI running on this PC (for example at
+`http://localhost:8080`), never to the rented machine. It signs in with your Open WebUI
+email and password; the password is used once and never saved. Memories already there
+are not added twice.
+
+**Keys for the chat** holds your GitHub token. A fine-grained one is best: **Make a
+token on GitHub** opens GitHub's page for a new one in your browser, already filled in
+for VastDeck (90 days; Contents, Issues, Pull requests and Actions read-only), and you
+choose its repositories there. VastDeck keeps it and shows only its last 4 characters;
+**Check** asks GitHub whose it is, when it ends, what it may change, and whether
+GitHub's tool server answers with it. Apply presets puts GitHub's tool server in Open
+WebUI with the token and gives the chat model its tools; with GitHub tools off, or the
+token removed, the next apply takes them out again. The token goes only to GitHub and
+to the chat on this PC (and in backups and keys sync only locked).
 
 Presets are in backups, and **Save presets to a file** / **Load presets from a file**
 move them on their own. They never hold keys or tokens: such text is refused when typed

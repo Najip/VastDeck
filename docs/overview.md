@@ -24,8 +24,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   downloaded again.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
   missing) and a key pair of its own.
-- **Presets** — the chat model, system prompts, chat settings, memories, GPU tuning
-  and rental templates as presets you can edit, copy and reset; the built-in ones come
+- **Presets** — the chat model, system prompts, chat settings, GitHub tools, memories,
+  GPU tuning and rental templates as presets you can edit, copy and reset; the built-in ones come
   with VastDeck and your changes are kept apart from them. The chat presets are applied
   to Open WebUI on this PC, so your work stays on your device.
 - **Cloud sync** — the same settings on every device through Google Drive (VastDeck's

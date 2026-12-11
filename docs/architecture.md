@@ -252,8 +252,8 @@ enough for the Android page to pass a chosen file to its program as one argument
 ## Presets
 
 `src/presets.js` keeps every changeable value as a named preset. The kinds are `prompt`,
-`chat`, `admin` (Open WebUI's chat-wide settings), `memories` and `rental`, plus `gpu`
-(tuning per GPU type, by its key). They live in the page's `vd.presets`:
+`chat`, `admin` (Open WebUI's chat-wide settings), `github` (GitHub's tools for the chat),
+`memories` and `rental`, plus `gpu` (tuning per GPU type, by its key). They live in the page's `vd.presets`:
 
 - `own`: the person's presets, per kind;
 - `edits`: changes to built-in presets, per kind and id, holding only the fields that
@@ -290,11 +290,32 @@ logs only the method and path. The page:
    address (also when written with `localhost`) and keeping the others;
 4. reads the account's memories and adds only the lines not there yet (blank lines and
    `#` comments skipped);
-5. creates or updates the model `vd-<name>` on the model the Deck loads, with the
+5. for an admin: sets GitHub's tool server with `webui_github` (`github.rs`), so the
+   token goes from the program to Open WebUI and never through the page. It reads the
+   tool servers (`/api/v1/configs/connectors`, or `tool_servers` before 0.14), drops
+   VastDeck's entry and, with GitHub tools on and a token saved, adds it again:
+   `type: mcp`, `url: https://api.githubcopilot.com/mcp/`, bearer auth with the token,
+   and the headers `X-MCP-Readonly: true` and `X-MCP-Toolsets` from the preset. With no
+   access grants the server is for admins only. Off and not there, nothing is written;
+6. creates or updates the model `vd-<name>` on the model the Deck loads, with the
    system prompt, `num_ctx`, `think` and `function_calling` in `params`, and the web
    search, memory and built-in tools capabilities and default features in `meta`.
    An update keeps the `params` and `meta` fields the preset does not set, so changes
-   made by hand in Open WebUI survive.
+   made by hand in Open WebUI survive. `meta.toolIds` keeps the tools added by hand and
+   holds `server:mcp:vastdeck-github` only when step 5 set it (Open WebUI refuses a
+   model whose tool server is gone).
+
+**GitHub token:** **Make a token on GitHub** opens
+`https://github.com/settings/personal-access-tokens/new` with GitHub's template
+parameters (`name`, `description`, `expires_in=90`, and `contents`, `issues`,
+`pull_requests`, `actions` set to `read`). `github_set_token` checks its form (`github_pat_`, `ghp_`, `gho_`,
+`ghu_`) and keeps it in `settings.json` (owner-only); `github_status` tells the page
+only its kind and last 4 characters. `github_check` calls `GET /user` (whose it is;
+`x-oauth-scopes` for a classic token's scopes, of which the ones that can change things
+are named; `github-authentication-token-expiration`), then GitHub's MCP server
+(`initialize`, then `tools/list` with the `Mcp-Session-Id` it gave) with the preset's
+headers, and reports how many tools it offers. The token is in backups and keys sync
+(`githubToken`, locked) and nowhere else.
 
 The system prompt is chosen for the model's kind: an uncensored model (one found with
 the Abliterated switch, or whose names say abliterated, uncensored and the like) gets
