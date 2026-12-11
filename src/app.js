@@ -881,6 +881,11 @@ function applyInstance(i){
 const stoppedLike = () => ["exited","stopped","stopping"].includes(conn.status) || (conn.intended === "stopped" && conn.status !== "running");
 // True while the tracked instance costs the hourly rate.
 const billing = () => !!conn.id && !stoppedLike();
+// True when SSH can reach the instance: a followed one must be running (stopped,
+// stopping and still starting ones cannot be reached); an address pasted by hand has
+// no status, so it counts as up.
+const instUp = () => !!conn.host && (!conn.id || (conn.status === "running" && !stoppedLike()));
+let lastInstUp = null;
 const statusText = () => conn.status + (conn.msg && conn.status !== "running" ? " — " + conn.msg.slice(0, 80) : "");
 function fmtAge(start){
   const s = Date.now() / 1000 - start; if(!(s > 0)) return "";
@@ -915,10 +920,16 @@ function renderConn(){
   $("i-credit").textContent = cr;
   $("p-ollama").value = conn.ollamaPort; $("p-chat").value = conn.chatPort; $("p-local").value = conn.localChat;
   $("m-addr").value = addr; if(document.activeElement !== $("m-ollama")) $("m-ollama").value = conn.ollamaPort;
-  const has = !!conn.host;
-  ["btn-i-prep","btn-i-tunnel","btn-i-chat","btn-i-health","btn-i-update","btn-cmd","btn-mdl-check"].forEach(b => $(b).disabled = !has);
-  // What was read belongs to the instance it was read on.
+  // Everything that goes over SSH waits for the instance to run. An open tunnel can
+  // always be closed (and its chat opened) whatever the instance's state.
+  const up = instUp(), why = conn.id && !up ? "The instance is not running. Start it first." : "";
+  ["btn-i-prep","btn-i-health","btn-i-update","btn-cmd","btn-mdl-check"].forEach(b => { $(b).disabled = !up; $(b).title = why; });
+  ["btn-i-tunnel","btn-i-chat"].forEach(b => { $(b).disabled = !up && !tunnelUp; $(b).title = !up && !tunnelUp ? why : ""; });
+  // What was read belongs to the instance it was read on. The list is drawn again
+  // when the instance starts or stops (its Delete buttons need it running).
   if(rmt && rmt.host !== conn.host + ":" + conn.port){ rmt = null; renderModels(); }
+  else if(up !== lastInstUp){ renderModels(); }
+  lastInstUp = up;
   ["btn-i-stop","btn-i-destroy"].forEach(b => $(b).disabled = !conn.id);
   $("btn-i-refresh").disabled = !hasKey;
   $("btn-i-stop").textContent = conn.id && stoppedLike() ? "Start instance" : "Stop instance";
@@ -1035,7 +1046,11 @@ async function checkModels(){
 const sameModel = (a, b) => !!a && !!b && (a === b || a === b + ":latest" || a + ":latest" === b);
 function renderModels(){
   const d = $("mdl-disk"), list = $("mdl-list"); d.textContent = ""; list.textContent = "";
-  if(!rmt){ $("mdl-n").textContent = ""; return; }
+  if(!rmt){
+    $("mdl-n").textContent = "";
+    if(conn.id && !instUp()) list.appendChild(el("p", "hint", "The instance is not running: start it to see its models and disk."));
+    return;
+  }
   const chat = plan && plan.id, tags = rmt.tags || [], k = rmt.disk;
   if(k){
     const pct = Math.min(100, Math.round(k.used / k.size * 100)), low = k.avail < k.size * 0.1 || k.avail < 5e9;
@@ -1073,6 +1088,7 @@ function renderModels(){
     }
     if(MODEL_RE.test(name)){
       const del = el("button", "btn sm danger", "Delete"); del.type = "button";
+      if(!instUp()){ del.disabled = true; del.title = "The instance is not running. Start it first."; }
       confirmClick(del, sameModel(name, chat) ? "Click again: Prepare downloads it again" : "Click again: deletes it", () => deleteModel(name));
       row.appendChild(del);
     }
@@ -1839,7 +1855,10 @@ async function provision(){
 // (a network hiccup, the PC waking from sleep), opens it again.
 async function pollTunnel(){
   if(!inApp) return;
-  const show = up => { $("i-tunnel").textContent = tunnelText(up); $("btn-i-tunnel").textContent = up ? "Close tunnel" : "Open tunnel"; };
+  const show = up => {
+    $("i-tunnel").textContent = tunnelText(up); $("btn-i-tunnel").textContent = up ? "Close tunnel" : "Open tunnel";
+    ["btn-i-tunnel","btn-i-chat"].forEach(b => { $(b).disabled = !up && !instUp(); });
+  };
   let up = false; try{ up = await inv("tunnel_status"); }catch(e){}
   show(up); tunnelUp = up;
   webSync();

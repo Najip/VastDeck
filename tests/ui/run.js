@@ -98,6 +98,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
       {'vd.conn': {id: 77, host: "ssh4.vast.ai", port: 12345, status: "running — stale", dph: 1.7, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
     await t.page.waitForTimeout(100);
     ok((await t.text('btn-i-stop')) === 'Start instance', 'start-up sync noticed it is stopped');
+    const sshBtns = ['btn-mdl-check', 'btn-i-health', 'btn-i-prep', 'btn-i-update', 'btn-cmd', 'btn-i-tunnel', 'btn-i-chat'];
+    ok(await t.page.evaluate(ids => ids.every(id => document.getElementById(id).disabled), sshBtns), 'while it is stopped, the SSH buttons (models Refresh too) are greyed out');
+    ok(/not running/.test(await t.text('mdl-list')) && /Start it first/.test(await t.page.evaluate(() => document.getElementById('btn-mdl-check').title)), 'and the models section says why');
     await t.page.click('#btn-launch');
     await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
     const f = await t.fake(), a = await t.activity();
@@ -105,6 +108,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(calls(f, 'vast_create').length === 0 && calls(f, 'vast_search').length === 0, 'did not rent or search again');
     ok(has(a, /is stopped\. Starting it/), 'activity explains the resume');
     ok(f.opened[0] === 'http://localhost:8080', 'chat opened');
+    ok(await t.page.evaluate(ids => ids.every(id => !document.getElementById(id).disabled), sshBtns) && !/not running/.test(await t.text('mdl-list')), 'running again: they work again');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
