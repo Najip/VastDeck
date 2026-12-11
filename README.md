@@ -40,6 +40,16 @@ drives are credited in [CREDITS.md](CREDITS.md).
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 
+**A reserved rental.** Card 5 has two folded lines for the instance VastDeck follows.
+**Reserve: prepay for a discount** reserves an instance you rented on demand, or adds
+more to a reserved one: choose 1, 3 or 6 months, and the button names the amount (for
+a first reservation, less VastDeck's estimate of the host's discount; Vast works out
+the real one and VastDeck shows its figures). The **Reserved** line shows what would
+come back if it were destroyed now, the discount so far and the term, as Vast reports
+them. **Fix it without renting again** reads the instance's log without SSH, restarts
+it, or starts it fresh from its image (downloaded models are then gone); both keep the
+machine and its GPU, so the reservation stays, and VastDeck reconnects by itself.
+
 **More than one instance.** **Find offers** (step 4 of the Deck) works while you
 have an instance: rent as many as you like. VastDeck follows one of them in card 5;
 the others are listed under it in **Also on your Vast account**, where **Use** switches

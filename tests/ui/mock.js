@@ -386,7 +386,14 @@
       if(a.state === "running" && st.startSeq && st.startSeq[a.id]){ st.statusSeq[a.id] = st.startSeq[a.id]; delete st.startSeq[a.id]; } } return null; },
     vast_destroy: a => { st.instances = st.instances.filter(x => x.id !== a.id); return null; },
     // A reserved rental's prepayment: st.prepayError fails it, else Vast's figures.
-    vast_prepay: a => { if(st.prepayError) throw st.prepayError; st.credit -= a.amount; return {months: 2.98, discount: 0.3}; },
+    vast_prepay: a => { if(st.prepayError) throw st.prepayError; st.credit -= a.amount;
+      st.deposits = st.deposits || {}; const d = st.deposits[a.id] || {refundable: 0, discount: 0, months: 0};
+      st.deposits[a.id] = {refundable: d.refundable + a.amount, discount: d.discount, months: 2.98}; return {months: 2.98, discount: 0.3}; },
+    // A reserved instance's deposit (st.deposits by id), restarting in place, and its log.
+    vast_deposit: a => (st.deposits || {})[a.id] || null,
+    vast_restart: a => { const i = st.instances.find(x => x.id === a.id); if(!i) throw "Vast.ai answered 404: no such instance";
+      st.restarts = (st.restarts || []).concat([[a.id, !!a.fresh]]); return null; },
+    vast_logs: a => { if(st.logsError) throw st.logsError; return (st.logText || "Starting Ollama...\nOllama is listening on 127.0.0.1:11434") + "\n(tail " + a.tail + ")"; },
     vast_add_key: () => "added", vast_attach_key: () => null,
     ssh_forget: () => null,
     ssh_test: a => { const k = a.host + ":" + a.port, f = st.sshFail[k];

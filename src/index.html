@@ -255,6 +255,7 @@
             <div class="row"><span class="k">Status</span><span class="v" id="i-status">—</span></div>
             <div class="row"><span class="k">SSH address</span><span class="v" id="i-addr">—</span></div>
             <div class="row"><span class="k">Cost</span><span class="v" id="i-cost">—</span></div>
+            <div class="row" id="i-rsv-row" hidden><span class="k">Reserved</span><span class="v" id="i-rsv">—</span></div>
             <div class="row"><span class="k">Vast credit</span><span class="v" id="i-credit">—</span></div>
             <div class="row"><span class="k">Tunnel</span><span class="v" id="i-tunnel">closed</span></div>
           </div>
@@ -279,6 +280,24 @@
             <button class="btn sm danger" id="btn-i-destroy">Destroy instance</button>
             <button class="btn sm" data-url="https://cloud.vast.ai/instances/">View in Vast console</button>
           </div>
+          <!-- A reserved (prepaid) rental: reserve the followed instance, or prepay more. -->
+          <details class="more" id="rsv" hidden>
+            <summary>Reserve: prepay for a discount <span class="moren" id="rsv-n"></span></summary>
+            <div class="rsv-row"><select id="sel-rsv" aria-label="How long to prepay for"></select><span class="grow" id="txt-rsv"></span>
+              <button class="btn sm" id="btn-rsv">Prepay</button></div>
+            <p class="hint">The prepaid credit stays with this instance and pays its hours at the host's discount. Destroying it early takes the discount back, plus a fee; stopping it frees its GPU for others. Prepay a whole term at once: a little added near the end can lower the discount.</p>
+          </details>
+          <!-- Fixing the followed instance on its machine, so a reservation is kept. -->
+          <details class="more" id="fix" hidden>
+            <summary>Fix it without renting again</summary>
+            <div class="btns" style="margin-top:6px">
+              <button class="btn sm" id="btn-fix-log">Read its log</button>
+              <button class="btn sm" id="btn-fix-restart">Restart it</button>
+              <button class="btn sm danger" id="btn-fix-fresh">Start it fresh</button>
+            </div>
+            <pre class="logbox" id="fix-log" hidden></pre>
+            <p class="hint">Restart keeps everything on its disk. Start fresh makes it again from its image, so downloaded models are gone and come down again. Both keep the machine and its GPU, so a reserved instance stays reserved; VastDeck reconnects when it runs again.</p>
+          </details>
           <details class="more" id="mdl">
             <summary>Models and disk on the instance <span class="moren" id="mdl-n"></span></summary>
             <div class="mdisk" id="mdl-disk"></div>

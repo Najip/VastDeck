@@ -2071,6 +2071,54 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AE. a reserved rental: reserve the followed instance, prepay more, read its deposit; fix it in place');
+  {
+    // Following #95, rented on demand at $0.60/hr, on a host that gives up to 40% off.
+    const inst = {id: 95, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]], discount_max: 0.4};
+    let t = await open(browser, { instances: [inst], credit: 1000 },
+      {'vd.conn': {id: 95, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", sshOk: "ssh4.vast.ai:12345", dph: 0.6, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForFunction(() => !document.getElementById('rsv').hidden, null, {timeout: 5000});
+    ok(await t.page.locator('#i-rsv-row').isHidden() && !(await t.page.locator('#rsv').evaluate(d => d.open)) && !(await t.page.locator('#fix').evaluate(d => d.open)),
+       'on demand: no Reserved line; Reserve and Fix are folded lines');
+    await t.page.click('#rsv > summary');
+    ok(await t.text('btn-rsv') === 'Reserve' && await t.text('txt-rsv') === 'about $350.40', '1 month: the price for that long, less half the host\'s 40%: ' + await t.text('txt-rsv'));
+    await t.page.selectOption('#sel-rsv', '3');
+    ok(await t.text('txt-rsv') === 'about $919.80', '3 months, less 30%: ' + await t.text('txt-rsv'));
+    const armed = await dbl(t.page, '#btn-rsv');
+    ok(armed === 'Click again: prepays $919.80', 'the button names the amount: ' + armed);
+    await t.page.waitForTimeout(300); await t.idle();
+    ok(JSON.stringify(calls(await t.fake(), 'vast_prepay').map(c => c[1])) === '[{"id":95,"amount":919.8}]', 'prepaid once to #95');
+    ok(has(await t.activity(), /^Instance #95 is reserved: \$919\.80 prepaid, for 2\.98 months at 30% off \(Vast's figures\)\./), 'Vast\'s figures reported');
+    await t.page.waitForFunction(() => !document.getElementById('i-rsv-row').hidden, null, {timeout: 4000}).catch(() => {});
+    ok(await t.text('i-rsv') === '$919.80 back if destroyed now · term 3.0 months' && await t.text('rsv-n') === '(reserved)', 'the deposit as Vast reports it: ' + await t.text('i-rsv'));
+    ok(await t.text('btn-rsv') === 'Prepay more' && await t.text('txt-rsv') === 'about $1314.00 more', 'more is counted at the price now, no second discount: ' + await t.text('txt-rsv'));
+    // Too little credit for more: nothing sent.
+    await t.page.evaluate(() => { window.__FAKE.credit = 50; });
+    await dbl(t.page, '#btn-rsv'); await t.page.waitForTimeout(300); await t.idle();
+    ok(calls(await t.fake(), 'vast_prepay').length === 1 && has(await t.activity(), /Your Vast credit \(\$50\.00\) does not cover \$1314\.00/), 'too little credit: nothing prepaid');
+    // Fix in place: the log, then a restart that reconnects.
+    await t.page.click('#fix > summary');
+    await t.page.click('#btn-fix-log'); await t.idle();
+    ok(/^Starting Ollama\.\.\.\nOllama is listening on 127\.0\.0\.1:11434\n\(tail 200\)$/.test(await t.page.locator('#fix-log').innerText()), 'the last 200 lines of its log, without SSH');
+    await dbl(t.page, '#btn-fix-restart');
+    await t.page.waitForFunction(() => (window.__FAKE.restarts || []).length === 1 && window.__FAKE.tunnelUp, null, {timeout: 8000}).catch(() => {});
+    await t.idle(8000);
+    ok(JSON.stringify((await t.fake()).restarts) === '[[95,false]]' && has(await t.activity(), /^Instance #95 is restarting\. VastDeck reconnects when it runs again\./), 'restarted in place');
+    ok((await t.fake()).tunnelUp === true && (await t.conn()).id === 95, 'and reconnected');
+    ok(await t.page.evaluate(() => { const b = document.getElementById('btn-fix-fresh'); b.click(); const a = b.textContent; b.click(); return a; }) === 'Click again: models go', 'Start fresh warns that models go');
+    await t.page.waitForFunction(() => (window.__FAKE.restarts || []).length === 2, null, {timeout: 8000}).catch(() => {});
+    await t.idle(8000);
+    ok(JSON.stringify((await t.fake()).restarts[1]) === '[95,true]' && has(await t.activity(), /is being made fresh from its image\. Its downloaded models are gone/), 'made fresh in place');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+    // An interruptible instance cannot be reserved.
+    t = await open(browser, { instances: [Object.assign({}, inst, {bid: true})] },
+      {'vd.conn': {id: 95, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", dph: 0.6, bid: true, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForFunction(() => !document.getElementById('rsv').hidden, null, {timeout: 5000});
+    ok(await t.page.isDisabled('#btn-rsv') && await t.text('txt-rsv') === 'An interruptible instance cannot be reserved.', 'interruptible: Reserve is off, and says why');
+    await t.ctx.close();
+  }
+
   console.log('AA. how the window is drawn: the way in use, the choice, and the fallback');
   {
     // Windows, Lite: Automatic is DirectX, else the CPU.

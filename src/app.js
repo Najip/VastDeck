@@ -133,6 +133,7 @@ const RENT_TEXT = {
   bid: "Interruptible: you bid for the machine, which costs less, but Vast pauses the instance when someone bids more or rents it on demand. " +
        "It starts again by itself when your bid is the highest, with its disk kept. A higher bid is paused less often.",
   reserved: m => "Reserved: VastDeck rents on demand, then prepays " + monthsText(m) + " to the instance for the host's discount (the price shown is VastDeck's estimate; Vast works out the real one). " +
+       "Plan the Disk for every model you will keep there: a disk cannot grow later. " +
        "The prepaid credit stays with that instance: destroying it early takes back the discount plus a 5% fee, and stopping it frees its GPU for others. Only machines that give a discount and stay listed that long are shown."};
 const rentalWant = () => opt.rent === "bid" ? " Interruptible, bidding " + (opt.bid ? opt.bid + "% over the lowest bid" : "the lowest bid that wins") + "."
   : opt.rent === "reserved" ? " Reserved for " + monthsText(opt.term) + "." : "";
@@ -940,11 +941,13 @@ async function useGpus(){
 }
 
 // ---------------------------------------------------------------- Deck: instance state
-const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"", label:"", bid:false,
+const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"", label:"", bid:false, discountMax:null,
                sshOk:"", chatFound:true, liveChat:0, liveApi:0, shared:false, lanIp:"", wantTunnel:false};
 const conn = Object.assign({}, CONN0, {ollamaPort:11434, chatPort:8080, localChat:8080}, store.get("vd.conn", {}));
 conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
 let credit = null, hasKey = false, account = [];
+// A reserved instance's deposit as Vast last reported it (see refreshDeposit).
+let depo = null, depoAt = 0;
 const lanOn = () => !!store.get("vd.lan", false);
 // The device VastDeck runs on, in messages: the Android module runs on a phone.
 const dev = () => os === "android" ? "phone" : os === "macos" ? "Mac" : "PC";
@@ -968,6 +971,7 @@ function applyInstance(i){
   if(i.gpu) conn.gpu = i.gpu;
   if(i.label != null) conn.label = i.label;
   if(i.bid) conn.bid = true;
+  if(i.discount_max != null) conn.discountMax = i.discount_max;
   conn.addrs = Array.isArray(i.addrs) ? i.addrs : [];
   if(conn.addrs.length && !conn.addrs.some(a => a.host === conn.host && a.port === conn.port)){
     conn.host = conn.addrs[0].host; conn.port = conn.addrs[0].port; conn.sshOk = "";
@@ -1031,11 +1035,13 @@ function renderConn(){
   else if(rv) cost += " · reserved" + (rv.off != null ? " at " + (Math.round(rv.off * 1000) / 10) + "% off" : "");
   if(conn.dph && conn.start && conn.status === "running"){ const age = fmtAge(conn.start); if(age) cost += " · created " + age + " ago"; }
   $("i-cost").textContent = cost;
-  // The credit runs down for every instance that bills, not only this one.
-  const runs = othersBilling(), rate = (billing() ? Number(conn.dph) || 0 : 0) + runs.reduce((t, i) => t + (Number(i.dph) || 0), 0);
+  // The credit runs down for every instance that bills, not only this one; a reserved
+  // one is paid from its own deposit instead.
+  const own = billing() && !reservedOf(conn.id), runs = othersBilling().filter(i => !reservedOf(i.id));
+  const rate = (own ? Number(conn.dph) || 0 : 0) + runs.reduce((t, i) => t + (Number(i.dph) || 0), 0);
   let cr = credit == null ? "—" : "$" + credit.toFixed(2);
   if(credit != null && rate > 0){
-    const n = (billing() ? 1 : 0) + runs.length;
+    const n = (own ? 1 : 0) + runs.length;
     cr += " · about " + Math.max(0, credit / rate).toFixed(1) + " h at " + (runs.length ? "$" + rate.toFixed(3) + "/hr for " + n + " running instance" + (n > 1 ? "s" : "") : "this rate");
   }
   $("i-credit").textContent = cr;
@@ -1051,6 +1057,7 @@ function renderConn(){
   else if(up !== lastInstUp){ renderModels(); }
   lastInstUp = up;
   ["btn-i-stop","btn-i-destroy"].forEach(b => $(b).disabled = !conn.id);
+  renderReserve();
   $("btn-i-refresh").disabled = !hasKey;
   $("btn-i-stop").textContent = conn.id && stoppedLike() ? "Start instance" : "Stop instance";
   renderLan();
@@ -1525,7 +1532,7 @@ async function syncAccount(opts){
   }
   const here = new Set(account.map(i => String(i.id)).concat(conn.id ? [String(conn.id)] : []));
   Object.keys(reservedAll()).forEach(k => { if(!here.has(k)) reservedSet(k, null); });
-  saveConn(); renderAccount();
+  saveConn(); renderAccount(); refreshDeposit(false);
   return account;
 }
 // Quiet background sync when the Deck tab opens (at most twice a minute).
@@ -1557,6 +1564,7 @@ async function tick(){
       }
       saveConn();
     }
+    refreshDeposit(false);
     // The other instances too: the credit line and the close-window question count them.
     const list = await inv("vast_instances");
     if(busy) return;
@@ -1746,21 +1754,87 @@ async function rentAndLaunch(offer){
 // Prepays the reserved term to a new instance: the amount confirmed on the Rent
 // button, sent once. When it does not go through, the instance stays on demand.
 async function reserveInstance(id, offer){
-  const amount = Number(offer.prepay);
-  act("Prepaying $" + amount.toFixed(2) + " to instance #" + id + " for about " + monthsText(offer.months) + " at the host's discount…", "step");
-  try{
-    const r = await inv("vast_prepay", {id, amount}) || {};
-    const months = r.months != null ? Number(r.months) : null, off = r.discount != null ? Number(r.discount) : null;
-    reservedSet(id, {paid: amount, months, off});
-    act("Instance #" + id + " is reserved: $" + amount.toFixed(2) + " prepaid" + (months != null ? ", for " + months.toFixed(2) + " months" : "") +
-      (off != null ? " at " + (Math.round(off * 1000) / 10) + "% off" : "") + " (Vast's figures).", "good");
-    renderConn();
-  }catch(e){
+  try{ await prepayTo(id, Number(offer.prepay), offer.months); }
+  catch(e){
     const m = msg(e);
     if(/^Could not reach/.test(m)) act("VastDeck could not tell whether the prepayment to instance #" + id + " went through (" + m + "). Check the instance on vast.ai before trying again: it may be reserved already.", "err");
     else act("The prepayment did not go through (" + m + "). Instance #" + id + " runs on demand at $" + Number(offer.dph_total || 0).toFixed(3) +
       "/hr: reserve it later with the discount badge on vast.ai's Instances page, or destroy it.", "err");
   }
+}
+// Prepays `amount` to an instance (sent once) and reports Vast's figures.
+async function prepayTo(id, amount, months){
+  act("Prepaying $" + amount.toFixed(2) + " to instance #" + id + " for about " + monthsText(months) + " at the host's discount…", "step");
+  const r = await inv("vast_prepay", {id, amount}) || {};
+  const got = r.months != null ? Number(r.months) : null, off = r.discount != null ? Number(r.discount) : null, was = reservedOf(id);
+  reservedSet(id, {paid: Math.round(((was && was.paid) || 0) * 100 + amount * 100) / 100, months: got, off});
+  act("Instance #" + id + " is reserved: $" + amount.toFixed(2) + " prepaid" + (got != null ? ", for " + got.toFixed(2) + " months" : "") +
+    (off != null ? " at " + (Math.round(off * 1000) / 10) + "% off" : "") + " (Vast's figures).", "good");
+  depoAt = 0; renderConn(); refreshDeposit(true);
+}
+// ---------------------------------------------------------------- Deck: a reserved instance, and fixing one in place
+// The deposit of the followed instance (vast_deposit), read at most once a minute.
+async function refreshDeposit(force){
+  if(!inApp || !conn.id || !hasKey){ depo = null; return; }
+  if(!force && depo && depo.id === conn.id && Date.now() - depoAt < 60000) return;
+  depoAt = Date.now();
+  const id = conn.id;
+  try{
+    const d = await inv("vast_deposit", {id});
+    depo = Object.assign({id}, d || {});
+    // Reserved elsewhere (in the Vast console, say): known from here on.
+    if(d && Number(d.refundable) > 0 && !reservedOf(id)) reservedSet(id, {paid: null, months: d.months != null ? Number(d.months) : null, off: null});
+  }catch(e){}   // extra information only
+  renderReserve();
+}
+// What prepaying for `m` months costs: the price now for that long, less the host's
+// discount when it is the first reservation (VastDeck's estimate, as for offers).
+function reserveAmount(m){
+  const rate = Number(conn.dph) || 0;
+  const off = !reservedOf(conn.id) && conn.discountMax > 0 ? Math.min(conn.discountMax, 0.9) * ({1: 0.5, 3: 0.75, 6: 1})[m] : 0;
+  return Math.round(rate * (1 - off) * 730 * m * 100) / 100;
+}
+function renderReserve(){
+  const rv = reservedOf(conn.id), d = depo && depo.id === conn.id ? depo : null;
+  const on = !!conn.id && (!!rv || (d && Number(d.refundable) > 0));
+  $("i-rsv-row").hidden = !on;
+  if(on) $("i-rsv").textContent = [d && d.refundable != null ? "$" + Number(d.refundable).toFixed(2) + " back if destroyed now" : rv && rv.paid ? "$" + Number(rv.paid).toFixed(2) + " prepaid" : "",
+    d && Number(d.discount) > 0 ? "$" + Number(d.discount).toFixed(2) + " saved so far" : "",
+    d && Number(d.months) > 0 ? "term " + Number(d.months).toFixed(1) + " months" : rv && rv.months ? "about " + Number(rv.months).toFixed(1) + " months" : ""].filter(Boolean).join(" · ") || "yes";
+  $("rsv").hidden = $("fix").hidden = !conn.id;
+  $("rsv-n").textContent = on ? "(reserved)" : "";
+  const m = parseInt($("sel-rsv").value, 10) || 1, a = reserveAmount(m), can = !!conn.id && !conn.bid && a >= 1;
+  $("btn-rsv").disabled = !can;
+  $("btn-rsv").textContent = on ? "Prepay more" : "Reserve";
+  $("txt-rsv").textContent = conn.bid ? "An interruptible instance cannot be reserved." : a >= 1 ? "about $" + a.toFixed(2) + (on ? " more" : "") : "Refresh to read its price.";
+}
+async function reserveFollowed(){
+  const id = conn.id, m = parseInt($("sel-rsv").value, 10) || 1, amount = reserveAmount(m);
+  if(!id) throw "Follow an instance first.";
+  if(conn.bid) throw "An interruptible instance cannot be reserved: Vast reserves on-demand instances only.";
+  if(!(amount >= 1)) throw "VastDeck does not know this instance's price yet. Press Refresh, then try again.";
+  const c = await refreshCredit();
+  if(c != null && c < amount) throw "Your Vast credit ($" + c.toFixed(2) + ") does not cover $" + amount.toFixed(2) + ". Add credit in the Vast console (Billing), or choose a shorter time.";
+  await prepayTo(id, amount, m);
+}
+async function readLog(){
+  if(!conn.id) throw "Follow an instance first.";
+  const box = $("fix-log"); box.hidden = false; box.textContent = "Reading instance #" + conn.id + "'s log…";
+  const t = await inv("vast_logs", {id: conn.id, tail: 200, daemon: false});
+  box.textContent = t || "The log is empty."; box.scrollTop = box.scrollHeight;
+}
+// Restarts the followed instance (or makes it fresh from its image) on its machine,
+// then reconnects as Provision & launch would.
+async function restartFollowed(fresh){
+  const id = conn.id;
+  if(!id) throw "Follow an instance first.";
+  conn.wantTunnel = false; try{ await inv("tunnel_stop"); }catch(e){}
+  await inv("vast_restart", {id, fresh});
+  conn.status = fresh ? "recycling" : "rebooting"; conn.sshOk = ""; saveConn(); pollTunnel();
+  act(fresh ? "Instance #" + id + " is being made fresh from its image. Its downloaded models are gone; VastDeck downloads the model again when it runs."
+            : "Instance #" + id + " is restarting. VastDeck reconnects when it runs again.", "good");
+  await nap(10000);   // Vast takes a moment to show it restarting
+  await resumeInstance(Object.assign({}, plan));
 }
 // Waits until Vast reports the instance as running with an SSH address.
 // `resume`: the instance was stopped and is being started again.
@@ -2622,6 +2696,12 @@ function wire(){
   $("in-cmd").addEventListener("input", () => { tookSecret($("in-cmd"), "txt-cmd"); });
   wireHelp(); wireQuit(); wireWeb();
   $("sel-draw").onchange = drawingSet;
+  TERMS.forEach(n => { const o = el("option", null, monthsText(n)); o.value = String(n); $("sel-rsv").appendChild(o); });
+  $("sel-rsv").onchange = renderReserve;
+  confirmClick($("btn-rsv"), () => "Click again: prepays $" + reserveAmount(parseInt($("sel-rsv").value, 10) || 1).toFixed(2), () => guarded("Reserve", reserveFollowed));
+  $("btn-fix-log").onclick = () => guarded("Read log", readLog);
+  confirmClick($("btn-fix-restart"), "Click again to restart", () => preempt("Restart", () => restartFollowed(false)));
+  confirmClick($("btn-fix-fresh"), "Click again: models go", () => preempt("Start fresh", () => restartFollowed(true)));
 
   // Log tab
   const logPrefs = Object.assign({on:true, diag:false}, store.get("vd.log", {}));
