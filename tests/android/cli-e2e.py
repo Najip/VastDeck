@@ -751,6 +751,10 @@ try:
     r = call("terminal_tools", {"action": "install", "ids": ["cli", "re-android"]})
     have = {p["id"]: p["have"] for p in r.get("ok", {}).get("packs", [])}
     ok(r.get("ok", {}).get("missing") == ["jadx"] and have.get("cli") is True and have.get("re-android") is False and r["ok"]["restarted"] is True, "tools: installed in the distribution, what failed is told: " + json.dumps(r)[:300])
+    ok(not open(os.path.join(W, "tools-in.sh")).read().startswith("UPD=1"), "tools: an install is not an update")
+    r = call("terminal_tools", {"action": "update", "ids": ["cli"]})
+    ok(r.get("ok", {}).get("ok") == ["cli"] and open(os.path.join(W, "tools-in.sh")).read().startswith("UPD=1\n"), "tools: an update runs the same with the update switch")
+    call("terminal_tools", {"action": "install", "ids": ["cli", "re-android"]})
     ins = open(os.path.join(W, "tools-in.sh")).read()
     ok("inst cli curl wget" in ins and "</dev/null" in ins and "--force-confold" in ins, "tools: apt is not left waiting for an answer")
     ok("OPEN_TERMINAL_EXECUTE_DESCRIPTION='Installed here and ready to use" in open(os.path.join(W, "server.sh")).read() and call("terminal_status")["ok"]["running"],

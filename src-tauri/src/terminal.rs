@@ -374,7 +374,10 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
         if action == "list" {
             return Ok(listed(&app));
         }
-        let install = action == "install";
+        // An update is an install that also upgrades what is there (devtools::updating).
+        let update = action == "update";
+        let install = action == "install" || update;
+        let up = |s: String| if update { devtools::updating(s, place == Place::Windows) } else { s };
         if install && ids.is_empty() {
             return Err("Tick at least one pack.".into());
         }
@@ -384,17 +387,17 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
             log(&app, false, format!("terminal: installing tools ({}) with {}: {}", place.key(), k.name(), ids.join(", ")));
         }
         let out = match (place, install) {
-            (Place::Windows, true) => run_ps(&devtools::windows_script(&ids)?, limit)?.1,
+            (Place::Windows, true) => run_ps(&up(devtools::windows_script(&ids)?), limit)?.1,
             (Place::Windows, false) => run_ps(&devtools::windows_check(), limit)?.1,
             (Place::Wsl, true) => {
                 let (code, first) = run_cmd(shell_root(&devtools::system_script(k, &ids)?), None, limit)?;
                 if code == 3 {
                     first
                 } else {
-                    first + &run(&(devtools::user_script(k, &ids)? + &devtools::check_script()), None, limit)?.1
+                    first + &run(&(up(devtools::user_script(k, &ids)?) + &devtools::check_script()), None, limit)?.1
                 }
             }
-            (_, true) => run(&devtools::unix_script(k, &ids)?, None, limit)?.1,
+            (_, true) => run(&up(devtools::unix_script(k, &ids)?), None, limit)?.1,
             (_, false) => run(&devtools::check_script(), None, Duration::from_secs(120))?.1,
         };
         let a = devtools::answer(&out);

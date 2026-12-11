@@ -392,6 +392,7 @@
           .map(p => ({id: p[0], name: p[1], about: "about " + p[1], on: ocs.plugins ? ocs.plugins.includes(p[0]) : p[2]})), model: (ocs.model || {})[s.place] || null}});
       st.toolCalls = (st.toolCalls || []).concat([[a.action, (a.ids || []).slice()]]);
       if(a.action === "list") return res(listed());
+      if(a.action === "update") a = Object.assign({}, a, {action: "install", update: true});
       if(a.action === "install" && !(a.ids || []).length) return rej("Tick at least one pack.");
       if(st.toolsNeed) return rej("The tools are installed with " + mgr + ", which is not there: it needs " + st.toolsNeed + ".");
       let missing = [], ok = [], restarted = false;

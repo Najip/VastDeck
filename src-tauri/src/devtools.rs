@@ -137,20 +137,24 @@ fi
 /// system can run (12.2 and later need Java 25, earlier ones 21), with `ghidra` and
 /// `analyzeHeadless` commands in ~/.local/bin.
 const GH_GET: &str = r#"echo '== ghidra =='
-if ghidra_home >/dev/null; then echo 'VD_OK=ghidra'; else
+G0=$(ghidra_home) || G0=
+if [ -n "$G0" ] && { [ "${UPD:-0}" != 1 ] || [ "$G0" != "$GH/current" ]; }; then echo 'VD_OK=ghidra'; else
   J=$(java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1); J=${J:-0}
   U=$(curl -fsSL -m 60 'https://api.github.com/repos/NationalSecurityAgency/ghidra/releases?per_page=20' 2>/dev/null | grep -o 'https://[^"]*/ghidra_[0-9.]*_PUBLIC_[0-9]*\.zip' | while read -r u; do
     v=${u##*/ghidra_}; v=${v%%_PUBLIC*}; maj=${v%%.*}; r=${v#*.}; min=${r%%.*}
     need=21; if [ "$maj" -gt 12 ] || { [ "$maj" -eq 12 ] && [ "$min" -ge 2 ]; }; then need=25; fi
     if [ "$J" -ge "$need" ]; then echo "$u"; break; fi
   done)
-  if [ "$J" -lt 21 ]; then echo 'VD_MISSING=ghidra (it needs a JDK 21 or newer, which could not be installed)'
+  # Updating: the release that would be fetched is the one in use already, or none was found.
+  W=${U##*/}; W=${W%_*}
+  if [ -n "$G0" ] && { [ -z "$U" ] || [ "$(basename "$(readlink -f "$GH/current")")" = "$W" ]; }; then echo 'VD_OK=ghidra'
+  elif [ "$J" -lt 21 ]; then echo 'VD_MISSING=ghidra (it needs a JDK 21 or newer, which could not be installed)'
   elif [ -z "$U" ]; then echo 'VD_MISSING=ghidra (no release was found: GitHub did not answer)'
   else
     mkdir -p "$GH" && curl -fL --retry 2 -o "$GH/dl.zip" "$U" </dev/null >/dev/null 2>&1 && unzip -q -o "$GH/dl.zip" -d "$GH" >/dev/null 2>&1
     rm -f "$GH/dl.zip"
-    D=$(ls -d "$GH"/ghidra_*_PUBLIC 2>/dev/null | sort -V | tail -1)
-    if [ -n "$D" ] && [ -f "$D/ghidraRun" ]; then
+    D="$GH/$W"
+    if [ -f "$D/ghidraRun" ]; then
       chmod +x "$D/ghidraRun" "$D/support/analyzeHeadless" 2>/dev/null
       ln -sfn "$D" "$GH/current"; mkdir -p "$HOME/.local/bin"
       printf '#!/bin/sh\nexec "%s/current/ghidraRun" "$@"\n' "$GH" > "$HOME/.local/bin/ghidra"
@@ -167,6 +171,7 @@ fi
 const REVA_GET: &str = r#"echo '== ghidra-mcp =='
 G=$(ghidra_home) || G=
 if [ -z "$G" ]; then echo 'VD_MISSING=ghidra-mcp (install the Ghidra pack first)'
+elif [ -d "$G/Ghidra/Extensions/ReVa" ] && [ "${UPD:-0}" != 1 ]; then echo 'VD_OK=ghidra-mcp'
 elif [ ! -w "$G/Ghidra/Extensions" ]; then echo "VD_MISSING=ghidra-mcp (you cannot write in $G: install ReVa from Ghidra itself, File > Install Extensions)"
 else
   V=$(sed -n 's/^application.version=//p' "$G/Ghidra/application.properties" | tr -d '\r' | head -1)
@@ -189,7 +194,7 @@ $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 "#;
 const GH_WIN_GET: &str = r#"Write-Output '== ghidra =='
-if (GhidraHome) { Write-Output 'VD_OK=ghidra' } else {
+if ((GhidraHome) -and -not $upd) { Write-Output 'VD_OK=ghidra' } else {
   if ((JavaMajor) -lt 21) {
     foreach ($i in @('EclipseAdoptium.Temurin.25.JDK', 'EclipseAdoptium.Temurin.21.JDK')) {
       cmd /c "winget install -e --id $i --accept-package-agreements --accept-source-agreements --silent 2>&1" | Out-Null
@@ -204,7 +209,9 @@ if (GhidraHome) { Write-Output 'VD_OK=ghidra' } else {
       $need = 21; if ([int]$Matches[1] -gt 12 -or ([int]$Matches[1] -eq 12 -and [int]$Matches[2] -ge 2)) { $need = 25 }
       if ($j -ge $need) { $u = $a.browser_download_url }
     } } }
-  if ($j -lt 21) { Write-Output 'VD_MISSING=ghidra (it needs a JDK 21 or newer, which could not be installed)' }
+  $have = GhidraHome; $want = if ($u) { ($u.Split('/')[-1]) -replace '_\d+\.zip$', '' } else { '' }
+  if ($have -and (-not $u -or (Split-Path $have -Leaf) -eq $want)) { Write-Output 'VD_OK=ghidra' }
+  elseif ($j -lt 21) { Write-Output 'VD_MISSING=ghidra (it needs a JDK 21 or newer, which could not be installed)' }
   elseif (-not $u) { Write-Output 'VD_MISSING=ghidra (no release was found: GitHub did not answer)' }
   else {
     $d = Join-Path $HOME '.vastdeck\ghidra'; New-Item -ItemType Directory -Force $d | Out-Null; $z = Join-Path $d 'dl.zip'
@@ -216,7 +223,8 @@ if (GhidraHome) { Write-Output 'VD_OK=ghidra' } else {
 "#;
 const REVA_WIN_GET: &str = r#"Write-Output '== ghidra-mcp =='
 $g = GhidraHome
-if (-not $g) { Write-Output 'VD_MISSING=ghidra-mcp (install the Ghidra pack first)' } else {
+if (-not $g) { Write-Output 'VD_MISSING=ghidra-mcp (install the Ghidra pack first)' }
+elseif ((Test-Path (Join-Path $g 'Ghidra\Extensions\ReVa')) -and -not $upd) { Write-Output 'VD_OK=ghidra-mcp' } else {
   $v = ''; foreach ($l in Get-Content (Join-Path $g 'Ghidra\application.properties')) { if ($l -match '^application\.version=(.+)$') { $v = $Matches[1].Trim() } }
   $u = $null
   try { $rels = Invoke-RestMethod -UseBasicParsing 'https://api.github.com/repos/cyberkaida/reverse-engineering-assistant/releases?per_page=10' -Headers @{ 'User-Agent' = 'VastDeck' } } catch { $rels = @() }
@@ -348,6 +356,10 @@ pub(crate) fn user_script(k: Kind, ids: &[String]) -> Result<String, String> {
     let packs = select(ids)?;
     let mut s = String::new();
     let (ghidra, reva) = (packs.iter().any(|p| p.id == "ghidra"), packs.iter().any(|p| p.id == "ghidra-mcp"));
+    // UPD=1 (see `updating`) makes this an update: pip upgrades, Ghidra and ReVa are fetched anew.
+    if packs.iter().any(|p| p.id == "re-python") {
+        s.push_str("PU=''; if [ \"${UPD:-0}\" = 1 ]; then PU=-U; fi\n");
+    }
     if ghidra || reva {
         s.push_str(GH_FN);
     }
@@ -364,8 +376,8 @@ pub(crate) fn user_script(k: Kind, ids: &[String]) -> Result<String, String> {
             "echo '== re-python =='\n\
              if command -v python3 >/dev/null 2>&1 && python3 -m venv \"{VENV}\" >/dev/null 2>&1; then\n  \
                \"{VENV}/bin/pip\" install -q --upgrade pip >/dev/null 2>&1\n  \
-               if \"{VENV}/bin/pip\" install -q {all} >/dev/null 2>&1; then echo 'VD_OK=re-python'; else\n    \
-                 for p in {all}; do \"{VENV}/bin/pip\" install -q \"$p\" >/dev/null 2>&1 || echo \"VD_MISSING=$p\"; done\n    \
+               if \"{VENV}/bin/pip\" install -q $PU {all} >/dev/null 2>&1; then echo 'VD_OK=re-python'; else\n    \
+                 for p in {all}; do \"{VENV}/bin/pip\" install -q $PU \"$p\" >/dev/null 2>&1 || echo \"VD_MISSING=$p\"; done\n    \
                  echo 'VD_PARTIAL=re-python'\n  \
                fi\n\
              else echo 'VD_MISSING=python3-venv'; fi\n"
@@ -434,6 +446,7 @@ pub(crate) fn windows_script(ids: &[String]) -> Result<String, String> {
         }
     }
     s.push_str("Refresh\n");
+    s.push_str("$pu = ''; if ($upd) { $pu = '-U' }\n");
     s.push_str(GH_WIN);
     if packs.iter().any(|p| p.id == "ghidra") {
         s.push_str(GH_WIN_GET);
@@ -452,7 +465,7 @@ pub(crate) fn windows_script(ids: &[String]) -> Result<String, String> {
                $vp = Join-Path $v 'Scripts\\python.exe'\n  \
                if (Test-Path $vp) {{\n    \
                  cmd /c \"`\"$vp`\" -m pip install -q --upgrade pip 2>&1\" | Out-Null\n    \
-                 foreach ($x in '{}'.Split(' ')) {{ cmd /c \"`\"$vp`\" -m pip install -q $x 2>&1\" | Out-Null; if ($LASTEXITCODE -ne 0) {{ Write-Output \"VD_MISSING=$x\" }} }}\n    \
+                 foreach ($x in '{}'.Split(' ')) {{ cmd /c \"`\"$vp`\" -m pip install -q $pu $x 2>&1\" | Out-Null; if ($LASTEXITCODE -ne 0) {{ Write-Output \"VD_MISSING=$x\" }} }}\n    \
                  Write-Output 'VD_OK=re-python'\n  \
                }} else {{ Write-Output 'VD_MISSING=python-venv' }}\n\
              }} else {{ Write-Output 'VD_MISSING=python (install the Python pack first, then this one)' }}\n",
@@ -616,6 +629,14 @@ pub(crate) fn opencode_list(chosen: &Value) -> Value {
     })).collect::<Vec<_>>())
 }
 
+/// Makes an install script an update: packages are upgraded by the package managers'
+/// own install (apt, Homebrew and winget upgrade what is there), the Python libraries
+/// with pip -U, OpenCode by its own upgrade, and Ghidra and ReVa are fetched anew when
+/// a newer release is there.
+pub(crate) fn updating(script: String, windows: bool) -> String {
+    (if windows { "$upd = $true\n" } else { "UPD=1\n" }).to_string() + &script
+}
+
 /// What a script answered: the packs that are there, the ones installed, the packages
 /// that could not be, and what it said it needs.
 #[derive(Default, Debug, PartialEq)]
@@ -776,6 +797,15 @@ mod tests {
         let c = check_script();
         assert!(c.contains("if ghidra_home >/dev/null; then echo VD_HAVE=ghidra; fi") && c.contains("[ -d \"$G/Ghidra/Extensions/ReVa\" ]; then echo VD_HAVE=ghidra-mcp"));
         assert!(!note(&json!({"ghidra-mcp": true}), false).contains("bridge"));
+    }
+
+    #[test]
+    fn an_update_upgrades_and_fetches_anew() {
+        let u = updating(user_script(Kind::Apt, &ids(&["re-python", "ghidra", "ghidra-mcp"])).unwrap(), false);
+        assert!(u.starts_with("UPD=1\n") && u.contains("PU=''; if [ \"${UPD:-0}\" = 1 ]; then PU=-U; fi") && u.contains("pip\" install -q $PU capstone"));
+        assert!(u.contains("[ \"${UPD:-0}\" != 1 ] || [ \"$G0\" != \"$GH/current\" ]") && u.contains("[ -d \"$G/Ghidra/Extensions/ReVa\" ] && [ \"${UPD:-0}\" != 1 ]"));
+        let w = updating(windows_script(&ids(&["re-python", "ghidra"])).unwrap(), true);
+        assert!(w.starts_with("$upd = $true\n") && w.contains("if ($upd) { $pu = '-U' }") && w.contains("(GhidraHome) -and -not $upd"));
     }
 
     #[test]

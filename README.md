@@ -262,7 +262,13 @@ runs, with that system's own package manager:
 | Ghidra bridge (ReVa) | the ReVa extension for Ghidra, so the chat's model can work in your open Ghidra window (see Add-ons for the chat) |
 
 The recommended packs are ticked; **Install ticked** installs them, **Check what is
-installed** looks without installing. In WSL2 and in Termux's distribution VastDeck uses
+installed** looks without installing. **Update ticked** brings the ticked packs that
+are installed up to date, so you choose what is updated (**Tick installed** ticks them
+all): their packages are upgraded by the package manager, the Python libraries with
+pip, OpenCode by its own upgrade, and Ghidra and ReVa move to their newest release when
+there is one (the Ghidra before stays in `~/.vastdeck/ghidra` until you delete it;
+update the Ghidra bridge together with Ghidra, since ReVa is built for one Ghidra
+version). In WSL2 and in Termux's distribution VastDeck uses
 apt (in WSL2 as its root, so no password is asked), on a Mac Homebrew, in Windows
 winget. Windows itself gets the programming packs, the Python libraries and Ghidra; the
 other reverse engineering packs are offered in WSL2. **Ghidra** is downloaded from its

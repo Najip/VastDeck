@@ -563,6 +563,10 @@ only makes scripts and reads their answers; `terminal.rs` and `termux.rs` run th
   installed" and "no upgrade" count as done. Packs without winget packages are not listed.
 - **Python reversing libraries** go into a venv of the person's own user
   (`~/.vastdeck/re-venv`), never the system's Python.
+- **Updating** (`update`, `devtools::updating`): the install script with `UPD=1` (in
+  PowerShell `$upd`) in front, for the ticked packs that are there. The package
+  managers' install already upgrades what is installed; the switch adds `pip -U`, and
+  makes Ghidra and ReVa look for a newer release instead of stopping at "it is there".
 - **The check** prints `VD_HAVE=<pack>` when all of a pack's programs are found. What
   it found is kept in settings.json (`terminal.tools.<place>`), so `list` asks nothing
   of WSL2 or PowerShell.

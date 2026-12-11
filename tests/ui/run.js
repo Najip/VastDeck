@@ -2570,6 +2570,18 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
        o.includes('Could not be installed with apt: jadx.') && o.includes('There now: Compilers and build tools.') &&
        o.includes("Open Terminal was started again, so the chat's model is told what is there."), 'what was installed and what was not: ' + o.join(' / '));
     ok(await stOf('build') === 'installed' && JSON.stringify(await ticked()) === '["re-android"]' && (await t.fake()).term.starts === 1, 'installed is marked, the failed one stays ticked, the terminal started again');
+    // Update: only the ticked packs that are there; Tick installed ticks exactly those.
+    ok(await t.page.isDisabled('#btn-tools-update') && await t.text('btn-tools-update') === 'Update ticked', 'nothing installed is ticked: nothing to update');
+    await t.page.click('#btn-tools-inst');
+    ok(JSON.stringify(await ticked()) === '["build"]' && await t.text('btn-tools-update') === 'Update ticked (1)', 'Tick installed ticks what is there');
+    await t.page.click('#tools-list input[data-pack="go"]');
+    await t.page.click('#btn-tools-update'); await done();
+    o = await toolsOut();
+    ok(/^Updating in WSL2 \(Ubuntu\): Compilers and build tools\./.test(o[0]) && o.includes('Up to date now: Compilers and build tools.') &&
+       JSON.stringify((await t.fake()).toolCalls.slice(-1)[0]) === '["update",["build"]]' && JSON.stringify(await ticked()) === '["go"]', 'Update takes the installed ones only; the rest stays ticked: ' + o.join(' / '));
+    await t.page.click('#btn-tools-none');
+    ok((await ticked()).length === 0 && await t.page.isDisabled('#btn-tools-install'), 'Untick all');
+    await t.page.click('#tools-list input[data-pack="re-android"]');
     // Tick recommended again: what is there is left out. Check alone installs nothing.
     await t.page.click('#btn-tools-rec');
     ok(!(await ticked()).includes('build') && (await ticked()).length === 8, 'recommended ticks leave out what is there');

@@ -1163,7 +1163,12 @@ function toolsRender(){
   const n = s ? toolsTicked.ids.length : 0;
   $("btn-tools-install").textContent = toolsBusy ? "Working…" : n ? "Install ticked (" + n + ")" : "Install ticked";
   $("btn-tools-install").disabled = off || !n;
+  // Updating is for packs that are there: the ticked ones among them.
+  const up = s ? s.packs.filter(p => p.have && toolsTicked.ids.includes(p.id)).length : 0;
+  $("btn-tools-update").textContent = up ? "Update ticked (" + up + ")" : "Update ticked";
+  $("btn-tools-update").disabled = off || !up;
   $("btn-tools-check").disabled = off; $("btn-tools-rec").disabled = off;
+  $("btn-tools-inst").disabled = off || !(s && s.packs.some(p => p.have)); $("btn-tools-none").disabled = off || !n;
   ocRender(off);
 }
 // OpenCode, once its pack is there: which model it uses (the Deck's, through the tunnel) and its add-ons.
@@ -1210,20 +1215,23 @@ async function ocApply(){
   }catch(e){ ocNote(msg(e), true); }
   finally{ toolsBusy = false; toolsRender(); }
 }
+// install: true (the ticked packs), "update" (the ticked packs that are there) or false (only look).
 async function toolsRun(install){
   if(toolsBusy || !inApp || !toolsSt) return;
   const out = $("tools-out"); out.innerHTML = "";
-  const say = (t, cls) => appendLine(out, t, cls), ids = install ? toolsTicked.ids.slice() : [];
+  const update = install === "update";
+  const say = (t, cls) => appendLine(out, t, cls),
+        ids = update ? toolsSt.packs.filter(p => p.have && toolsTicked.ids.includes(p.id)).map(p => p.id) : install ? toolsTicked.ids.slice() : [];
   const name = id => (toolsSt.packs.find(p => p.id === id) || {name: id}).name;
   toolsBusy = true; toolsRender();
   try{
-    say(install ? "Installing in " + toolsWhere() + ": " + ids.map(name).join(", ") + ". This can take a while; keep VastDeck open…" : "Looking in " + toolsWhere() + "…", "step");
-    const r = await inv("terminal_tools", {action: install ? "install" : "check", ids});
+    say(install ? (update ? "Updating in " : "Installing in ") + toolsWhere() + ": " + ids.map(name).join(", ") + ". This can take a while; keep VastDeck open…" : "Looking in " + toolsWhere() + "…", "step");
+    const r = await inv("terminal_tools", {action: update ? "update" : install ? "install" : "check", ids});
     toolsSt = r; if(r.status) termSt = r.status;
     const have = r.packs.filter(p => p.have).map(p => p.name);
     if(install){
       const done = ids.filter(i => (r.packs.find(p => p.id === i) || {}).have), not = ids.filter(i => !done.includes(i));
-      if(done.length) say("Installed: " + done.map(name).join(", ") + ".", "good");
+      if(done.length) say((update ? "Up to date now: " : "Installed: ") + done.map(name).join(", ") + ".", "good");
       if(not.length) say("Not complete: " + not.map(name).join(", ") + ".", "err");
       // What is there is no longer ticked; what failed stays ticked to try again.
       toolsTicked.ids = toolsTicked.ids.filter(i => !done.includes(i));
@@ -1342,6 +1350,9 @@ function psInit(){
   $("term-tools").addEventListener("toggle", () => { if($("term-tools").open) toolsLoad(); });
   $("btn-tools-install").onclick = () => toolsRun(true);
   $("btn-tools-check").onclick = () => toolsRun(false);
+  $("btn-tools-update").onclick = () => toolsRun("update");
+  $("btn-tools-inst").onclick = () => { if(toolsSt){ toolsTicked.ids = toolsSt.packs.filter(p => p.have).map(p => p.id); toolsRender(); } };
+  $("btn-tools-none").onclick = () => { if(toolsSt){ toolsTicked.ids = []; toolsRender(); } };
   $("btn-oc-apply").onclick = ocApply;
   ["opt-ad-trim", "opt-ad-auto", "opt-ad-ghidra", "sel-ad-keep", "sel-ad-old", "sel-ad-limit", "in-ad-gport"].forEach(i => $(i).addEventListener("change", () => { adSave(); adNote(""); }));
   $("btn-ad-gcheck").onclick = adCheck;

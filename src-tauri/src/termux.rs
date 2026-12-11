@@ -280,7 +280,8 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
     if action == "list" {
         return Ok(listed(&app));
     }
-    let install = action == "install";
+    let update = action == "update";
+    let install = action == "install" || update;
     if install && ids.is_empty() {
         return Err("Tick at least one pack.".into());
     }
@@ -288,7 +289,7 @@ pub async fn terminal_tools(app: AppHandle, action: String, ids: Vec<String>) ->
     if install {
         log(&app, false, format!("terminal: installing tools in Termux's distribution: {}", ids.join(", ")));
     }
-    let out = in_distro(&app, &if install { devtools::unix_script(Kind::Apt, &ids)? } else { devtools::check_script() }, Duration::from_secs(60 * 60))?;
+    let out = in_distro(&app, &if update { devtools::updating(devtools::unix_script(Kind::Apt, &ids)?, false) } else if install { devtools::unix_script(Kind::Apt, &ids)? } else { devtools::check_script() }, Duration::from_secs(60 * 60))?;
     let a = devtools::answer(&out);
     if !a.need.is_empty() {
         return Err(format!("The tools are installed with apt, which is not there: it needs {}. Choose Ubuntu or Debian.", a.need));
