@@ -342,7 +342,8 @@
       return {settings, restored, keysLeft: !!doc.secrets && !a.passphrase};
     },
     app_info: () => ({name: "VastDeck", version: "0.1.0-canary-test", edition: st.edition || "Full", os: st.os || "windows"}),
-    detect_specs: () => ({cores: 4, ram_gb: 8, recommend_lite: true, reason: ""}),
+    // What the program finds (st.specs overrides): a 4-thread, 8 GB Windows PC.
+    detect_specs: () => Object.assign({cores: 4, ram_gb: 8, os: "windows", arch: "x86_64"}, st.specs || {}),
     log_get: () => [], log_config: () => null, log_clear: () => null, log_save: () => "C:/x.txt",
     settings_status: () => ({has_key: st.hasKey, key_hint: "abcd", portable: true, data_dir: "x"}),
     settings_set_key: a => { st.hasKey = !!a.key; return null; },

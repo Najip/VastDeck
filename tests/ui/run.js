@@ -2033,7 +2033,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(!(await t.page.locator('#o-box').evaluate(d => d.open)) && await t.page.locator('.opts').isHidden(), 'folded');
     const sum = await t.text('o-sum');
     ok(/^1 GPU · context \d+K · \d+ GB disk · on demand · cheapest first · ≥ 200 Mbps · ≥ 98% reliable$/.test(sum), 'one line says what is set: ' + sum);
-    await t.page.reload(); await t.page.waitForTimeout(300);
+    await t.page.reload();
+    // Wait for the page to be wired (the orders filled, the summary written) before looking.
+    await t.page.waitForFunction(() => document.getElementById('o-sort').options.length > 0 && document.getElementById('o-sum').textContent, null, {timeout: 8000}).catch(() => {});
     ok(!(await t.page.locator('#o-box').evaluate(d => d.open)), 'and stays folded the next time');
     await t.page.click('#o-box > summary .olab');
     ok(await t.page.locator('#o-box').evaluate(d => d.open), 'opens again');
@@ -2116,6 +2118,31 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
       {'vd.conn': {id: 95, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", dph: 0.6, bid: true, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
     await t.page.waitForFunction(() => !document.getElementById('rsv').hidden, null, {timeout: 5000});
     ok(await t.page.isDisabled('#btn-rsv') && await t.text('txt-rsv') === 'An interruptible instance cannot be reserved.', 'interruptible: Reserve is off, and says why');
+    await t.ctx.close();
+  }
+
+  console.log('AF. the Lite advice, per system: a Mac runs Full on less');
+  {
+    const banner = async scen => {
+      const t = await open(browser, scen);
+      await t.page.waitForTimeout(400);
+      const b = await t.page.locator('#advisory-slot .banner span').first().innerText().catch(() => '');
+      const errs = t.errors.length; await t.ctx.close();
+      return errs ? 'page errors' : b;
+    };
+    ok(await banner({os: 'windows', edition: 'Full', specs: {cores: 4, ram_gb: 8, os: 'windows', arch: 'x86_64'}}) ===
+       'This PC (4 CPU threads, 8 GB RAM) runs VastDeck Lite more smoothly; Full is made for 6+ CPU threads and 16+ GB RAM.', 'a weak Windows PC: Lite suggested, saying what is low');
+    ok(await banner({os: 'windows', edition: 'Full', specs: {cores: 4, ram_gb: 32, os: 'windows', arch: 'x86_64'}}) ===
+       'This PC (4 CPU threads) runs VastDeck Lite more smoothly; Full is made for 6+ CPU threads and 16+ GB RAM.', 'plenty of RAM but few threads: only the threads named');
+    ok(await banner({os: 'windows', edition: 'Full', specs: {cores: 8, ram_gb: 16, os: 'windows', arch: 'x86_64'}}) === '', 'a Windows PC that meets them: nothing');
+    ok(await banner({os: 'linux', edition: 'Full', specs: {cores: 4, ram_gb: 8, os: 'linux', arch: 'x86_64'}}) !== '', 'Linux as Windows');
+    ok(await banner({os: 'macos', edition: 'Full', specs: {cores: 8, ram_gb: 8, os: 'macos', arch: 'aarch64'}}) === '', 'an 8 GB Apple silicon Mac: nothing (Full runs well there)');
+    ok(await banner({os: 'macos', edition: 'Full', specs: {cores: 2, ram_gb: 8, os: 'macos', arch: 'x86_64'}}) ===
+       'This Mac (2 CPU threads) runs VastDeck Lite more smoothly; Full is made for 4+ CPU threads and 8+ GB RAM.', 'a 2-thread Intel Mac: Lite suggested');
+    ok(await banner({os: 'windows', edition: 'Lite', specs: {cores: 2, ram_gb: 4, os: 'windows', arch: 'x86_64'}}) === '', 'Lite itself: never');
+    const t = await open(browser, {});
+    const sc = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../catalog.json'), 'utf8')).specCheck; delete sc.note;
+    ok(JSON.stringify(sc) === JSON.stringify(await t.page.evaluate(() => CAT.specCheck)), 'catalog.json and the app have the same thresholds');
     await t.ctx.close();
   }
 

@@ -227,7 +227,7 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
     let h = || app.clone();
     match name {
         "app_info" => Ok(app_info(app)),
-        "detect_specs" => Ok(json!({ "cores": 0, "ram_gb": 0, "recommend_lite": false, "reason": "" })),
+        "detect_specs" => Ok(json!({ "cores": 0, "ram_gb": 0, "os": "android", "arch": std::env::consts::ARCH })),
         "close_guard" | "app_quit" => Ok(Value::Null),
         "open_url" => open_url(app, &arg_str(a, "url")?).map(|_| Value::Null),
         "local_http_ready" => to_json(block_on(local_http_ready(arg_u16(a, "port")?))),

@@ -504,9 +504,13 @@ from inside the app.
 
 ## Spec check
 
-On launch the app reads the machine's cores and RAM (`detect_specs`) and, if they fall
-below Full's recommended 6 cores / 16 GB, suggests the Lite edition. Advisory only — the
-user can continue with Full. Thresholds come from `catalog.json` (`specCheck`).
+On launch a Full build reads the machine's CPU threads and RAM (`detect_specs`, which
+also reports the system and processor) and, when they fall below what Full is made
+for, suggests the Lite edition, naming what is low. Advisory only — the user can
+continue with Full. The thresholds come from `catalog.json` (`specCheck`, mirrored in
+`CAT`): 6 threads / 16 GB by default (Windows draws with WebView2, which needs more),
+4 threads / 8 GB on a Mac (`byOs`: the system's WebKit and unified memory make Full
+run well on an 8 GB Apple silicon Mac).
 
 ## Updates
 

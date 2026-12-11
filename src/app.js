@@ -11,6 +11,10 @@
 // memory in GB. Model sizes are the download sizes of the 4-bit (fp4) and 8-bit
 // (fp8) builds in GB; `ollamaBig` is the 8-bit build's name where one exists.
 const CAT = {
+  // When a Full build suggests Lite: below these CPU threads or GB of RAM, per system
+  // ("macos-aarch64"), else the default. A Mac runs Full well with 8 GB.
+  specCheck: {recommendLiteBelow: {cores: 6, ramGB: 16},
+              byOs: {"macos-aarch64": {cores: 4, ramGB: 8}, "macos-x86_64": {cores: 4, ramGB: 8}}},
   models:[
     {key:"q38",name:"Qwen3.8-27B",defaultCtx:65536,ollama:"huihui_ai/qwen3.8-abliterated",ollamaBig:"huihui_ai/qwen3.8-abliterated:27b-q8_0",
      vllm:"huihui-ai/Huihui-Qwen3.8-27B-abliterated",sizeGB:{fp4:17.7,fp8:30,bf16:54}},
@@ -2721,10 +2725,21 @@ function showUnsupported(text){
   $("advisory-slot").appendChild(bar);
   ["btn-launch","btn-offers","btn-api-save","btn-cf-save","btn-cf-setup","opt-web"].forEach(id => { $(id).disabled = true; });
 }
-function showAdvisory(s){
+// What on this device is below what Full is made for (CAT.specCheck, per system),
+// or null when nothing is. A number the system did not give (0) is not held against it.
+function liteAdvice(s){
+  const sc = CAT.specCheck || {}, lim = (sc.byOs || {})[s.os + "-" + s.arch] || sc.recommendLiteBelow || {cores: 6, ramGB: 16};
+  const low = [];
+  if(s.cores > 0 && s.cores < lim.cores) low.push(s.cores + " CPU threads");
+  if(s.ram_gb > 0 && s.ram_gb < lim.ramGB) low.push(s.ram_gb + " GB RAM");
+  return low.length ? {low, lim} : null;
+}
+function showAdvisory(a){
   const bar = document.createElement("div"); bar.className = "banner";
   const txt = document.createElement("span"); txt.style.flex = "1";
-  txt.innerHTML = "This " + dev() + " (" + Number(s.ram_gb) + " GB RAM) runs <b>VastDeck Lite</b> more smoothly.";
+  txt.appendChild(document.createTextNode("This " + dev() + " (" + a.low.join(", ") + ") runs "));
+  txt.appendChild(el("b", null, "VastDeck Lite"));
+  txt.appendChild(document.createTextNode(" more smoothly; Full is made for " + a.lim.cores + "+ CPU threads and " + a.lim.ramGB + "+ GB RAM."));
   const get = document.createElement("a"); get.textContent = "Get Lite";
   get.onclick = () => inv("open_url", {url: "https://github.com/Najip/VastDeck/releases"}).catch(() => {});
   const x = document.createElement("span"); x.className = "x"; x.textContent = "Continue"; x.onclick = () => bar.remove();
@@ -2770,8 +2785,8 @@ async function init(){
     // A release build of the Android module only runs on supported kernels.
     if(info.supported === false) showUnsupported(info.unsupported || "VastDeck does not support this device.");
     if (info.edition === "Full") {
-      const specs = await inv("detect_specs");
-      if (specs && specs.recommend_lite) showAdvisory(specs);
+      const a = liteAdvice(await inv("detect_specs") || {});
+      if(a) showAdvisory(a);
     }
   } catch (e) {
     // Not in the app, or it did not answer: the fixes with their general text.

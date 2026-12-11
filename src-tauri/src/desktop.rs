@@ -116,8 +116,10 @@ struct AppInfo {
 struct Specs {
     cores: usize,
     ram_gb: u64,
-    recommend_lite: bool,
-    reason: String,
+    /// The system and processor ("macos", "aarch64"): the page compares the numbers
+    /// with the catalog's thresholds for them (`specCheck`).
+    os: &'static str,
+    arch: &'static str,
 }
 
 #[tauri::command]
@@ -125,8 +127,9 @@ fn app_info() -> AppInfo {
     AppInfo { name: "VastDeck", version: build_label(), edition: EDITION, os: std::env::consts::OS }
 }
 
-// Reads cores + RAM so the UI can suggest the Lite edition on a weak machine.
-// Thresholds mirror catalog.json `specCheck`. Advisory only — the user can proceed.
+// Reads cores + RAM so the UI can suggest the Lite edition on a weak machine. The
+// page decides with catalog.json `specCheck`, per system: a Mac (WebKit, unified
+// memory) runs Full well on less than a Windows or Linux PC. Advisory only.
 #[tauri::command]
 fn detect_specs() -> Specs {
     let mut sys = System::new();
@@ -136,13 +139,7 @@ fn detect_specs() -> Specs {
     // rounding down would call it 15 GB and wrongly suggest Lite.
     let ram_gb = (sys.total_memory() as f64 / (1024.0 * 1024.0 * 1024.0)).round() as u64;
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
-    let recommend_lite = cores < 6 || ram_gb < 16;
-    let reason = if recommend_lite {
-        format!("{cores} logical cores / {ram_gb} GB is below Full's recommended 6 cores / 16 GB")
-    } else {
-        "meets Full's recommended specs".to_string()
-    };
-    Specs { cores, ram_gb, recommend_lite, reason }
+    Specs { cores, ram_gb, os: std::env::consts::OS, arch: std::env::consts::ARCH }
 }
 
 /// Opens a web address in the user's own browser (the chat and the Vast console

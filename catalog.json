@@ -96,7 +96,11 @@
   },
   "specCheck": {
     "recommendLiteBelow": { "cores": 6, "ramGB": 16 },
-    "note": "If the machine is below this, VastDeck suggests the Lite edition; the user can still proceed with Full."
+    "byOs": {
+      "macos-aarch64": { "cores": 4, "ramGB": 8 },
+      "macos-x86_64": { "cores": 4, "ramGB": 8 }
+    },
+    "note": "Below these (CPU threads, GB of RAM), a Full build suggests the Lite edition; the user can still go on with Full. byOs (system-processor) wins over the default: a Mac draws with the system's WebKit and has unified memory, so Full runs well there with 8 GB (Windows draws with WebView2, which needs more)."
   },
   "editions": {
     "desktop": {
