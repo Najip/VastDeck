@@ -40,6 +40,14 @@ drives are credited in [CREDITS.md](CREDITS.md).
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 
+**More than one instance.** **Find offers** (step 4 of the Deck) works while you
+have an instance: rent as many as you like. VastDeck follows one of them in card 5;
+the others are listed under it in **Also on your Vast account**, where **Use** switches
+to one, and **Stop** / **Start** and **Destroy** act on it where it is, even while
+VastDeck is busy with the one it follows. The credit line counts every instance that
+bills, and closing the window asks about every instance VastDeck rented that still
+runs (instances you rented for other work on the same account are left alone).
+
 **Options** under the chooser set the number of GPUs, disk size, context length,
 price limit, region and more; left alone, they use recommended values. Each range has
 a slider and a box for the exact value. **More filters** opens the rest of Vast's

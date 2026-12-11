@@ -22,6 +22,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   use one for the chat or delete one to free space. Before a download VastDeck asks
   when other models are there or there is no room; a model that is there is not
   downloaded again.
+- **Several instances** — rent more than one; VastDeck follows one and lists the
+  others, to switch between them, stop, start or destroy them.
 - **This PC** — uses the system's own OpenSSH (installs the Windows client when it is
   missing) and a key pair of its own, and shows how the window is drawn: by the GPU
   (Vulkan or DirectX on Windows) or by the CPU, with a choice and an automatic

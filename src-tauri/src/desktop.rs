@@ -194,7 +194,8 @@ fn app_quit(app: AppHandle) {
 }
 
 /// True when this close (or quit) should wait for the answer to "what should
-/// happen to the instance?". A second try within half a minute always goes through.
+/// happen to the instances still billing?" (the page counts the one it follows and
+/// the others VastDeck rented). A second try within half a minute always goes through.
 fn hold_close(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
     if !state.close_guard.load(Ordering::Relaxed) {

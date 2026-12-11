@@ -62,8 +62,15 @@ the Vast console and pasting the SSH line remains available as a fallback.
 4. Wait until the instance runs, connect over SSH, download the model, load it into
    the GPU, wait for the chat UI, open the tunnel, open the browser.
 
-Closing the window while an instance is billing asks whether to destroy it, stop it
-or leave it running. The pure text and JSON handling behind this lives in
+More than one instance can be rented: VastDeck follows one (`conn`) and lists the
+others on the account (`account`) in card 5, with Use (follow it instead), Stop or
+Start and Destroy. Those act on the instance where it is and do not wait for the job
+on the followed one. Renting another leaves the followed one running; it stays listed
+(kept in `account` until Vast's list is read again, each minute). The credit runway
+counts every instance that bills.
+
+Closing the window while VastDeck's instances bill (the followed one and the others it
+rented, by label) asks whether to destroy them, stop them or leave them running. The pure text and JSON handling behind this lives in
 `src-tauri/src/util.rs` and has unit tests (`cargo test`).
 
 ## Choosing a model and a GPU

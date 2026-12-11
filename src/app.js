@@ -891,7 +891,7 @@ async function useGpus(){
 }
 
 // ---------------------------------------------------------------- Deck: instance state
-const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"",
+const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"", label:"",
                sshOk:"", chatFound:true, liveChat:0, liveApi:0, shared:false, lanIp:"", wantTunnel:false};
 const conn = Object.assign({}, CONN0, {ollamaPort:11434, chatPort:8080, localChat:8080}, store.get("vd.conn", {}));
 conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
@@ -917,14 +917,33 @@ function applyInstance(i){
   if(i.dph != null) conn.dph = i.dph;
   if(i.start != null) conn.start = i.start;
   if(i.gpu) conn.gpu = i.gpu;
+  if(i.label != null) conn.label = i.label;
   conn.addrs = Array.isArray(i.addrs) ? i.addrs : [];
   if(conn.addrs.length && !conn.addrs.some(a => a.host === conn.host && a.port === conn.port)){
     conn.host = conn.addrs[0].host; conn.port = conn.addrs[0].port; conn.sshOk = "";
   }
 }
-const stoppedLike = () => ["exited","stopped","stopping"].includes(conn.status) || (conn.intended === "stopped" && conn.status !== "running");
+// Whether an instance (Vast's report of one, or `conn`) is stopped or on its way there.
+const stoppedOf = i => ["exited","stopped","stopping"].includes(i.status) || (i.intended === "stopped" && i.status !== "running");
+const stoppedLike = () => stoppedOf(conn);
 // True while the tracked instance costs the hourly rate.
 const billing = () => !!conn.id && !stoppedLike();
+// More than one instance can be rented. VastDeck follows one (`conn`, card 5) and
+// lists the others on the account under it; these are the others that bill now.
+const othersBilling = () => account.filter(i => i.id && i.id !== conn.id && !stoppedOf(i));
+// What closing the window asks about: the followed instance and the others VastDeck
+// rented, while they bill. Instances rented for other work are left alone.
+const ownBilling = () => (billing() ? [conn] : []).concat(othersBilling().filter(i => i.label === CAT.label));
+// "#1", "#1 and #2", "#1, #2 and #3".
+const idsText = list => { const t = list.map(i => "#" + i.id); return t.length > 1 ? t.slice(0, -1).join(", ") + " and " + t[t.length - 1] : t.join(""); };
+// Keeps the followed instance in `account` before VastDeck follows another, so it
+// stays listed, and counted while it bills, until Vast's list is read again.
+function keepInAccount(){
+  if(!conn.id) return;
+  const e = {id: conn.id, status: conn.status, intended: conn.intended, msg: conn.msg, dph: conn.dph, start: conn.start, gpu: conn.gpu, label: conn.label, addrs: conn.addrs.slice()};
+  const k = account.findIndex(i => i.id === conn.id);
+  if(k >= 0) account[k] = Object.assign({}, account[k], e); else account.push(e);
+}
 // True when SSH can reach the instance: a followed one must be running (stopped,
 // stopping and still starting ones cannot be reached); an address pasted by hand has
 // no status, so it counts as up.
@@ -959,8 +978,13 @@ function renderConn(){
   let cost = conn.dph ? "$" + Number(conn.dph).toFixed(3) + "/hr" : "—";
   if(conn.dph && conn.start && conn.status === "running"){ const age = fmtAge(conn.start); if(age) cost += " · created " + age + " ago"; }
   $("i-cost").textContent = cost;
+  // The credit runs down for every instance that bills, not only this one.
+  const runs = othersBilling(), rate = (billing() ? Number(conn.dph) || 0 : 0) + runs.reduce((t, i) => t + (Number(i.dph) || 0), 0);
   let cr = credit == null ? "—" : "$" + credit.toFixed(2);
-  if(credit != null && conn.dph > 0 && billing()) cr += " · about " + Math.max(0, credit / conn.dph).toFixed(1) + " h at this rate";
+  if(credit != null && rate > 0){
+    const n = (billing() ? 1 : 0) + runs.length;
+    cr += " · about " + Math.max(0, credit / rate).toFixed(1) + " h at " + (runs.length ? "$" + rate.toFixed(3) + "/hr for " + n + " running instance" + (n > 1 ? "s" : "") : "this rate");
+  }
   $("i-credit").textContent = cr;
   $("p-ollama").value = conn.ollamaPort; $("p-chat").value = conn.chatPort; $("p-local").value = conn.localChat;
   // Everything that goes over SSH waits for the instance to run. An open tunnel can
@@ -977,8 +1001,11 @@ function renderConn(){
   $("btn-i-refresh").disabled = !hasKey;
   $("btn-i-stop").textContent = conn.id && stoppedLike() ? "Start instance" : "Stop instance";
   renderLan();
-  // While an instance bills, closing the window asks first (see lib.rs).
-  const g = billing();
+  updateGuard();
+}
+// While VastDeck's instances bill, closing the window asks first (desktop.rs).
+function updateGuard(){
+  const g = ownBilling().length > 0;
   if(inApp && g !== guardOn){ guardOn = g; inv("close_guard", {active: g}).catch(() => {}); }
 }
 function readPorts(){
@@ -1378,13 +1405,28 @@ function bkReport(){
   if(r.keysLeft) act("Its keys and tokens stayed out (no passphrase given). Restore it again with the passphrase to bring them too.", "dim");
 }
 
-// Other instances on the account (not the one being followed), each with a Use button.
+// The other instances on the account (VastDeck follows one at a time). Use follows
+// one of them instead; Stop or Start and Destroy act on it where it is.
 function renderAccount(){
   const others = account.filter(i => i.id && i.id !== conn.id);
   const box = $("acct"); box.innerHTML = ""; $("acct-wrap").hidden = !others.length;
-  others.forEach(i => box.appendChild(resultRow("#" + i.id + (i.gpu ? " · " + i.gpu : ""),
-    [i.status || "starting", i.dph ? "$" + Number(i.dph).toFixed(3) + "/hr" : "", i.label ? "label: " + i.label : ""].filter(Boolean).join(" · "),
-    "Use", () => guarded("Switch instance", async () => { await adopt(i); act("Now following instance #" + i.id + ".", "good"); }))));
+  others.forEach(i => {
+    const off = stoppedOf(i), row = el("div", "offer"), info = el("div", "grow"), acts = el("div", "acts");
+    info.appendChild(el("b", null, "#" + i.id + (i.gpu ? " · " + i.gpu : "")));
+    info.appendChild(el("small", null, [i.status || "starting", i.dph ? "$" + Number(i.dph).toFixed(3) + "/hr" + (off ? "" : ", billing") : "",
+      i.label ? "label: " + i.label : ""].filter(Boolean).join(" · ")));
+    const btn = (text, cls) => { const b = el("button", "btn sm" + (cls ? " " + cls : ""), text); b.type = "button"; acts.appendChild(b); return b; };
+    btn("Use").onclick = () => guarded("Switch instance", async () => {
+      const prev = billing() ? conn.id : null;
+      await adopt(i);
+      act("Now following instance #" + i.id + "." + (prev ? " Instance #" + prev + " keeps running and billing; it is listed under Also on your Vast account." : ""), "good");
+    });
+    const st = btn(off ? "Start" : "Stop"), del = btn("Destroy", "danger");
+    confirmClick(st, off ? "Click again: billing resumes" : "Click again to stop", () => onOther(st, off ? "Start" : "Stop", () => setOther(i, off ? "running" : "stopped")));
+    confirmClick(del, "Click again: deletes it", () => onOther(del, "Destroy", () => destroyOther(i)));
+    row.appendChild(info); row.appendChild(acts); box.appendChild(row);
+  });
+  updateGuard();
 }
 async function forgetHostKeys(){
   const list = conn.addrs.length ? conn.addrs : (conn.host ? [{host: conn.host, port: conn.port}] : []);
@@ -1392,6 +1434,7 @@ async function forgetHostKeys(){
 }
 // Starts following an instance that is already on the account.
 async function adopt(i){
+  keepInAccount();
   conn.wantTunnel = false; try{ await inv("tunnel_stop"); }catch(e){}
   Object.assign(conn, CONN0, {addrs:[], ollamaPort:11434, chatPort:8080});
   applyInstance(i); await forgetHostKeys(); saveConn(); renderAccount(); pollTunnel();
@@ -1444,18 +1487,24 @@ async function autoSync(force){
 // Once a minute: keep the followed instance's status fresh, so the cost line and
 // the close-window question stay right even when it is changed in the Vast console.
 async function tick(){
-  if(!inApp || busy || syncing || !conn.id || !hasKey) return;
+  if(!inApp || busy || syncing || !hasKey || (!conn.id && !account.length)) return;
   try{
-    const i = await inv("vast_instance", {id: conn.id});
-    if(busy) return;
-    if(i){ goneSeen = 0; applyInstance(i); }
-    else {
-      // One odd answer must not make VastDeck forget an instance that still bills.
-      if(++goneSeen < 2) return;
-      goneSeen = 0;
-      act("Instance #" + conn.id + " is no longer on your Vast account (it was destroyed).", "dim"); try{ await inv("tunnel_stop"); }catch(e){} clearConn(); renderAccount(); return;
+    if(conn.id){
+      const i = await inv("vast_instance", {id: conn.id});
+      if(busy) return;
+      if(i){ goneSeen = 0; applyInstance(i); }
+      else {
+        // One odd answer must not make VastDeck forget an instance that still bills.
+        if(++goneSeen < 2) return;
+        goneSeen = 0;
+        act("Instance #" + conn.id + " is no longer on your Vast account (it was destroyed).", "dim"); try{ await inv("tunnel_stop"); }catch(e){} clearConn(); renderAccount(); return;
+      }
+      saveConn();
     }
-    saveConn();
+    // The other instances too: the credit line and the close-window question count them.
+    const list = await inv("vast_instances");
+    if(busy) return;
+    if(Array.isArray(list)){ account = list; renderAccount(); renderConn(); }
     if(++ticks % 5 === 0) await refreshCredit();
   }catch(e){}
 }
@@ -1498,7 +1547,6 @@ function renderOffers(list, relaxed, p){
 }
 async function findOffers(){
   clearOffers();
-  if(conn.id) throw "You already have instance #" + conn.id + ". Destroy it first, or press Provision & launch to continue with it.";
   if(!(await refreshApi())) throw "Save your Vast API key first (step 3).";
   const p = Object.assign({}, plan);
   const c = await refreshCredit();
@@ -1523,7 +1571,13 @@ async function findOffers(){
     act("No offers found.", "err"); return;
   }
   offerPlan = p; renderOffers(offers, relaxed, p);
-  if(relaxed){ n.hidden = false; n.textContent = "Only hosts with slower internet or a lower reliability score are free right now. They work, but the model download can take longer."; }
+  const notes = [];
+  if(relaxed) notes.push("Only hosts with slower internet or a lower reliability score are free right now. They work, but the model download can take longer.");
+  // Renting one more is fine: the instances there keep running next to it.
+  const runs = (billing() ? [conn] : []).concat(othersBilling());
+  if(runs.length) notes.push((runs.length === 1 ? "Instance " + idsText(runs) + " keeps" : "Instances " + idsText(runs) + " keep") +
+    " running and billing next to a new one. Card 5 lists your instances, to switch between them, stop or destroy them.");
+  if(notes.length){ n.hidden = false; n.textContent = notes.join(" "); }
   act(offers.length + " offer(s) found. Pick one to rent.", "good");
 }
 function onstartScript(){
@@ -1540,10 +1594,12 @@ async function attachKey(){
 async function rentAndLaunch(offer){
   const p = offerPlan;
   if(!p) throw "Your model, GPU or options changed. Press Find offers again.";
-  if(conn.id) throw "You already have instance #" + conn.id + ". Destroy it first, or press Provision & launch to continue with it.";
   const pk = await ensurePc();
   act("Adding this " + dev() + "'s public key to your Vast account…", "step");
   await inv("vast_add_key", {pubkey: pk});
+  checkCancel();
+  // The instances there now: if Vast's answer below gets lost, the new one is the one not among them.
+  try{ account = (await inv("vast_instances")) || account; }catch(e){}
   checkCancel();
   act("Renting " + (offer.num_gpus > 1 ? offer.num_gpus + "× " : "") + (offer.gpu_name || "the GPU") + " at $" + Number(offer.dph_total || 0).toFixed(3) + "/hr…", "step");
   let id = null;
@@ -1564,10 +1620,14 @@ async function rentAndLaunch(offer){
     }
     if(!id) throw e;
   }
+  // The instance followed until now stays on the account, listed under card 5.
+  const prev = conn.id ? {id: conn.id, bills: billing()} : null;
+  keepInAccount();
   try{ await inv("tunnel_stop"); }catch(e){}
-  Object.assign(conn, CONN0, {id, addrs:[], status:"created", intended:"running", dph: offer.dph_total, gpu: offer.gpu_name || "", ollamaPort:11434, chatPort:8080});
-  saveConn(); clearOffers();
+  Object.assign(conn, CONN0, {id, addrs:[], status:"created", intended:"running", dph: offer.dph_total, gpu: offer.gpu_name || "", label: CAT.label, ollamaPort:11434, chatPort:8080});
+  saveConn(); clearOffers(); renderAccount();
   act("Instance #" + id + " created. Waiting for it to start (this usually takes a few minutes)…", "good");
+  if(prev) act("Instance #" + prev.id + (prev.bills ? " keeps running and billing" : " stays on your account") + ". It is listed under Also on your Vast account, with Use to switch back to it.", "dim");
   await waitRunning({});
   await attachKey();
   await launchChain(p);
@@ -1946,9 +2006,30 @@ async function destroyInstance(){
   const id = conn.id;
   conn.wantTunnel = false; await inv("tunnel_stop");
   await inv("vast_destroy", {id});
-  act("Instance #" + id + " destroyed. Billing has stopped.", "good");
   account = account.filter(i => i.id !== id);
   clearConn(); renderAccount(); pollTunnel();
+  const left = othersBilling();
+  act("Instance #" + id + " destroyed. Its billing has stopped." + (left.length ? " Still billing: " + idsText(left) + "." : ""), "good");
+}
+// Another instance on the account, stopped, started or destroyed without following it.
+// These do not wait for the job on the followed one (a long model download, say).
+async function onOther(b, name, fn){
+  b.parentNode.querySelectorAll("button").forEach(x => { x.disabled = true; });
+  try{ await fn(); }
+  catch(e){ act(name + " failed: " + msg(e), "err"); toast(msg(e)); hintFor(msg(e)); renderAccount(); }
+}
+async function setOther(i, state){
+  await inv("vast_set_state", {id: i.id, state});
+  // The list may have been read again meanwhile: change the entry it holds now.
+  Object.assign(account.find(x => x.id === i.id) || i, state === "stopped" ? {status: "stopping", intended: "stopped"} : {status: "starting", intended: "running"});
+  renderAccount(); renderConn();
+  act(state === "stopped" ? "Instance #" + i.id + " asked to stop. Its disk still bills a little until you destroy it."
+                          : "Instance #" + i.id + " asked to start. It bills by the hour again once it runs; press Use to work with it.", "good");
+}
+async function destroyOther(i){
+  await inv("vast_destroy", {id: i.id});
+  account = account.filter(x => x.id !== i.id); renderAccount(); renderConn();
+  act("Instance #" + i.id + " destroyed. Its billing has stopped.", "good");
 }
 // ---------------------------------------------------------------- Deck: the chat on the web (Cloudflare)
 // cloudflared on this device carries the chat to the web while the tunnel is open:
@@ -2131,6 +2212,7 @@ function wireSshLine(inputId, noteId){
       if(r.host === conn.host && r.port === conn.port) return;
       if(busy){ note(noteId, "Wait for the current step to finish (or press Cancel), then paste the line again.", "warn"); return; }
       conn.wantTunnel = false; inv("tunnel_stop").catch(() => {});
+      keepInAccount();
       Object.assign(conn, CONN0, {addrs:[], host: r.host, port: r.port, status:"pasted by hand", ollamaPort:11434, chatPort:8080});
       saveConn(); renderAccount(); forgetHostKeys(); pollTunnel(); autoSync(true);
     }else if(t.trim()) note(noteId, "No port and host found. It should look like: ssh -p 12345 root@ssh4.vast.ai", "warn");
@@ -2225,10 +2307,23 @@ async function drawingSet(){
 
 // ---------------------------------------------------------------- closing the window
 function showQuit(){
-  if(!billing()){ inv("app_quit").catch(() => {}); return; }
-  $("quit-txt").textContent = "Instance #" + conn.id + " is still running" + (conn.dph ? " and costs $" + Number(conn.dph).toFixed(3) + " an hour" : "") +
-    ". It keeps billing after VastDeck closes. What should happen to it?";
+  const list = ownBilling();
+  if(!list.length){ inv("app_quit").catch(() => {}); return; }
+  const one = list.length === 1, rate = list.reduce((t, i) => t + (Number(i.dph) || 0), 0);
+  $("quit-txt").textContent = one
+    ? "Instance #" + list[0].id + " is still running" + (rate ? " and costs $" + rate.toFixed(3) + " an hour" : "") + ". It keeps billing after VastDeck closes. What should happen to it?"
+    : "Instances " + idsText(list) + " are still running" + (rate ? " and cost $" + rate.toFixed(3) + " an hour together" : "") + ". They keep billing after VastDeck closes. What should happen to them?";
+  $("quit-destroy").textContent = one ? "Destroy it and quit" : "Destroy them and quit";
+  $("quit-stop").textContent = one ? "Stop it and quit" : "Stop them and quit";
+  $("quit-leave").textContent = one ? "Quit, leave it running" : "Quit, leave them running";
   $("quit-err").textContent = ""; $("quit").hidden = false;
+}
+// Stops or destroys every instance the close question named.
+async function endOwn(how){
+  for(const i of ownBilling()){
+    if(i === conn) await (how === "destroy" ? destroyInstance() : stopInstance());
+    else await (how === "destroy" ? destroyOther(i) : setOther(i, "stopped"));
+  }
 }
 function wireQuit(){
   const run = async (fn) => {
@@ -2236,10 +2331,11 @@ function wireQuit(){
     try{ if(fn){ await cancelJob(); await fn(); } await inv("app_quit"); }
     catch(e){ $("quit-err").textContent = "That did not work: " + msg(e) + " — try again, or close the window once more to quit anyway."; }
   };
-  $("quit-destroy").onclick = () => run(destroyInstance);
-  $("quit-stop").onclick = () => run(stopInstance);
+  $("quit-destroy").onclick = () => run(() => endOwn("destroy"));
+  $("quit-stop").onclick = () => run(() => endOwn("stop"));
   $("quit-leave").onclick = () => run(null);
-  $("quit-stay").onclick = () => { $("quit").hidden = true; inv("close_guard", {active: billing()}).catch(() => {}); };
+  // Sent again, so the next close asks again too.
+  $("quit-stay").onclick = () => { $("quit").hidden = true; guardOn = null; updateGuard(); };
 }
 
 // ---------------------------------------------------------------- wiring

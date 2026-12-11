@@ -240,7 +240,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
-  console.log('H. errors: zero credit; prep failure; second rent blocked; no API key');
+  console.log('H. errors: zero credit; prep failure; no API key');
   {
     let t = await open(browser, { offersStrict: [offer], credit: 0 });
     await t.page.click('#btn-launch'); await t.page.waitForTimeout(300); await t.idle();
@@ -253,7 +253,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(has(await t.activity(), /The model download failed\./), 'download failure is named');
     ok((await t.fake()).opened.length === 0 && (await t.fake()).tunnelUp === false, 'no tunnel/browser after a failed prepare');
     await t.page.click('#btn-offers'); await t.page.waitForTimeout(200); await t.idle();
-    ok(has(await t.activity(), /You already have instance #95/), 'renting a second instance is blocked');
+    ok(calls(await t.fake(), 'vast_search').length >= 1 && !has(await t.activity(), /already have instance/), 'Find offers searches while an instance is there');
     await t.ctx.close();
     t = await open(browser, { hasKey: false });
     await t.page.click('#btn-launch'); await t.page.waitForTimeout(300); await t.idle();
@@ -1895,6 +1895,62 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await ph.page.locator('#ps-owui-how').isHidden(), 'a phone gets no Open WebUI how-to');
     ok(ph.errors.length === 0, 'no page errors ' + ph.errors.join(' | '));
     await ph.ctx.close();
+  }
+
+  console.log('AB. more than one instance: rent another, list, switch, stop, destroy, close');
+  {
+    // Following #95 (rented by VastDeck); #70 is someone's other work on the same account.
+    const inst = {id: 95, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]};
+    const other = {id: 70, label: "training", status: "running", intended: "running", msg: "", gpu: "H100", dph: 2.0, start: 1765000000, addrs: []};
+    const t = await open(browser, { instances: [inst, other], offersStrict: [offer], statusSeq: {9001: [{status: "running", msg: "ok", addrs}]} },
+      {'vd.conn': {id: 95, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", sshOk: "ssh4.vast.ai:12345", dph: 0.6, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    await t.page.waitForFunction(() => document.querySelectorAll('#acct .offer').length === 1, null, {timeout: 5000});
+    ok((await t.fake()).guard === true, 'closing asks while #95 bills');
+    await t.page.click('#btn-offers'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    ok(!has(await t.activity(), /already have instance|failed/), 'Find offers works while instances are there');
+    ok(/^Instances #95 and #70 keep running and billing next to a new one\. Card 5 lists your instances/.test(await t.text('txt-offers')), 'and says the ones there keep billing: ' + await t.text('txt-offers'));
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 8000}); await t.idle();
+    ok((await t.conn()).id === 9001 && (await t.conn()).label === 'vastdeck', 'the new instance is followed');
+    ok(has(await t.activity(), /^Instance #95 keeps running and billing\. It is listed under Also on your Vast account, with Use to switch back to it\./), 'the one before keeps running, and where it is');
+    const rows = () => t.page.evaluate(() => [...document.querySelectorAll('#acct .offer')].map(r => r.innerText.replace(/\s+/g, ' ')));
+    let r = await rows();
+    ok(r.length === 2 && r.every(x => /Use Stop Destroy$/.test(x)) && r.some(x => /^#95 · RTX 5090 running · \$0\.600\/hr, billing · label: vastdeck/.test(x)), 'both others listed, with Use, Stop and Destroy: ' + r.join(' | '));
+    ok(/^\$12\.50 · about 3\.9 h at \$3\.210\/hr for 3 running instances$/.test(await t.text('i-credit')), 'the credit counts every running instance: ' + await t.text('i-credit'));
+    await t.page.evaluate(() => window.__FAKE.emit('vd-close-asked', null));
+    ok(/^Instances #9001 and #95 are still running and cost \$1\.210 an hour together\. They keep billing/.test(await t.text('quit-txt')), 'closing names VastDeck\'s instances, not the other work: ' + await t.text('quit-txt'));
+    ok(await t.text('quit-destroy') === 'Destroy them and quit' && await t.text('quit-leave') === 'Quit, leave them running', 'and asks about them all');
+    await t.page.click('#quit-stay');
+    // Stop #95 where it is, during a job on the followed instance.
+    await t.page.evaluate(() => { window.__FAKE.prepHang = true; });
+    await t.page.click('#btn-i-prep'); await t.page.waitForFunction(() => !document.getElementById('btn-cancel').hidden, null, {timeout: 4000});
+    await dbl(t.page, '#acct .offer:first-child .acts button:nth-child(2)');
+    await t.page.waitForFunction(() => /exited|stopping/.test(document.querySelector('#acct .offer').innerText), null, {timeout: 4000}).catch(() => {});
+    ok(calls(await t.fake(), 'vast_set_state').some(c => c[1].id === 95 && c[1].state === 'stopped') && !calls(await t.fake(), 'vast_set_state').some(c => c[1].id !== 95),
+       'Stop acts on #95 only, even while a job runs');
+    r = await rows();
+    ok(/^#95 .* (stopping|exited) · \$0\.600\/hr · label: vastdeck Use Start Destroy$/.test(r[0]), 'shown stopped, with Start: ' + r[0]);
+    await t.page.click('#btn-cancel'); await t.idle();
+    await t.page.evaluate(() => window.__FAKE.emit('vd-close-asked', null));
+    ok(/^Instance #9001 is still running and costs \$0\.610 an hour\./.test(await t.text('quit-txt')) && await t.text('quit-destroy') === 'Destroy it and quit', 'then only #9001 bills');
+    await t.page.click('#quit-stay');
+    // Destroy the other work's instance from its row.
+    await dbl(t.page, '#acct .offer:nth-child(2) .acts button:nth-child(3)');
+    await t.page.waitForFunction(() => document.querySelectorAll('#acct .offer').length === 1, null, {timeout: 4000});
+    ok(calls(await t.fake(), 'vast_destroy').map(c => c[1].id).join() === '70' && !(await t.fake()).instances.some(i => i.id === 70), 'Destroy takes #70 off the account');
+    // Switch back to #95: #9001 keeps running, and is listed.
+    await t.page.locator('#acct .offer', {hasText: '#95'}).locator('button', {hasText: 'Use'}).click(); await t.idle();
+    ok((await t.conn()).id === 95 && has(await t.activity(), /Now following instance #95\. Instance #9001 keeps running and billing; it is listed under Also on your Vast account\./), 'Use switches; the one before stays listed');
+    r = await rows();
+    ok(r.length === 1 && /^#9001 · RTX 5090 running · \$0\.610\/hr, billing · label: vastdeck Use Stop Destroy$/.test(r[0]), 'listed: ' + r.join(' | '));
+    ok((await t.fake()).guard === true, 'closing still asks: #9001 bills, though the followed #95 is stopped');
+    // Closing: "Stop them and quit" stops what bills.
+    await t.page.evaluate(() => window.__FAKE.emit('vd-close-asked', null));
+    await t.page.click('#quit-stop');
+    await t.page.waitForFunction(() => window.__FAKE.quit === 1, null, {timeout: 5000});
+    ok(calls(await t.fake(), 'vast_set_state').some(c => c[1].id === 9001 && c[1].state === 'stopped'), 'and quits after stopping #9001');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
   }
 
   console.log('AA. how the window is drawn: the way in use, the choice, and the fallback');
