@@ -318,3 +318,10 @@ details.odet>summary{cursor:pointer;color:var(--accent);font-size:11.5px;list-st
 .calc-f select{padding:4px 7px;font-size:12px}
 .calc-out{margin-top:8px}
 details.sub.calc{margin-top:8px;border-top:1px dashed var(--border)}
+/* ---- GPUs that hold a model the chosen GPU cannot (app.js, showFits) ---- */
+.seg button.off{opacity:.4}
+.seg button.off:hover{opacity:.7;border-color:var(--accent2)}
+.fits{margin:2px 0 10px 14px;padding:2px 0 2px 12px;border-left:2px solid var(--accent2)}
+.fits > .hint{margin:6px 0 4px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+.fits .offer small{color:var(--txt);opacity:.8}
+.offer.side b{text-decoration:line-through;text-decoration-color:var(--muted)}

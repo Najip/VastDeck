@@ -170,6 +170,20 @@ context dropdown greys out sizes above `plan.ctxTop`. The model's own limit
 pages) or Hugging Face's, else what `ollama show`
 printed in the prepare script (`VASTDECK_CTX`, kept in `vd.modelctx`).
 
+**GPUs that hold a model** (`app.js`, `fitsOn`, `showFits`, `useFit`): for a model
+or size the chosen GPU cannot hold, every GPU type Vast measured (`gpuSpeeds`) and
+every GPU in the list (list price) is tried with 1, 2, 4 and 8 cards; each type keeps
+the fewest cards that hold the model with a useful context (`ctxFit`). Too slow ones
+(under `REC_TPS`) are dropped when others hold it. One-card setups come first
+(Cheapest, Fastest, Most context); several cards only when no single card holds it
+or they cost under 70% of the cheapest single card. `useFit` switches GPU (adding a
+type from Vast with `useGpus`) and count; a size goes through `useFile`, which checks
+it with Hugging Face first. Greyed-out model chips stay pressable (`aria-disabled`,
+`seg`'s `onOff`) and open the same list.
+
+**Disk** (`diskPlan`): the image (10 GB), the model, `opt.keep - 1` more models of
+its size, `opt.files`, 5 GB spare; rounded up to 10, at least 40.
+
 Closing the window while VastDeck's instances bill (the followed one and the others it
 rented, by label) asks whether to destroy them, stop them or leave them running. The pure text and JSON handling behind this lives in
 `src-tauri/src/util.rs` and has unit tests (`cargo test`).

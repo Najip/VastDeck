@@ -117,14 +117,31 @@ inherited from the base model and measured only at short lengths, so expect to t
 the chosen GPU cannot hold beside the model are greyed out; one you chose for a bigger
 GPU stays shown as *does not fit*, and the most that fits is used instead. Sizes past
 the model's own limit are greyed out as *more than the model takes*. The sizes go up
-to 1M.
+to 1M, and on to 2M, 4M, 8M and 10M for a model whose own limit goes past 1M (they
+stay hidden for the others).
 
 **The GPU guards the models too.** With a GPU chosen, a model whose smallest build that
 GPU cannot hold (times the number of cards) is greyed out in the model list, with the
 reason when you hover. In **Find another model**, a model too big by its name goes
 last, greyed out, and among a model's sizes the files the GPU cannot hold cannot be
 chosen; the others say how much context fits beside them. Choose more GPUs or a bigger
-one first, and they open up. A
+one first, and they open up. Files that are not the model itself (a draft head such as
+`mtp-…`, a vision part, anything far too small for the size in the model's name) are
+listed last, struck through, and cannot be chosen.
+
+**Fits on…** shows what would hold a greyed-out one before anything changes. Next to a
+size the GPU cannot hold, it lists GPU setups that can, with the context that fits,
+the speed and the price Vast shows right now (Cheapest, Fastest, Most context), and the
+disk it would get. One card is preferred: several cards are offered only when no
+single card holds it, or when they cost much less. **Use this** switches the GPU, the
+number of cards and the size together. Pressing a greyed-out model in the list, or
+**GPUs that hold it** under a model that does not fit, shows the same.
+
+**Disk** is Auto by default and says what it is made of: the image (Open WebUI and
+Ollama, about 10 GB), the model, 5 GB spare, and at least 40 GB. **Models kept** adds
+room for one or two more models of the same size, so switching between them on the
+instance needs no new download, and **Your files** adds room for files you put there
+yourself. A disk set by hand that is smaller is warned about. A
 bigger context uses more memory and makes long chats slower. **Rental** is *On-demand* (a fixed price), *Interruptible* (you
 bid, choosing how far over the lowest bid that wins now: cheaper, but Vast pauses the
 instance when someone bids more, and it starts again by itself with its disk kept) or
@@ -220,6 +237,13 @@ email and password; the password is used once and never saved. VastDeck looks fo
 Open WebUI by itself (the port in the field, then 3000, 8080, 3001 and 8081) and fills
 in the port that answers. Memories already there
 are not added twice.
+
+Open WebUI shows that VastDeck set it up, and keeps its own name and logo: VastDeck's
+chat models get the VastDeck logo as their picture (one chosen by hand in Open WebUI
+stays), Apply adds a banner that can be closed, *VastDeck, powered by Open WebUI*, and
+on a rented machine Open WebUI is named *VastDeck (Open WebUI)* (`WEBUI_NAME`; a rental
+template's own value wins). Open WebUI's license allows such co-branding for a chat
+with 50 users or fewer in 30 days, which a personal chat is.
 
 **Keys for the chat** connects VastDeck to GitHub. **Sign in to GitHub** works like
 `gh auth login`: VastDeck shows a code and opens GitHub's page, where you enter it and

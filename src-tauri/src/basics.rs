@@ -200,7 +200,7 @@ pub async fn webui_compaction(app: AppHandle, port: u16, token: String, on: bool
         if !model_id_ok(&model) {
             return Err("That is not a model id.".into());
         }
-        if !(10..=50).contains(&keep) || !(1024..=1_048_576).contains(&threshold) {
+        if !(10..=50).contains(&keep) || !(1024..=10_485_760).contains(&threshold) {
             return Err("The compaction settings are out of range.".into());
         }
         let (code, cur) = webui_req(&app, port, "GET", "/api/v1/chats/config", Some(&token), None)?;

@@ -109,7 +109,7 @@ function psDeck(v){
 // One validator per field and kind.
 const PS_SPEC = {
   prompt:   {text: v => psStr(v, 20000, true)},
-  chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), promptUnc: v => psStr(v, 40, true), ctx: v => psInt(v, 2048, 1048576, true),
+  chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), promptUnc: v => psStr(v, 40, true), ctx: v => psInt(v, 2048, 10485760, true),
              calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool,
              compact: psBool, compactAt: v => psInt(v, 50, 90), keep: v => psInt(v, 10, 50),
              compactModel: v => typeof v === "string" && /^[A-Za-z0-9._:\/@+-]{0,200}$/.test(v) ? psOk(v) : psNo("is not a model id")},
@@ -130,7 +130,7 @@ function psValid(kind, k, v){
 }
 const PS_GPU_SPEC = {kv: v => psEnum(v, ["q4_0", "q8_0", "f16"]), prec: v => psEnum(v, ["fp4", "fp8", "bf16"]),
                      mem: v => typeof v === "number" && v >= 0.5 && v <= 0.98 ? psOk(Math.round(v * 100) / 100) : psNo("must be from 50 to 98%"),
-                     maxCtx: v => psInt(v, 2048, 1048576)};
+                     maxCtx: v => psInt(v, 2048, 10485760)};
 function psCleanGpu(t){
   if(!t || typeof t !== "object") return null;
   const o = {};
@@ -245,6 +245,9 @@ function psDelete(kind, id){
 function psReset(kind, id){ delete psState().edits[kind][id]; psSave(); }
 function psUse(kind, id){ psState().use[kind] = id; psSave(); }
 
+// VastDeck's logo (64 px), the picture of the chat models VastDeck sets in Open WebUI.
+// Open WebUI's own logo and name stay where they are.
+const VD_LOGO = "data:image/png;base64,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";
 // ---------------------------------------------------------------- used by app.js
 // The GPU as VastDeck runs the model on it: the catalog's tuning, with this
 // person's changes for that GPU type on top.
@@ -254,10 +257,12 @@ function gpuTuned(g){
 }
 const rentalNow = () => psUsed("rental");
 const rentalImage = () => rentalNow().image || CAT.image;
-// What the model server on the instance is started with.
+// What the model server on the instance is started with. Open WebUI is named
+// VastDeck: it shows itself as "VastDeck (Open WebUI)", keeping its own name and logo
+// beside ours. A template's own WEBUI_NAME wins.
 function rentalEnv(p){
   const r = rentalNow();
-  return Object.assign(psEnv(r.env).vars, {OLLAMA_FLASH_ATTENTION: r.flash === false ? "0" : "1", OLLAMA_KV_CACHE_TYPE: p.g.opt.kv,
+  return Object.assign({WEBUI_NAME: "VastDeck"}, psEnv(r.env).vars, {OLLAMA_FLASH_ATTENTION: r.flash === false ? "0" : "1", OLLAMA_KV_CACHE_TYPE: p.g.opt.kv,
                                            OLLAMA_KEEP_ALIVE: r.keep || "-1", OLLAMA_CONTEXT_LENGTH: String(p.ctx)});
 }
 // Added to the Deck's "Looking for" line when a rental template other than the
@@ -806,6 +811,19 @@ async function psApply(){
         if(ad.ghidra) say("Ghidra added: the chat reaches ReVa on port " + ad.gport + " while Ghidra is open with a project.", "good");
         else if(r.changed) say("Ghidra off: the one VastDeck added was taken out.", "dim");
       });
+      // A small banner that says what this is: VastDeck, powered by Open WebUI. It can be
+      // closed; banners set by hand stay. Its time is kept, so a closed one stays closed.
+      await step("Banner", async () => {
+        const got = await call("GET", "/api/v1/configs/banners", undefined, tok);
+        if(got.status !== 200 || !Array.isArray(got.body)) throw "Open WebUI did not give its banners (" + why(got) + ")";
+        const was = got.body.find(x => x && x.id === "vastdeck");
+        const ours = {id: "vastdeck", type: "info", title: "", dismissible: true, timestamp: was && was.timestamp || Math.floor(Date.now() / 1000),
+                      content: "**VastDeck**, powered by [Open WebUI](https://openwebui.com)."};
+        if(was && was.content === ours.content && was.dismissible) { say("Banner: VastDeck, powered by Open WebUI (already there).", "dim"); return; }
+        const r = await call("POST", "/api/v1/configs/banners", {banners: got.body.filter(x => x && x.id !== "vastdeck").concat([ours])}, tok);
+        if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")";
+        say("Banner added: VastDeck, powered by Open WebUI. It can be closed in the chat.", "good");
+      });
     }
     // The tool packs installed, for a prompt that names them ({tools}).
     if(inApp && !toolsBusy){ try{ toolsSt = await inv("terminal_tools", {action: "list", ids: []}); }catch(e){} }
@@ -822,7 +840,7 @@ async function psApply(){
       if(!seen) say("Open WebUI does not list " + want + " right now (it sees the model while the tunnel is open). The chat model is set anyway and works once the model is there.", "dim");
       const shown = (c.shown || c.name).trim(), id = "vd-" + psSlug(shown);
       const form = {id, base_model_id: base, name: shown, is_active: true,
-        meta: {description: "Set by VastDeck from the preset “" + c.name + "”.",
+        meta: {description: "Set by VastDeck from the preset “" + c.name + "”.", profile_image_url: VD_LOGO,
                capabilities: {web_search: !!c.web, memory: !!c.memory, builtin_tools: !!c.tools},
                defaultFeatureIds: c.webOn ? ["web_search"] : []},
         params: {system: psFill(pr.text || "", psCtxOf(c)), num_ctx: psCtxOf(c), think: !!c.think, function_calling: c.calling || "native"}};
@@ -842,6 +860,8 @@ async function psApply(){
         form.params = Object.assign({}, old.params || {}, form.params);
         if(c.compact === false) delete form.params.compact_token_threshold;
         form.meta = Object.assign({}, om, form.meta, {capabilities: Object.assign({}, om.capabilities || {}, form.meta.capabilities)});
+        // A picture chosen by hand in Open WebUI stays; Open WebUI's default gets the logo.
+        if(om.profile_image_url && om.profile_image_url !== VD_LOGO && !/^\/?static\/favicon\.png$/.test(om.profile_image_url)) form.meta.profile_image_url = om.profile_image_url;
         if(tools.length || om.toolIds) form.meta.toolIds = tools;
         r = await call("POST", "/api/v1/models/model/update", form, tok);
       }else{

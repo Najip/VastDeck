@@ -131,6 +131,11 @@
       if(a.method === "GET") return r(200, o.chatcfg);
       if(Object.keys(o.chatcfg).some(k => !(k in b))) return r(422, {detail: "Field required"});
       o.chatcfg = b; return r(200, o.chatcfg); }
+    if(p === "/api/v1/configs/banners"){
+      if(a.method === "GET") return r(200, o.banners || []);
+      if(!admin) return refuse;
+      if(!Array.isArray(b.banners) || b.banners.some(x => typeof x.id !== "string" || typeof x.content !== "string" || typeof x.timestamp !== "number")) return r(422, {detail: "Field required"});
+      o.banners = b.banners; return r(200, o.banners); }
     if(a.method === "GET" && p === "/api/models") return r(200, {data: (o.list || []).map(id => ({id}))});
     if(a.method === "GET" && p === "/api/v1/models/model"){ const m = o.models[q.get("id")]; return m ? r(200, Object.assign({}, m, {write_access: true})) : r(404, missing); }
     if(a.method === "POST" && p === "/api/v1/models/create"){

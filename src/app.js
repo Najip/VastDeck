@@ -144,7 +144,7 @@ if(!MODEL_SORTS.some(x => x[0] === pick.sort)) pick.sort = "downloads";
 // `more` holds the "More filters", by the names the offer search takes (0, "" or
 // absent: any).
 const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price", more:{},
-              rent:"ondemand", bid:10, term:1};
+              rent:"ondemand", bid:10, term:1, keep:1, files:0};
 const opt = Object.assign({}, OPT0, store.get("vd.opt", {}));
 opt.more = Object.assign({}, opt.more && typeof opt.more === "object" ? opt.more : {});
 const moreCount = () => Object.keys(opt.more).filter(k => opt.more[k]).length;
@@ -366,6 +366,21 @@ function gpuEff(g){
 const curGpu = () => gpuTuned(gpuEff(allGpus().find(x => x.key === pick.gpu) || CAT.gpus[0]));
 function savePick(){ store.set("vd.pick", pick); store.set("vd.opt", opt); store.set("vd.models", custom.models); store.set("vd.gpus", custom.gpus); }
 const roundUp10 = n => Math.ceil(n / 10) * 10;
+// Auto disk: what the instance will hold. The rental's image (Open WebUI and Ollama,
+// about 10 GB unpacked), the model, room to keep more models of the same size (so
+// switching between them does not mean downloading again), the files you put there
+// yourself (Options: Your files), and 5 GB spare for logs and a download in progress.
+// At least 40 GB.
+const DISK_IMAGE = 10, DISK_SPARE = 5;
+function diskPlan(need){
+  const keep = Math.max(1, Math.min(3, parseInt(opt.keep, 10) || 1)), files = Math.max(0, parseInt(opt.files, 10) || 0);
+  const parts = [["the image", DISK_IMAGE], ["the model", need]];
+  if(keep > 1) parts.push([(keep - 1) + " more model" + (keep > 2 ? "s" : "") + " of its size", Math.round(need * (keep - 1) * 10) / 10]);
+  if(files) parts.push(["your files", files]);
+  parts.push(["spare", DISK_SPARE]);
+  const sum = parts.reduce((a, x) => a + x[1], 0);
+  return {total: Math.max(40, roundUp10(sum)), parts, sum};
+}
 
 // Which file of a model Ollama pulls. Built-in models that have an 8-bit build use
 // it when the GPU has room for it plus a working context (better answers), and the
@@ -409,7 +424,7 @@ function computePlan(){
   const ctxTop = fit > 0 ? maxCtx : 0;
   let ctx = opt.ctx > 0 ? (ctxTop && opt.ctx > ctxTop ? ctxTop : opt.ctx) : opt.ctx < 0 ? maxCtx : autoCtx;
   if(ownCtx > 0) ctx = Math.min(ctx, ownCtx);
-  const autoDisk = Math.max(40, roundUp10(need + 15));
+  const autoDisk = diskPlan(need).total;
   const disk = opt.disk > 0 ? opt.disk : autoDisk;
   return {m, g, n, s: "ollama", prec, ctx, autoCtx, disk, autoDisk, need, id: b.id, build: b.label, vram: (g.vram || 0) * n, maxCtx, maxKnown, ctxTop, ownCtx, fit};
 }
@@ -422,7 +437,9 @@ function seg(elId, items, sel, on, o){
     b.setAttribute("aria-pressed", it.key === sel);
     if(it.title) b.title = it.title;
     if(it.disabled) b.disabled = true;
-    b.onclick = () => on(it.key);
+    // Greyed out but still pressable: it shows a way to use it (o.onOff) instead.
+    if(it.off){ b.classList.add("off"); b.setAttribute("aria-disabled", "true"); }
+    b.onclick = () => it.off && o && o.onOff ? o.onOff(it.key) : on(it.key);
     if(it.custom && o && o.onRemove){
       const x = el("span", "x", "×"); x.title = "Remove from this list";
       x.onclick = e => { e.stopPropagation(); o.onRemove(it.key); };
@@ -445,8 +462,10 @@ function render(){
   // GPU (times the number of cards) is greyed out. The one in use stays, with a warning.
   const gNow = curGpu(), nNow = Math.max(1, parseInt(opt.count, 10) || 1), vNow = (gNow.vram || 0) * nNow;
   const tooBig = x => vNow > 0 && ctxFit(x, {id: x.ollama, label: x.quant || "Q4", size: x.sizeGB.fp4}, gNow, nNow) === 0;
-  seg("seg-model", allModels().map(x => !tooBig(x) ? x : Object.assign({}, x, {disabled: x.key !== pick.model,
-    title: x.name + " (" + x.sizeGB.fp4 + " GB) is too big for " + nNow + "× " + gNow.name + " (" + vNow + " GB)"})), pick.model, k => setPick("model", k), {onRemove: removeModel});
+  // Pressing a greyed-out one shows the GPUs that hold it, and switches with one click.
+  seg("seg-model", allModels().map(x => !tooBig(x) ? x : Object.assign({}, x, {off: x.key !== pick.model,
+    title: x.name + " (" + x.sizeGB.fp4 + " GB) is too big for " + nNow + "× " + gNow.name + " (" + vNow + " GB)" + (x.key !== pick.model ? ". Press it to see the GPUs that hold it." : "")})),
+    pick.model, k => setPick("model", k), {onRemove: removeModel, onOff: showModelFits});
   seg("seg-gpu", allGpus(), pick.gpu, k => setPick("gpu", k), {onRemove: removeGpu, extra: other});
   renderGpuRec();
   seg("seg-kind", [{key:"abl", name:"Abliterated", title:"Models with their refusals removed (abliterated, uncensored)"},
@@ -455,6 +474,13 @@ function render(){
 
   // Options show what Auto currently means.
   $("o-count").value = String(plan.n);
+  $("o-keep").value = String(opt.keep || 1); $("o-files").value = String(opt.files || 0);
+  // What the disk holds, part by part; a disk set by hand that is smaller is warned about.
+  const dp = diskPlan(plan.need), dParts = dp.parts.map(x => x[0] + " " + (x[0] === "the image" ? "about " : "") + x[1] + " GB").join(", ");
+  note("txt-disk", opt.disk > 0
+    ? "Disk " + opt.disk + " GB, set by hand. " + (opt.disk < dp.sum ? "It is less than the " + dp.total + " GB recommended (" + dParts + ")." : "Recommended: " + dp.total + " GB (" + dParts + ").")
+    : "Auto disk " + dp.total + " GB: " + dParts + (dp.total > roundUp10(dp.sum) ? "; never less than 40 GB." : ".") + " Models kept and Your files add room.",
+    opt.disk > 0 && opt.disk < dp.sum ? "warn" : "");
   renderRanges();
   $("o-ctx").value = String(opt.ctx || 0);
   $("o-ctx").options[0].textContent = "Auto (" + kOf(plan.autoCtx) + ")";
@@ -463,6 +489,7 @@ function render(){
   // (for another GPU) stays shown, with what is used in its place.
   [...$("o-ctx").options].slice(2).forEach(o => {
     const v = Number(o.value), over = plan.ctxTop > 0 && v > plan.ctxTop;
+    o.hidden = v > 1048576 && !(plan.ownCtx > 1048576) && v !== opt.ctx;
     o.disabled = over;
     // Past the model's own limit when the memory would hold it; else the memory is the reason.
     const why = plan.ownCtx > 0 && v > plan.ownCtx && plan.fit >= v ? "more than the model takes" : "does not fit";
@@ -500,6 +527,11 @@ function render(){
   else if(plan.disk < plan.need + 8)
     warn = "The disk (" + plan.disk + " GB) is small for a " + plan.need + " GB model. Leave it on Auto, or allow at least " + roundUp10(plan.need + 15) + " GB.";
   fit.hidden = !warn; fit.textContent = warn;
+  // The model in use does not fit: the GPUs that hold it, one click away.
+  if(warn && plan.vram && plan.fit === 0){
+    const b = el("button", "btn sm", "GPUs that hold it"); b.type = "button"; b.id = "btn-fit-gpus";
+    b.onclick = () => showModelFits(m.key); fit.append(" ", b);
+  }
   const f = [];
   if(opt.maxDph > 0) f.push("up to $" + Number(opt.maxDph).toFixed(2) + "/hr");
   if(opt.region !== "any" && REGIONS[opt.region]) f.push(REGIONS[opt.region].name);
@@ -690,31 +722,53 @@ async function showModelFiles(repo){
     // The GPU guards the sizes: a file it cannot hold (with room for the smallest
     // context) cannot be chosen, and goes last; the others say how much context fits.
     const room = f => !vram ? -1 : ctxFit({name: short0, custom: true}, {id: r.repo, label: f.quant || "", size: f.size_gb}, g, gn);
-    const files = (r.files || []).map(f => ({f, c: room(f)}));
-    files.filter(x => x.c === 0).forEach(x => { x.off = true; });
-    files.sort((a, b) => (a.off ? 1 : 0) - (b.off ? 1 : 0)).forEach(({f, c, off}) => {
+    // A file far too small for the size in the model's name is not the model but a side
+    // file (a draft head for faster answers, a vision part): under 1.2 bits per weight,
+    // or named so (mtp-, mmproj-). It cannot be chosen.
+    const named0 = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short0) || [])[1]);
+    const side = f => /^(mtp|mmproj|draft)[-_.]/i.test(f.file || "") || (named0 > 0 && f.size_gb < named0 * 0.15);
+    const files = (r.files || []).map(f => ({f, c: room(f), side: side(f)}));
+    files.filter(x => x.c === 0 && !x.side).forEach(x => { x.off = true; });
+    const mFor = f => ({name: short0, custom: true, maxCtx: r.ctx || 0, defaultCtx: Math.min(r.ctx || 32768, 65536)});
+    const bFor = f => ({id: r.repo + ":" + (f.tag || f.quant || ""), label: f.quant || "", size: f.size_gb});
+    const rank = x => x.side ? 2 : x.off ? 1 : 0;
+    files.sort((a, b) => rank(a) - rank(b)).forEach(({f, c, off, side: sd}) => {
+      const title = (f.quant || f.file) + " · " + f.size_gb + " GB";
+      if(sd){ const row = resultRow(title, [f.file, "a side file (draft or vision part), not the model itself"].join(" · ")); row.classList.add("off", "side"); box.appendChild(row); return; }
       const fits = !vram ? "" : off ? "too big for " + gName : "fits " + gName + " with up to " + kOf(Math.min(c, r.ctx || c)) + " context";
-      if(off){ const row = resultRow((f.quant || f.file) + " · " + f.size_gb + " GB", [f.quant ? f.file : "", fits].filter(Boolean).join(" · ")); row.classList.add("off"); box.appendChild(row); return; }
-      box.appendChild(resultRow((f.quant || f.file) + " · " + f.size_gb + " GB", [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Use", async btn => {
-        // Ask Hugging Face what Ollama would really get for this file before adding it.
-        btn.disabled = true; note("txt-model", "Checking that Ollama can pull " + f.file + "…");
-        try{
-          const c = await inv("model_check", {repo: r.repo, tag: f.tag});
-          const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
-          // A file far too small for the size in the model's name is not the model (a
-          // side file such as a vision part): under 1.2 bits per weight.
-          const named = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short) || [])[1]);
-          if(named > 0 && c.size_gb < named * 0.15) throw f.file + " is " + c.size_gb + " GB, too small to be a " + named + "B model: it is a side file, not the model. Pick another size.";
-          addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
-                    custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
-                    defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0});
-        }catch(e){ note("txt-model", msg(e), "warn"); btn.disabled = false; }
-      }));
+      if(off){
+        // Too big for this GPU: which GPUs hold it, shown under it before anything changes.
+        const row = resultRow(title, [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Fits on…", () =>
+          showFits(row, mFor(f), bFor(f), o => useFile(r, f, null, o)));
+        row.classList.add("off"); row.querySelector("button").title = "Show the GPUs that hold this size, and switch with one click";
+        box.appendChild(row); return;
+      }
+      box.appendChild(resultRow(title, [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Use", btn => useFile(r, f, btn)));
     });
-    const nOff = files.filter(x => x.off).length;
-    box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + "." + (nOff ? " " + (nOff === files.length ? "None of them fits " : nOff + " cannot be held by ") + gName +
-      (nOff === files.length ? ": choose a bigger GPU or more of them first." : " and cannot be chosen.") : ""), nOff && nOff === files.length ? "warn" : "");
+    const nOff = files.filter(x => x.off).length, nSide = files.filter(x => x.side).length, nReal = files.length - nSide;
+    box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + "." + (nOff ? " " + (nOff === nReal ? "None of them fits " : nOff + " cannot be held by ") + gName +
+      (nOff === nReal ? ": Fits on… shows the GPUs that hold each one." : "; Fits on… shows the GPUs that hold them.") : "") +
+      (nSide ? " " + nSide + (nSide === 1 ? " is a side file" : " are side files") + " (listed last), not the model." : ""), nOff && nOff === nReal ? "warn" : "");
   }catch(e){ note("txt-model", msg(e), "warn"); }
+}
+// Adds size `f` of the model in `r` after asking Hugging Face what Ollama would really
+// get for it; with `fit` (a setup from fitsOn) it switches to that GPU setup first.
+async function useFile(r, f, btn, fit){
+  if(btn) btn.disabled = true;
+  note("txt-model", "Checking that Ollama can pull " + f.file + "…");
+  try{
+    const c = await inv("model_check", {repo: r.repo, tag: f.tag});
+    const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
+    // A file far too small for the size in the model's name is not the model (a
+    // side file such as a vision part): under 1.2 bits per weight.
+    const named = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short) || [])[1]);
+    if(named > 0 && c.size_gb < named * 0.15) throw f.file + " is " + c.size_gb + " GB, too small to be a " + named + "B model: it is a side file, not the model. Pick another size.";
+    if(fit && !(await useFit(fit))){ note("txt-model", "Could not switch to " + fit.name + ". Pick the GPU yourself, then the size.", "warn"); if(btn) btn.disabled = false; return; }
+    addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
+              custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
+              defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0});
+    if(fit) note("txt-model", "Selected " + short + (f.quant ? " · " + f.quant : "") + " (" + c.size_gb + " GB) on " + fit.n + "× " + fit.name + ".");
+  }catch(e){ note("txt-model", msg(e), "warn"); if(btn) btn.disabled = false; }
 }
 async function useOllamaName(name, btn){
   btn.disabled = true; note("txt-model", "Checking “" + name + "” in the Ollama library…");
@@ -842,7 +896,9 @@ const RANK_BY = [
 // guessed from the model's size.
 const QBITS = {Q2: 2.9, Q3: 3.9, Q4: 4.8, Q5: 5.7, Q6: 6.6, Q8: 8.5, F16: 16, BF16: 16};
 const KVF = {q4_0: 0.28, q8_0: 0.53, f16: 1};
-const CTX_STEPS = [1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096];
+// Up to 10M (10,485,760 tokens, the most any model was made for so far); sizes past
+// 1M are shown only for a model whose own limit goes past 1M.
+const CTX_STEPS = [10485760, 8388608, 4194304, 2097152, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096];
 // A context size in words: 32K, 256K, 1M.
 const kOf = c => c >= 1048576 && c % 1048576 === 0 ? (c / 1048576) + "M" : Math.round(c / 1024) + "K";
 function modelShape(p){
@@ -948,6 +1004,126 @@ async function addRecGpu(name){
   recAdding = true;
   try{ gpuChosen.clear(); gpuChosen.add(name); await useGpus(); }
   finally{ recAdding = false; }
+}
+// ---------------------------------------------------------------- GPUs that hold a model
+// For a model (or one size of it) the chosen GPU cannot hold: the setups that can,
+// shown before anything changes, each with one button that switches the GPU, the
+// number of cards and the model together. A single card is preferred: a model split
+// over several cards costs more for the same speed (llama.cpp, which Ollama runs,
+// takes the cards one after the other), so several cards are offered only when no
+// single card holds it, or when they cost much less (MULTI_SAVES). Each GPU type is
+// counted with the fewest cards that hold the model with a useful context.
+const FIT_COUNTS = [1, 2, 4, 8], MULTI_SAVES = 0.7;
+function fitsOn(m, b){
+  const own = m.maxCtx > 0 ? m.maxCtx : (modelCtx[b.id] || 0);
+  let want = opt.ctx > 0 ? opt.ctx : Math.min(m.defaultCtx || 32768, 32768);
+  if(own > 0) want = Math.min(want, own);
+  const sh = modelShape({m, id: b.id, build: b.label, need: b.size});
+  const read = b.size * (sh.moe ? Math.min(1, 2 * sh.active / sh.total) : 1);
+  // The types to try: what Vast measured on the offers up now (any type it has), and
+  // the GPUs in the list with their list prices for the ones it did not measure.
+  const cands = new Map();
+  Object.entries(gpuSpeeds || {}).forEach(([name, s]) => {
+    if(!s || !(s.vram_gb > 0) || !(s.dph > 0)) return;
+    const chip = allGpus().find(g => g.vast.includes(name)) || null;
+    cands.set(name, {name, vram: s.vram_gb, bw: s.mem_bw || 0, dph: s.dph, measured: true, chip, opt: chip ? chip.opt : gpuOpt(s.vram_gb)});
+  });
+  allGpus().forEach(g => {
+    if(!(g.vram > 0) || g.vast.some(n => cands.has(n)) || !isFinite(gpuCostFrom(g))) return;
+    cands.set(g.key, {name: g.name, vram: g.vram, bw: 0, dph: gpuCostFrom(g), measured: false, chip: g, opt: g.opt});
+  });
+  const all = [];
+  cands.forEach(c => {
+    let best = null;
+    for(const n of FIT_COUNTS){
+      const got = ctxFit(m, b, {vram: c.vram, opt: c.opt}, n);
+      if(got > 0 && !best) best = {n, ctx: got};
+      if(got >= want){ best = {n, ctx: got}; break; }
+    }
+    if(!best) return;
+    const eff = 0.8 * Math.min(1, Math.sqrt(1500 / (c.bw || 1500)));
+    all.push(Object.assign({}, c, best, {ctx: own > 0 ? Math.min(best.ctx, own) : best.ctx, full: best.ctx >= want,
+      tps: c.bw ? eff * c.bw / read : 0, cost: c.dph * best.n}));
+  });
+  // Too slow to chat with is left out when anything else holds it.
+  const quick = all.filter(o => !o.tps || o.tps >= REC_TPS), pool0 = quick.length ? quick : all;
+  const full = pool0.filter(o => o.full), pool = full.length ? full : pool0;
+  const single = pool.filter(o => o.n === 1), multi = pool.filter(o => o.n > 1);
+  const cheap = l => l.slice().sort((a, b) => a.cost - b.cost || b.tps - a.tps)[0];
+  const fast = l => l.slice().sort((a, b) => b.tps - a.tps || a.cost - b.cost)[0];
+  const roomy = l => l.slice().sort((a, b) => b.ctx - a.ctx || a.cost - b.cost)[0];
+  const picks = [];
+  const add = (o, label) => { if(!o) return; const same = picks.find(p => p.o === o); if(same) same.labels.push(label); else picks.push({o, labels: [label]}); };
+  if(single.length){
+    add(cheap(single), "Cheapest");
+    if(single.some(o => o.tps)) add(fast(single), "Fastest");
+    add(roomy(single), "Most context");
+    const c = cheap(multi), s = cheap(single);
+    if(c && c.cost < s.cost * MULTI_SAVES) add(c, "Cheaper on " + c.n + " cards");
+  } else if(multi.length){
+    const fewest = Math.min(...multi.map(o => o.n));
+    add(cheap(multi.filter(o => o.n === fewest)), "Fewest cards");
+    add(cheap(multi), "Cheapest");
+    if(multi.some(o => o.tps)) add(fast(multi), "Fastest");
+  }
+  return {picks, want, single: single.length > 0, any: all.length > 0, full: full.length > 0, size: b.size};
+}
+// Waits for Vast's measurements (recLoad) when they are being taken or are old.
+async function recReady(){
+  if(!inApp) return;
+  await recLoad();
+  for(let i = 0; i < 150 && recBusy; i++) await new Promise(r => setTimeout(r, 200));
+}
+// The setups for model `m` (build `b`), as rows after `anchor` (or at the top of the
+// results box when there is none). `use(o)` is what "Use this" does.
+async function showFits(anchor, m, b, use, intro){
+  const box = $("model-results");
+  const open = anchor ? anchor.nextElementSibling : box.querySelector(".fits");
+  if(open && open.classList.contains("fits")){ open.remove(); if(anchor) return; }
+  const wrap = el("div", "fits");
+  if(anchor) anchor.after(wrap); else { box.prepend(wrap); box.hidden = false; }
+  wrap.appendChild(el("p", "hint", "Looking at what Vast offers right now…"));
+  await recReady();
+  wrap.innerHTML = "";
+  const f = fitsOn(m, b), head = el("p", "hint");
+  head.textContent = (intro ? intro + " " : "") + (!f.picks.length
+    ? "No GPU VastDeck knows of holds " + b.size + " GB, even with 8 cards. Pick a smaller size."
+    : (f.single ? "These GPUs hold it on one card" : "No single GPU holds it; it has to be split over several cards") +
+      (f.full ? " with at least " + kOf(f.want) + " context" : ", though with less than " + kOf(f.want) + " context") +
+      ". Prices are the cheapest offers seen now; the search finds the real ones.");
+  wrap.appendChild(head);
+  if(!anchor){ const x = el("button", "btn sm", "Close"); x.type = "button"; x.onclick = () => { wrap.remove(); if(!box.querySelector(".offer")) box.hidden = true; }; head.appendChild(x); }
+  f.picks.forEach(({o, labels}) => {
+    const disk = diskPlan(b.size).total;
+    const small = [labels.join(" · "), "up to " + kOf(o.ctx) + " context", o.tps ? "about " + Math.round(o.tps) + " tok/s" : "",
+      (o.measured ? "from $" : "list price $") + o.cost.toFixed(2) + "/hr", "disk " + disk + " GB"].filter(Boolean).join(" · ");
+    const row = resultRow(o.n + "× " + o.name + " (" + o.vram * o.n + " GB)", small, "Use this", async btn => {
+      btn.disabled = true;
+      try{ await use(o); } finally{ if(btn.isConnected) btn.disabled = false; }
+    });
+    row.querySelector("button").title = "Switch to " + o.n + "× " + o.name + " and use this model";
+    wrap.appendChild(row);
+  });
+}
+// Switches to GPU setup `o` from fitsOn: its chip, or the type added from Vast. False
+// when Vast could not give the type.
+async function useFit(o){
+  const before = pick.gpu;
+  if(o.chip) pick.gpu = o.chip.key;
+  else { gpuChosen.clear(); gpuChosen.add(o.name); await useGpus(); if(pick.gpu === before && !(curGpu().vast || []).includes(o.name)) return false; }
+  opt.count = o.n;
+  if(opt.ctx > 0 && o.ctx < opt.ctx) opt.ctx = 0;
+  savePick(); clearOffers(); render();
+  note("txt-gpu", "Switched to " + o.n + "× " + o.name + " (" + o.vram * o.n + " GB) to hold the model, with up to " + kOf(o.ctx) + " context.");
+  return true;
+}
+// A model in the list (a chip) or the one in use: its setups at the top of the results.
+function showModelFits(key){
+  const x = allModels().find(y => y.key === key); if(!x) return;
+  const b = {id: x.ollama, label: x.quant || "Q4", size: x.sizeGB.fp4};
+  const g = curGpu(), n = Math.max(1, parseInt(opt.count, 10) || 1);
+  showFits(null, x, b, async o => { if(await useFit(o)) setPick("model", key); },
+    x.name + " (" + b.size + " GB) needs more than " + n + "× " + g.name + " (" + (g.vram || 0) * n + " GB).");
 }
 async function loadGpuSpeeds(){
   if(gpuSpeedsBusy) return;
@@ -3055,7 +3231,9 @@ function wireQuit(){
 function wireOptions(){
   const fillSel = (id, items) => { const s = $(id); s.innerHTML = ""; items.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); }); };
   fillSel("o-count", [1, 2, 4, 8].map(n => [String(n), String(n)]));
-  fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256, 512, 1024].map(k => [String(k * 1024), kOf(k * 1024)])));
+  fillSel("o-keep", [["1", "This model"], ["2", "2 models"], ["3", "3 models"]]);
+  fillSel("o-files", [["0", "None"], ["10", "10 GB"], ["50", "50 GB"], ["100", "100 GB"], ["250", "250 GB"]]);
+  fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 10240].map(k => [String(k * 1024), kOf(k * 1024)])));
   fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
   fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["up", "Fastest upload"], ["reliability", "Most reliable"],
@@ -3066,6 +3244,7 @@ function wireOptions(){
   fillSel("o-term", TERMS.map(n => [String(n), monthsText(n)]));
   const read = () => {
     opt.count = parseInt($("o-count").value, 10) || 1;
+    opt.keep = parseInt($("o-keep").value, 10) || 1; opt.files = parseInt($("o-files").value, 10) || 0;
     opt.ctx = parseInt($("o-ctx").value, 10) || 0;
     if(!$("o-build").disabled) opt.build = $("o-build").value;
     opt.region = REGIONS[$("o-region").value] ? $("o-region").value : "any";
@@ -3075,7 +3254,7 @@ function wireOptions(){
     const tm = parseInt($("o-term").value, 10); opt.term = TERMS.includes(tm) ? tm : 1;
     store.set("vd.opt", opt); clearOffers(); render();
   };
-  ["o-count","o-ctx","o-build","o-region","o-sort","o-dc","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
+  ["o-count","o-keep","o-files","o-ctx","o-build","o-region","o-sort","o-dc","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
   // The sliders: the basic ones, then the "More filters" by group.
   R_BASIC.forEach(s => $("o-ranges").appendChild(rangeCtl(s)));
   // Each group folds on its own, so a phone shows four short lines until one is opened.

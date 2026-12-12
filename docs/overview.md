@@ -17,6 +17,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   reliability, region, datacenter hosts and sort order for the offer search, each
   range a slider with a box for the exact value, and More filters for the rest of
   Vast's search filters (versions, ports, costs, speeds, CPU, RAM and more).
+- **Fits on…** — for a model or size the chosen GPU cannot hold: the GPU setups that
+  can (one card preferred), with context, speed, price and disk, and one button that
+  switches to it. Auto disk counts the image, the model, models kept and your files.
 - **Models and disk on the instance** — the models downloaded there, whether a
   loaded one sits fully in GPU memory, and the free disk space, read on demand;
   use one for the chat or delete one to free space. Before a download VastDeck asks

@@ -367,11 +367,11 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#model-results .offer', {hasText: 'IQ2 ·'}).locator('button').click();
     await t.page.waitForFunction(() => /Ollama cannot pull this file/.test(document.getElementById('txt-model').textContent));
     ok((await t.page.locator('#seg-model button').count()) === 2, 'a file Ollama cannot pull is not added');
-    // a file far too small for a 27B model is a side file: refused, nothing added
-    await t.page.locator('#model-results .offer', {hasText: 'extra.gguf'}).locator('button').click();
-    await t.page.waitForFunction(() => /too small to be a 27B model/.test(document.getElementById('txt-model').textContent), null, {timeout: 4000}).catch(() => {});
-    ok(await t.text('txt-model') === 'Huihui-Qwen3.8-27B-abliterated-extra.gguf is 0.9 GB, too small to be a 27B model: it is a side file, not the model. Pick another size.' &&
-       (await t.page.locator('#seg-model button').count()) === 2, 'a 0.9 GB file of a 27B model is refused: ' + await t.text('txt-model'));
+    // a file far too small for a 27B model is a side file: listed last, marked, no button
+    const sideRow = await t.page.evaluate(() => { const rs = [...document.querySelectorAll('#model-results .offer')], r = rs.find(x => /extra\.gguf/.test(x.textContent));
+      return r && {last: rs[rs.length - 1] === r, side: r.classList.contains('side'), btn: !!r.querySelector('button'), text: r.querySelector('small').textContent}; });
+    ok(sideRow && sideRow.last && sideRow.side && !sideRow.btn && /a side file \(draft or vision part\), not the model itself$/.test(sideRow.text) &&
+       (await t.page.locator('#seg-model button').count()) === 2, 'a 0.9 GB file of a 27B model is a side file: listed last, cannot be chosen: ' + JSON.stringify(sideRow));
     await t.page.locator('#model-results .offer', {hasText: 'Q4_K_M'}).locator('button').click();
     await t.page.waitForFunction(() => document.querySelectorAll('#seg-model button').length === 3);
     ok((await t.page.locator('#seg-model button[aria-pressed="true"]').innerText()).includes('Huihui-Qwen3.8-27B-abliterated · Q4_K_M'), 'chosen model became a selected chip');
@@ -433,10 +433,11 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.selectOption('#o-build', 'auto');
     await t.page.locator('#seg-gpu button', {hasText: 'RTX 5090'}).click();
     // a model that does not fit one card cannot be chosen there; chosen for a bigger GPU, it warns; two cards fix it
-    ok(await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).isDisabled() &&
-       (await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).getAttribute('title')) === 'Qwen4-35B-A3B (33 GB) is too big for 1× RTX 5090 (32 GB)', 'a model bigger than the GPU is greyed out, and says why');
+    ok((await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).getAttribute('aria-disabled')) === 'true' &&
+       (await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).getAttribute('title')) === 'Qwen4-35B-A3B (33 GB) is too big for 1× RTX 5090 (32 GB). Press it to see the GPUs that hold it.', 'a model bigger than the GPU is greyed out, and says why');
     await t.page.evaluate(() => setPick('model', 'q4'));
-    ok(await t.page.locator('#txt-fit').isVisible() && /larger than the GPU memory/.test(await t.text('txt-fit')) && !(await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).isDisabled()), 'warns when the model in use is bigger than the GPU');
+    ok(await t.page.locator('#txt-fit').isVisible() && /larger than the GPU memory/.test(await t.text('txt-fit')) && (await t.page.locator('#seg-model button', {hasText: 'Qwen4-35B-A3B'}).getAttribute('aria-disabled')) === null &&
+       await t.page.locator('#btn-fit-gpus').isVisible(), 'warns when the model in use is bigger than the GPU');
     await t.page.selectOption('#o-count', '2');
     ok(!(/larger than/.test(await t.text('txt-fit'))) && (await t.text('sum')).includes('64 GB (2 cards)'), 'two cards: 64 GB, warning gone');
     ok((await t.text('sum')).includes('$1.20–1.80/hr'), 'cost estimate doubles: ' + await t.text('sum'));
@@ -1153,7 +1154,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
       'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /ollama/config', 'POST /ollama/config/update',
       'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
-      'GET /api/v1/configs/connectors', 'GET /api/v1/configs/connectors', 'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
+      'GET /api/v1/configs/connectors', 'GET /api/v1/configs/connectors', 'GET /api/v1/configs/banners', 'POST /api/v1/configs/banners', 'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
     ok((await out()).some(l => /^GitHub tools: VastDeck has no GitHub sign-in or token \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub sign-in or token: said, and nothing set');
     ok(calls(f, 'webui_call').every(c => c[1].port === 3000) && calls(f, 'webui_call').filter(c => !['/api/config', '/api/v1/auths/signin'].includes(c[1].path)).every(c => c[1].token === 'tok-0'), 'all to port 3000 (the default), signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
@@ -1168,6 +1169,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
        m1.params.system.startsWith("You are Qwen4-35B-A3B, an open-weight language model (uncensored build, Q4) running on 1× RTX PRO 6000 with 96 GB of GPU memory. Your context window is 32K tokens. Today's date is {{CURRENT_DATE}}.\n\nAnswer directly") &&
        m1.meta.capabilities.web_search === true && m1.meta.capabilities.memory === true &&
        m1.meta.defaultFeatureIds.length === 0, 'the chat model is made from the presets: ' + JSON.stringify(m1 && m1.params).slice(0, 160));
+    ok(/^data:image\/png;base64,iVBOR/.test(m1.meta.profile_image_url || '') && (o.banners || []).length === 1 && o.banners[0].id === 'vastdeck' && o.banners[0].dismissible === true &&
+       /^\*\*VastDeck\*\*, powered by \[Open WebUI\]\(https:\/\/openwebui\.com\)\.$/.test(o.banners[0].content), 'VastDeck logo on its chat model, and a banner: VastDeck, powered by Open WebUI');
+    await t.page.evaluate(() => { const F = window.__FAKE; F.ow.banners.unshift({id: 'mine', type: 'warning', content: 'by hand', dismissible: false, timestamp: 5}); F.bannerAt = F.ow.banners[1].timestamp; });
     ok(await t.page.inputValue('#ps-ow-pass') === '', 'the password field is emptied');
     const kept = await t.page.evaluate(() => Object.keys(localStorage).map(k => k + '=' + localStorage.getItem(k)).join('\n'));
     ok(!kept.includes('pw-123456') && kept.includes('vd.webui={"port":3000,"email":"me@example.com"}'), 'the password is never kept; the port and email are');
@@ -1180,6 +1184,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(f.ow.memories.length === 2 && (await out()).some(l => /0 added, 2 already there/.test(l)), 'memories are not added twice');
     ok(f.owLog.includes('POST /api/v1/models/model/update') && !f.owLog.includes('POST /api/v1/models/create') && f.ow.models['vd-vastdeck-chat'].params.temperature === 0.6 &&
        f.ow.models['vd-vastdeck-chat'].params.think === true, 'the chat model is updated; a setting changed by hand in Open WebUI is kept');
+    ok(f.ow.banners.length === 2 && f.ow.banners[0].id === 'mine' && f.ow.banners[1].timestamp === f.bannerAt && !f.owLog.includes('POST /api/v1/configs/banners'),
+       'the banner is not set twice (a closed one stays closed); one made by hand stays');
     ok(!f.owLog.includes('POST /openai/config/update') && !f.owLog.includes('POST /ollama/config/update'), 'the OpenAI and Ollama connections are left alone when already as wanted');
     // A wrong password stops before anything changes.
     await t.page.evaluate(() => { window.__FAKE.owLog = []; });
@@ -2486,7 +2492,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(per.every(x => x[2] >= x[1] && x[3] === x[2]) && new Set(per.map(x => x[2])).size > 1, 'Max follows the GPU and is never below Auto: ' + per.map(x => x[0] + ' auto ' + x[1] + 'K max ' + x[2] + 'K').join('; '));
     ok(/^Auto: the largest context that fits .* Max: all that fits the GPU's memory, up to /.test(await t.page.getAttribute('#o-ctx', 'title')), 'hovering says how each decides');
     // Sizes the GPU cannot hold are greyed out; one chosen for a bigger GPU is not used.
-    const greyed = () => t.page.evaluate(() => [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled).map(o => o.textContent));
+    const greyed = () => t.page.evaluate(() => [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled && !o.hidden).map(o => o.textContent));
     await t.page.evaluate(() => { pick.model = 'q38'; pick.gpu = 'b200'; opt.ctx = 262144; render(); });
     ok(JSON.stringify(await greyed()) === JSON.stringify(['512K (more than the model takes)', '1M (more than the model takes)']) && await t.page.evaluate(() => plan.ctx) === 262144,
        'a big GPU: every size up to the model\'s own 256K can be chosen; past it, the model is the reason: ' + (await greyed()).join(', '));
@@ -2568,12 +2574,17 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   {
     const hit = (id, d) => ({id, downloads: d, likes: 5, created: "2026-11-01", uncensored: true, pullable: "yes"});
     let t = await open(browser, {modelHits: [hit("u/Big-70B-abliterated-GGUF", 900), hit("u/Small-8B-abliterated-GGUF", 500), hit("u/NoSize-abliterated-GGUF", 100)],
+      gpuNames: ["H100 SXM", "RTX 3060", "RTX 3090", "RTX 4090"],
+      gpuSpeeds: {"H100 SXM": {offers: 4, mem_bw: 2880, dlperf: 300, dph: 1.9, vram_gb: 80}, "RTX 4090": {offers: 9, mem_bw: 1008, dlperf: 80, dph: 0.30, vram_gb: 24},
+                  "RTX 3090": {offers: 12, mem_bw: 936, dlperf: 50, dph: 0.18, vram_gb: 24}, "RTX 3060": {offers: 20, mem_bw: 360, dlperf: 15, dph: 0.05, vram_gb: 12}},
+      gpuInfo: {"RTX 3090": {name: "RTX 3090", vram_gb: 24, min_dph: 0.18}},
+      modelChecks: {"u/Small-8B-abliterated-GGUF:F16": {ollama: "hf.co/u/Small-8B-abliterated-GGUF:F16", size_gb: 16.1}},
       modelFiles: {"u/Small-8B-abliterated-GGUF": {repo: "u/Small-8B-abliterated-GGUF", ctx: 32768, files: [{file: "s.Q8_0.gguf", quant: "Q8_0", tag: "Q8_0", size_gb: 8.5}, {file: "s.Q4_K_M.gguf", quant: "Q4_K_M", tag: "Q4_K_M", size_gb: 4.9}, {file: "s.F16.gguf", quant: "F16", tag: "F16", size_gb: 16.1}]}}});
     // A small GPU of your own, so the limits bite.
     await t.page.evaluate(() => { custom.gpus = [{key: "c:t4", name: "Tesla T4", vram: 16, vast: ["Tesla T4"], cost: "0.10", fp4: false, custom: true, opt: gpuOpt(16)}]; pick.gpu = "c:t4"; savePick(); render(); });
-    const chips = () => t.page.evaluate(() => [...document.querySelectorAll('#seg-model button')].map(b => [b.textContent.replace('×', ''), b.disabled, b.title, b.getAttribute('aria-pressed')]));
+    const chips = () => t.page.evaluate(() => [...document.querySelectorAll('#seg-model button')].map(b => [b.textContent.replace('×', ''), b.getAttribute('aria-disabled') === 'true', b.title, b.getAttribute('aria-pressed')]));
     let c = await chips();
-    ok(c.every(x => x[2].endsWith('is too big for 1× Tesla T4 (16 GB)')) && c.filter(x => x[1]).length === c.length - 1 && c.find(x => x[3] === 'true')[1] === false, 'models too big for the GPU are greyed out; the one in use stays: ' + c.map(x => x[0] + (x[1] ? ' (off)' : '')).join(', '));
+    ok(c.every(x => x[2].endsWith(x[1] ? 'is too big for 1× Tesla T4 (16 GB). Press it to see the GPUs that hold it.' : 'is too big for 1× Tesla T4 (16 GB)')) && c.filter(x => x[1]).length === c.length - 1 && c.find(x => x[3] === 'true')[1] === false, 'models too big for the GPU are greyed out; the one in use stays: ' + c.map(x => x[0] + (x[1] ? ' (off)' : '')).join(', '));
     ok(/larger than the GPU memory/.test(await t.text('txt-fit')), 'the model in use is warned about: ' + await t.text('txt-fit'));
     await t.page.evaluate(() => { pick.gpu = 'b200'; render(); });
     c = await chips();
@@ -2591,9 +2602,57 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#model-results .offer', {hasText: 'u/Small-8B'}).locator('button').click();
     await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer button')].some(b => b.textContent === 'Back'));
     r = await rows();
-    ok(JSON.stringify(r.slice(1).map(x => [x[0], x[1], x[2]])) === JSON.stringify([["Q8_0 · 8.5 GB", false, "Use"], ["Q4_K_M · 4.9 GB", false, "Use"], ["F16 · 16.1 GB", true, ""]]) &&
+    ok(JSON.stringify(r.slice(1).map(x => [x[0], x[1], x[2]])) === JSON.stringify([["Q8_0 · 8.5 GB", false, "Use"], ["Q4_K_M · 4.9 GB", false, "Use"], ["F16 · 16.1 GB", true, "Fits on…"]]) &&
        /fits 1× Tesla T4 \(16 GB\) with up to \d+K context$/.test(r[1][3]) && /too big for 1× Tesla T4 \(16 GB\)$/.test(r[3][3]), 'sizes that do not fit cannot be chosen and go last: ' + r.slice(1).map(x => x[0] + ': ' + x[3]).join(' | '));
-    ok(await t.text('txt-model') === '3 size(s) of u/Small-8B-abliterated-GGUF. 1 cannot be held by 1× Tesla T4 (16 GB) and cannot be chosen.', 'and the note says so');
+    ok(await t.text('txt-model') === '3 size(s) of u/Small-8B-abliterated-GGUF. 1 cannot be held by 1× Tesla T4 (16 GB); Fits on… shows the GPUs that hold them.', 'and the note says so: ' + await t.text('txt-model'));
+    // Fits on…: the setups that hold it, shown before anything changes; one card first.
+    await t.page.locator('#model-results .offer', {hasText: 'F16 · 16.1 GB'}).locator('button').click();
+    await t.page.waitForFunction(() => document.querySelectorAll('#model-results .fits .offer').length > 0);
+    const fits = await t.page.evaluate(() => [...document.querySelectorAll('#model-results .fits .offer')].map(r => [r.querySelector('b').textContent, r.querySelector('small').textContent]));
+    ok(fits.length === 2 && fits[0][0] === '1× RTX 3090 (24 GB)' && /^Cheapest · Most context · up to 32K context · about 4\d tok\/s · from \$0\.18\/hr · disk 40 GB$/.test(fits[0][1]) &&
+       fits[1][0] === '1× H100 SXM (80 GB)' && /^Fastest · /.test(fits[1][1]),
+       'Fits on… lists single cards that hold it (the cheapest, the fastest); nothing changed yet: ' + JSON.stringify(fits));
+    ok(/^These GPUs hold it on one card with at least 32K context\./.test(await t.page.locator('#model-results .fits > .hint').innerText()), 'and says so');
+    ok(await t.page.evaluate(() => pick.gpu) === 'c:t4', 'the GPU is still the T4');
+    await t.page.locator('#model-results .fits .offer', {hasText: '1× RTX 3090'}).locator('button').click();
+    await t.page.waitForFunction(() => pick.gpu === 'g:RTX 3090' && document.querySelectorAll('#seg-model button').length === 3);
+    ok(await t.page.evaluate(() => plan.n === 1 && plan.m.name.endsWith('· F16') && plan.need === 16.1) && /^Switched to 1× RTX 3090 \(24 GB\)/.test(await t.text('txt-gpu')),
+       'Use this: the GPU, the count and the size together: ' + await t.text('txt-gpu'));
+    // A greyed-out model chip: pressing it shows the same, at the top of the results.
+    await t.page.evaluate(() => { pick.gpu = 'c:t4'; render(); });
+    await t.page.evaluate(() => [...document.querySelectorAll('#seg-model button')].find(b => b.textContent.startsWith('Qwen4-35B-A3B')).click());
+    await t.page.waitForFunction(() => document.querySelectorAll('#model-results .fits .offer').length > 0);
+    ok(/^Qwen4-35B-A3B \(\d+(\.\d+)? GB\) needs more than 1× Tesla T4 \(16 GB\)\. These GPUs hold it on one card/.test(await t.page.locator('#model-results .fits > .hint').innerText()) &&
+       await t.page.evaluate(() => pick.model !== 'q4'), 'a greyed-out chip shows the GPUs that hold it, and changes nothing yet');
+    await t.page.locator('#model-results .fits .offer').first().locator('button').click();
+    await t.page.waitForFunction(() => pick.model === 'q4');
+    ok(await t.page.evaluate(() => ctxFit(plan.m, {id: plan.id, label: plan.build, size: plan.need}, plan.g, plan.n) > 0), 'Use this: the model and a GPU that holds it');
+    // No single card holds it: split over the fewest cards, said so.
+    const multi = await t.page.evaluate(() => { const f = fitsOn({name: 'Huge-400B', custom: true, maxCtx: 0}, {id: 'x', label: 'Q4_K_M', size: 200}); return {single: f.single, picks: f.picks.map(p => [p.o.n, p.o.name, p.labels.join('+')])}; });
+    ok(!multi.single && multi.picks.length > 0 && multi.picks.every(p => p[0] > 1) && multi.picks[0][2].startsWith('Fewest cards'), 'too big for any one card: several cards, the fewest first: ' + JSON.stringify(multi));
+    // Several cards when they cost much less than one that holds it.
+    const cheap2 = await t.page.evaluate(() => { const was = gpuSpeeds['RTX 3060'].mem_bw; gpuSpeeds['RTX 3060'].mem_bw = 1500; gpuSpeeds['RTX 3060'].dph = 0.04;
+      const f = fitsOn({name: 'Mid-14B', custom: true, maxCtx: 32768}, {id: 'y', label: 'Q8_0', size: 16.1}); gpuSpeeds['RTX 3060'].mem_bw = was; gpuSpeeds['RTX 3060'].dph = 0.05; return f.picks.map(p => [p.o.n, p.o.name, p.labels.join('+')]); });
+    ok(cheap2[0][0] === 1 && cheap2.some(p => p[0] === 2 && p[1] === 'RTX 3060' && p[2] === 'Cheaper on 2 cards'), 'one card first; two cheap cards offered as well when much cheaper: ' + JSON.stringify(cheap2));
+    // The disk: what it will hold.
+    await t.page.evaluate(() => { pick.model = 'q38'; render(); });
+    const need = await t.page.evaluate(() => plan.need);
+    ok(await t.page.evaluate(() => plan.autoDisk) === Math.max(40, Math.ceil((need + 15) / 10) * 10) && /^Auto disk \d+ GB: the image about 10 GB, the model [\d.]+ GB, spare 5 GB/.test(await t.text('txt-disk')), 'Auto disk as before: ' + await t.text('txt-disk'));
+    await t.page.selectOption('#o-keep', '2'); await t.page.selectOption('#o-files', '50');
+    ok(await t.page.evaluate(() => plan.autoDisk) === Math.ceil((10 + need * 2 + 50 + 5) / 10) * 10 && /1 more model of its size [\d.]+ GB, your files 50 GB/.test(await t.text('txt-disk')) &&
+       JSON.parse(await t.page.evaluate(() => localStorage.getItem('vd.opt'))).keep === 2, 'Models kept and Your files add room: ' + await t.text('txt-disk'));
+    await t.page.evaluate(() => { opt.disk = 30; render(); });
+    ok(/^Disk 30 GB, set by hand\. It is less than the \d+ GB recommended/.test(await t.text('txt-disk')) && await t.page.evaluate(() => document.getElementById('txt-disk').classList.contains('warn')), 'a smaller disk set by hand is warned about');
+    // Context past 1M (up to 10M): offered only for a model whose own limit goes past 1M.
+    const big = () => t.page.evaluate(() => [...document.querySelectorAll('#o-ctx option')].filter(o => Number(o.value) > 1048576).map(o => [o.textContent, o.hidden, o.disabled]));
+    await t.page.evaluate(() => { opt.disk = 0; pick.gpu = 'b200'; render(); });
+    let bo = await big();
+    ok(bo.length === 4 && bo.every(x => x[1]) && await t.page.evaluate(() => kOf(10485760)) === '10M', 'past 1M: 2M, 4M, 8M, 10M, hidden for a model made for less: ' + JSON.stringify(bo));
+    await t.page.evaluate(() => { custom.models.push({key: 'h:long', name: 'Long-17B-A3B', custom: true, kind: 'abl', ollama: 'hf.co/u/Long-17B-A3B-GGUF:Q4_K_M', vllm: null, sizeGB: {fp4: 10}, quant: 'Q4_K_M', defaultCtx: 65536, maxCtx: 10485760});
+      pick.model = 'h:long'; render(); });
+    bo = await big();
+    ok(bo.every(x => !x[1]) && bo.some(x => !x[2]) && await t.page.evaluate(() => plan.maxCtx > 1048576 && /^Max \(\d+M\)$/.test(document.querySelector('#o-ctx option[value="-1"]').textContent)),
+       'a model made for 10M: the sizes past 1M are shown, Max goes past 1M where the GPU holds it: ' + JSON.stringify(bo) + ' ' + await t.page.evaluate(() => kOf(plan.maxCtx)));
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
 
@@ -2608,7 +2667,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(!p0.known && p0.max === 262144 && p0.script.includes('echo "VASTDECK_CTX=$MODEL $(ollama show "$MODEL" 2>/dev/null | awk \'/context length/{print $NF; exit}\')"'), 'not known yet: Max goes to 256K, and Prepare asks Ollama for it');
     await t.page.evaluate(id => noteModelCtx(id + ' 40960'), p0.id);
     const p1 = await t.page.evaluate(() => ({max: plan.maxCtx, known: plan.maxKnown, own: plan.ownCtx, opt1: document.querySelector('#o-ctx').options[1].textContent, title: document.getElementById('o-ctx').title,
-      off: [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled).map(o => o.textContent), kept: JSON.parse(localStorage.getItem('vd.modelctx'))}));
+      off: [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled && !o.hidden).map(o => o.textContent), kept: JSON.parse(localStorage.getItem('vd.modelctx'))}));
     ok(p1.known && p1.max === 40960 && p1.opt1 === 'Max (40K)' && /up to the model's own limit \(40K, as Ollama reported it\)\./.test(p1.title) && p1.kept[p0.id] === 40960 &&
        JSON.stringify(p1.off) === JSON.stringify(['64K', '128K', '256K', '512K'].map(k => k + ' (more than the model takes)').concat(['1M (does not fit)'])), 'once Ollama said 40,960: Max is 40K, and bigger sizes are greyed out: ' + p1.opt1 + '; ' + p1.off.join(', '));
     await t.page.evaluate(() => noteModelCtx('junk'));

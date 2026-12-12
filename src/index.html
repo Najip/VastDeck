@@ -63,11 +63,14 @@
           <div><label for="o-build">Model build</label><select id="o-build"></select></div>
           <div><label for="o-region">Region</label><select id="o-region"></select></div>
           <div><label for="o-sort">Show first</label><select id="o-sort"></select></div>
+          <div><label for="o-keep" title="Room on the disk for more models of this size, so switching between them needs no new download">Models kept</label><select id="o-keep"></select></div>
+          <div><label for="o-files" title="Room on the disk for files you put on the instance yourself">Your files</label><select id="o-files"></select></div>
           <div><label for="o-rent">Rental</label><select id="o-rent"></select></div>
           <div id="o-bid-w" hidden><label for="o-bid">Bid</label><select id="o-bid"></select></div>
           <div id="o-term-w" hidden><label for="o-term">Reserve for</label><select id="o-term"></select></div>
         </div>
         <p class="hint" id="txt-rent" hidden></p>
+        <p class="hint" id="txt-disk"></p>
         <!-- With Rental on Reserved: what a reservation costs, and how long it lasts. -->
         <details class="more" id="calc-opt" hidden>
           <summary>Work out a reservation</summary>
