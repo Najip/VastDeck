@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi};
+use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -269,6 +269,39 @@ pub async fn vast_search(app: AppHandle, filter: Value) -> Result<Value, String>
     .await
 }
 
+/// Vast's templates, as its own "Select template" shows them: "recommended" (public,
+/// no key needed), "mine" (the account's own, public or private) or "hash" (one
+/// template by its hash, from a link). Each row goes through util::template_card.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_templates(app: AppHandle, which: String, hash: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let me = if which == "mine" || api_key(&app).is_ok() {
+            call(&app, "GET", "/users/current", &[], None, true).ok().and_then(|v| v["id"].as_u64())
+        } else {
+            None
+        };
+        let filters = match which.as_str() {
+            "recommended" => json!({ "recommended": { "eq": true } }),
+            "mine" => json!({ "creator_id": { "eq": me.ok_or("Your own templates need your Vast API key.")? } }),
+            "hash" => {
+                let h = hash.as_deref().map(str::trim).filter(|h| template_hash_ok(h)).ok_or("That is not a Vast template link or hash.")?;
+                json!({ "hash_id": { "eq": h } })
+            }
+            _ => return Err("Unknown template list.".into()),
+        };
+        let q = [("select_cols", r#"["*"]"#.to_string()), ("select_filters", filters.to_string())];
+        let v = if which == "mine" { call(&app, "GET", "/template/", &q, None, true)? } else { call_public(&app, "GET", "/template/", &q, None)? };
+        let mut rows: Vec<Value> = v["templates"].as_array().map(|a| a.iter().filter_map(|t| template_card(t, me)).collect()).unwrap_or_default();
+        if which == "mine" {
+            rows.reverse();
+        }
+        rows.truncate(200);
+        log(&app, false, format!("templates ({which}): {}", rows.len()));
+        Ok(Value::Array(rows))
+    })
+    .await
+}
+
 /// Every GPU model name Vast knows, for the "Other GPU" list. Public: no key needed.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_gpu_names(app: AppHandle) -> Result<Value, String> {
@@ -397,8 +430,13 @@ pub async fn vast_create(
     env: Value,
     label: String,
     price: Option<f64>,
+    template: Option<String>,
 ) -> Result<u64, String> {
     blocking(move || {
+        let template = template.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        if template.as_deref().is_some_and(|t| !template_hash_ok(t)) {
+            return Err("That is not a Vast template.".into());
+        }
         if !(8..=4000).contains(&disk) {
             return Err("Disk size is out of range.".into());
         }
@@ -420,6 +458,17 @@ pub async fn vast_create(
         });
         if let Some(p) = price {
             body["price"] = json!(p);
+        }
+        // From a Vast template: its image, ports and way of starting (Jupyter, its
+        // Instance Portal) come from the template; VastDeck's settings are added to
+        // its environment, and the onstart (the template's own, after VastDeck's
+        // lines) is given in full by the page.
+        if let (Some(t), Some(o)) = (&template, body.as_object_mut()) {
+            o.insert("template_hash_id".into(), json!(t));
+            o.remove("runtype");
+            if image.trim().is_empty() {
+                o.remove("image");
+            }
         }
         let how = price.map(|p| format!(", bid ${p:.3}/hr")).unwrap_or_default();
         log(&app, false, format!("renting offer {offer_id} ({disk} GB disk, image {image}{how})"));

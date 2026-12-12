@@ -529,6 +529,8 @@
     // `firewall` lists the times Windows would have asked for permission.
     lan_rule_remove: () => { if(!st.fwRule) return false; st.firewall.push("remove");
       if(st.shareDenied) throw 'The Windows Firewall rule "VastDeck-chat-LAN" is still there (the permission prompt was declined).'; st.fwRule = 0; return true; },
+    vast_templates: a => { st.tplAsked = (st.tplAsked || []).concat([a.which]); const r = (st.templates || {})[a.which === "hash" ? "hash:" + a.hash : a.which];
+      if(!r) throw a.which === "mine" ? "Your own templates need your Vast API key." : "Vast.ai answered 500: busy"; return summary(r); },
     vast_create: a => {
       if(st.createError){ const e = st.createError; st.createError = null; if(st.createLands){ st.instances.push({id: st.nextId, label: a.label, status: "loading", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.61, start: Date.now()/1000, addrs: []}); } throw e; }
       const id = st.nextId++;

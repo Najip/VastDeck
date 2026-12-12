@@ -206,6 +206,12 @@
         <section class="card">
           <h2>4 · Get a GPU</h2>
           <div class="line"><span class="grow" id="txt-want"></span></div>
+          <!-- What the rented machine starts with: VastDeck's own setup, or a Vast template. -->
+          <div class="tplrow">
+            <div class="grow"><small>Template</small><b id="tpl-name"></b><span id="tpl-pills"></span></div>
+            <button class="btn sm" id="btn-tpl">Change template</button>
+          </div>
+          <p class="hint" id="txt-tpl"></p>
           <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-offers">Find offers</button></div>
           <div id="offers"></div>
           <p class="hint warn" id="txt-offers" hidden></p>
@@ -543,6 +549,20 @@
   </div>
 </div>
 <!-- Shown before a model is downloaded on an instance that has other models, or no room -->
+<div class="modal" id="tpl" hidden>
+  <div class="box">
+    <div class="tplhead"><h2>Select template</h2><button class="btn sm" id="tpl-close">Close</button></div>
+    <input type="text" id="tpl-q" placeholder="Search by name, image or what it is for" autocomplete="off" spellcheck="false" />
+    <div class="seg" id="seg-tpl"></div>
+    <div class="tpltags"><small>Show only:</small><span class="seg" id="seg-tpltag"></span></div>
+    <p class="hint" id="tpl-note"></p>
+    <div id="tpl-list"></div>
+    <div class="inrow">
+      <input type="text" id="tpl-link" placeholder="Or paste a Vast template link or hash" autocomplete="off" spellcheck="false" />
+      <button class="btn sm" id="tpl-link-go">Look up</button>
+    </div>
+  </div>
+</div>
 <div class="modal" id="mpick" hidden>
   <div class="box">
     <h2 id="mpick-title">Which model?</h2>

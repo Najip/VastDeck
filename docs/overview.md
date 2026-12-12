@@ -17,6 +17,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   reliability, region, datacenter hosts and sort order for the offer search, each
   range a slider with a box for the exact value, and More filters for the rest of
   Vast's search filters (versions, ports, costs, speeds, CPU, RAM and more).
+- **Template** — what the rented machine starts with: VastDeck's own setup, or one
+  of Vast's templates from Vast's own list (recommended, yours, used here, a link),
+  so Vast's Open button gives its Instance Portal, Jupyter and web apps.
 - **Fits on…** — for a model or size the chosen GPU cannot hold: the GPU setups that
   can (one card preferred), with context, speed, price and disk, and one button that
   switches to it. Auto disk counts the image, the model, models kept and your files.

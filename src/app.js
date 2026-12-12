@@ -357,6 +357,10 @@ const custom = {
   }),
   gpus: store.get("vd.gpus", []).filter(g => g && g.key && g.name && Array.isArray(g.vast) && g.opt)
 };
+// The Vast template rentals start with (null: VastDeck's own setup); see tplUse.
+const TPL_OK = /^[0-9a-f]{32}$/i;
+let tpl = (t => t && TPL_OK.test(t.hash || "") ? t : null)(store.get("vd.tpl", null));
+let tplRecent = (store.get("vd.tplRecent", []) || []).filter(t => t && TPL_OK.test(t.hash || "")).slice(0, 8);
 const allModels = () => CAT.models.concat(custom.models);
 const allGpus = () => CAT.gpus.concat(custom.gpus);
 const curModel = () => allModels().find(x => x.key === pick.model) || CAT.models[0];
@@ -385,7 +389,9 @@ const roundUp10 = n => Math.ceil(n / 10) * 10;
 const DISK_IMAGE = 10, DISK_SPARE = 5;
 function diskPlan(need){
   const keep = Math.max(1, Math.min(3, parseInt(opt.keep, 10) || 1)), files = Math.max(0, parseInt(opt.files, 10) || 0);
-  const parts = [["the image", DISK_IMAGE], ["the model", need]];
+  // A Vast template says how much disk it wants for itself (its image and apps).
+  const own = tpl && tpl.disk > DISK_IMAGE ? tpl.disk : 0;
+  const parts = [own ? ["the template", own] : ["the image", DISK_IMAGE], ["the model", need]];
   if(keep > 1) parts.push([(keep - 1) + " more model" + (keep > 2 ? "s" : "") + " of its size", Math.round(need * (keep - 1) * 10) / 10]);
   if(files) parts.push(["your files", files]);
   parts.push(["spare", DISK_SPARE]);
@@ -548,7 +554,7 @@ function render(){
   if(opt.region !== "any" && REGIONS[opt.region]) f.push(REGIONS[opt.region].name);
   if(opt.dc) f.push("Secure Cloud only");
   if(moreCount()) f.push(moreCount() + " more filter" + (moreCount() === 1 ? "" : "s"));
-  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalWant() + rentalLabel();
+  $("txt-want").textContent = "Looking for: " + plan.n + "× " + g.name + ", " + plan.disk + " GB disk" + (f.length ? ", " + f.join(", ") : "") + ", for " + m.name + "." + rentalWant() + (tpl ? " Template: " + tpl.name + "." : rentalLabel());
   $("o-sum").textContent = optSummary();
 
   if(gpuView === "rank" && !$("gpu-results").hidden) renderGpuRank();
@@ -2263,12 +2269,125 @@ function clearOffers(){ $("offers").innerHTML = ""; $("txt-offers").hidden = tru
 // The offer search as chosen in the options. `relaxed` drops the speed and
 // reliability wishes (used only when the untouched defaults find nothing).
 // The "More filters" always stay as set.
+// ---------------------------------------------------------------- the template the machine starts with
+// VastDeck's own setup (the rental template on the Presets tab: Open WebUI and
+// Ollama, reached through the SSH tunnel), or one of Vast's templates, taken from
+// Vast's own list (vast_templates) as Vast's "Select template" shows it: the
+// recommended ones (no key needed), your own, and the ones used here before. With a
+// Vast template, its image, ports and apps come from Vast (its Open button, Jupyter,
+// its Instance Portal) and VastDeck adds its settings and its model on top: it uses
+// the template's Ollama, or installs Ollama when the template has none. A virtual
+// machine, or a template without direct SSH, cannot be set up by VastDeck.
+let tplTab = "recommended", tplTag = "", tplRows = {}, tplBusy = false;
+const TPL_TAGS = [{key: "", name: "All"}, {key: "ollama", name: "Ollama"}, {key: "webui", name: "Open WebUI"},
+                  {key: "portal", name: "Open button"}, {key: "jupyter", name: "Jupyter"}, {key: "arm", name: "ARM"}];
+// Why VastDeck cannot use a template, or "".
+const tplNo = t => t.vm ? "a virtual machine: VastDeck cannot set it up" : !t.ssh ? "no direct SSH, which VastDeck needs" : "";
+function tplPills(t){
+  return [t.recommended ? "Recommended" : "", t.mine ? (t.private ? "Yours, private" : "Yours") : "", t.webui ? "Open WebUI" : t.ollama ? "Ollama" : "",
+          t.portal ? "Open button" : "", t.jupyter ? "Jupyter" : "", t.arm ? "ARM" : "", t.cuda ? "CUDA " + t.cuda : "", t.vm ? "VM" : ""].filter(Boolean);
+}
+// What happens on the machine with this template, in a line.
+function tplWhat(t){
+  if(!t) return "VastDeck's own setup (the rental template on the Presets tab): Open WebUI and Ollama, reached through the SSH tunnel only.";
+  return (t.ollama ? "VastDeck uses the template's Ollama for " + (plan ? plan.m.name : "the model") + "."
+                   : "The template has no Ollama: VastDeck installs it when it prepares the machine (a few minutes more), then loads " + (plan ? plan.m.name : "the model") + ".") +
+    (t.pullsModel ? " The template's own model download at start is turned off; VastDeck downloads yours." : "") +
+    (t.portal ? " The template's apps open from Vast's Open button (View in Vast console, under the instance)." : t.jupyter ? " Jupyter opens from the instance in the Vast console." : "") +
+    (t.disk ? " It asks for at least " + t.disk + " GB of disk." : "");
+}
+function tplRender(){
+  $("tpl-name").textContent = tpl ? tpl.name : "VastDeck (Open WebUI + Ollama)";
+  const box = $("tpl-pills"); box.innerHTML = "";
+  (tpl ? tplPills(tpl) : ["SSH tunnel only"]).forEach(x => box.appendChild(el("span", "pill", x)));
+  note("txt-tpl", tplWhat(tpl));
+}
+function tplUse(t){
+  tpl = t ? {hash: t.hash, name: t.name, image: t.image, ssh: t.ssh, jupyter: t.jupyter, vm: t.vm, portal: t.portal, ollama: t.ollama, webui: t.webui,
+             pullsModel: t.pullsModel, arm: t.arm, cuda: t.cuda, disk: t.disk, filters: t.filters || {}, onstart: t.onstart || "", recommended: t.recommended,
+             mine: t.mine, private: t.private} : null;
+  store.set("vd.tpl", tpl);
+  if(tpl){ tplRecent = [tpl].concat(tplRecent.filter(x => x.hash !== tpl.hash)).slice(0, 8); store.set("vd.tplRecent", tplRecent); }
+  $("tpl").hidden = true; clearOffers(); render(); tplRender();
+}
+async function tplLoad(which, force){
+  if(which === "vastdeck" || which === "recent") return;
+  if(tplRows[which] && !force) return;
+  if(!inApp){ tplRows[which] = []; note("tpl-note", "The list comes from Vast inside the VastDeck app."); return; }
+  tplBusy = true; note("tpl-note", "Asking Vast for its templates…");
+  try{ tplRows[which] = (await inv("vast_templates", {which})) || []; note("tpl-note", ""); }
+  catch(e){ tplRows[which] = null; note("tpl-note", msg(e), "warn"); }
+  finally{ tplBusy = false; }
+}
+function tplList(){
+  const box = $("tpl-list"); box.innerHTML = "";
+  const q = $("tpl-q").value.trim().toLowerCase();
+  if(tplTab === "vastdeck"){
+    const r = resultRow("VastDeck (Open WebUI + Ollama)", tplWhat(null) + " Image: " + rentalImage() + ".", tpl ? "Use" : "In use", () => tplUse(null));
+    if(!tpl){ r.classList.add("cur"); r.querySelector("button").disabled = true; }
+    box.appendChild(r); return;
+  }
+  const rows = (tplTab === "recent" ? tplRecent : tplRows[tplTab]) || [];
+  const shown = rows.filter(t => (!tplTag || t[tplTag]) && (!q || [t.name, t.image, t.desc, (t.tags || []).join(" ")].join(" ").toLowerCase().includes(q)));
+  shown.sort((a, b) => (tplNo(a) ? 1 : 0) - (tplNo(b) ? 1 : 0));
+  shown.forEach(t => {
+    const no = tplNo(t), on = tpl && tpl.hash === t.hash;
+    const r = resultRow(t.name, [t.image, t.desc, no].filter(Boolean).join(" · "), on ? "In use" : no ? "" : "Use", () => tplUse(t));
+    const b = r.querySelector("b"); tplPills(t).forEach(x => b.appendChild(el("span", "pill", x)));
+    if(on){ r.classList.add("cur"); r.querySelector("button").disabled = true; }
+    if(no) r.classList.add("off");
+    box.appendChild(r);
+  });
+  if(!shown.length && !tplBusy) box.appendChild(el("p", "dimtxt", tplTab === "recent" ? "No template used here yet." : rows.length ? "No template matches." : ""));
+  if(rows.length && tplTab !== "recent") note("tpl-note", shown.length + " of " + rows.length + " template(s)" + (tplTab === "recommended" ? ", as Vast recommends them" : "") + ".");
+}
+async function tplShowTab(k){
+  tplTab = k;
+  seg("seg-tpl", [{key: "vastdeck", name: "VastDeck"}, {key: "recommended", name: "Recommended"}, {key: "mine", name: "My templates"}, {key: "recent", name: "Used here"}],
+      tplTab, tplShowTab);
+  if(k === "vastdeck" || k === "recent") note("tpl-note", "");
+  tplList();
+  await tplLoad(k);
+  if(tplTab === k) tplList();
+}
+function tplOpen(){
+  $("tpl").hidden = false;
+  seg("seg-tpltag", TPL_TAGS, tplTag, k => { tplTag = k; tplOpenTags(); tplList(); });
+  tplShowTab(tpl ? (tpl.mine ? "mine" : tpl.recommended ? "recommended" : "recent") : "vastdeck");
+  $("tpl-q").focus();
+}
+function tplOpenTags(){ seg("seg-tpltag", TPL_TAGS, tplTag, k => { tplTag = k; tplOpenTags(); tplList(); }); }
+// A template link (…template_id=<hash>, or …/templates/…<hash>) or a bare hash.
+async function tplLookup(){
+  const v = $("tpl-link").value.trim(), m = /(?:^|[^0-9a-f])([0-9a-f]{32})(?:[^0-9a-f]|$)/i.exec(v);
+  if(!m){ note("tpl-note", "Paste a template link from Vast (it holds a 32-character hash) or the hash itself.", "warn"); return; }
+  note("tpl-note", "Looking up the template…");
+  try{
+    const r = (await inv("vast_templates", {which: "hash", hash: m[1].toLowerCase()})) || [];
+    if(!r.length){ note("tpl-note", "Vast has no template with that hash that VastDeck can see (a private one of someone else's cannot be used).", "warn"); return; }
+    tplTab = "recent"; tplRecent = [r[0]].concat(tplRecent.filter(x => x.hash !== r[0].hash)).slice(0, 8);
+    seg("seg-tpl", [{key: "vastdeck", name: "VastDeck"}, {key: "recommended", name: "Recommended"}, {key: "mine", name: "My templates"}, {key: "recent", name: "Used here"}], tplTab, tplShowTab);
+    $("tpl-link").value = ""; note("tpl-note", "Found " + r[0].name + (tplNo(r[0]) ? ", but " + tplNo(r[0]) : ". Press Use to rent with it") + ".", tplNo(r[0]) ? "warn" : "");
+    tplList();
+  }catch(e){ note("tpl-note", msg(e), "warn"); }
+}
+function wireTpl(){
+  $("btn-tpl").onclick = tplOpen;
+  $("tpl-close").onclick = () => { $("tpl").hidden = true; };
+  $("tpl").addEventListener("click", e => { if(e.target === $("tpl")) $("tpl").hidden = true; });
+  $("tpl-q").addEventListener("input", tplList);
+  $("tpl-link-go").onclick = tplLookup;
+  $("tpl-link").addEventListener("keydown", e => { if(e.key === "Enter") tplLookup(); });
+  tplRender();
+}
 function offerFilter(p, relaxed){
   const f = {gpuNames: p.g.vast, numGpus: p.n, disk: p.disk, maxDph: opt.maxDph > 0 ? Number(opt.maxDph) : null,
              minDown: relaxed ? 0 : Number(opt.minDown) || 0, minReliability: relaxed ? 0 : Number(opt.minRel) || 0,
              countries: (REGIONS[opt.region] || REGIONS.any).codes, datacenter: !!opt.dc, direct: !relaxed, sort: opt.sort,
              rent: opt.rent, bid: opt.bid, term: opt.term};
   Object.keys(opt.more).forEach(k => { if(opt.more[k]) f[k] = opt.more[k]; });
+  // The template's own needs (CUDA, CPU type, GPU memory), where these do not say.
+  if(tpl && tpl.filters) f.templateFilters = tpl.filters;
   return f;
 }
 function renderOffers(list, relaxed, p){
@@ -2373,14 +2492,18 @@ async function findOffers(){
   if(notes.length){ n.hidden = false; n.textContent = notes.join(" "); }
   act(offers.length + " offer(s) found. Pick one to rent.", "good");
 }
-function onstartScript(){
+function onstartScript(t){
   // Runs every time the container starts: make the settings visible to ssh
   // sessions (once), then start Ollama and the chat UI that ship in the image.
-  return "grep -q '^OLLAMA_KEEP_ALIVE=' /etc/environment 2>/dev/null || env | grep -E '^(OLLAMA_|WEBUI_|USE_|PORT=)' >> /etc/environment; " +
+  const head = "grep -q '^OLLAMA_KEEP_ALIVE=' /etc/environment 2>/dev/null || env | grep -E '^(OLLAMA_|WEBUI_|USE_|PORT=)' >> /etc/environment; " +
          "touch /root/.no_auto_tmux; " +
          // The idle guard's watcher, when VastDeck put one on this instance, starts with the container.
-         "[ -f /root/.vastdeck/idle-guard.sh ] && (nohup setsid bash /root/.vastdeck/idle-guard.sh > /dev/null 2>&1 < /dev/null &); " +
-         "cd /app/backend && nohup bash start.sh > /var/log/openwebui.log 2>&1 &";
+         "[ -f /root/.vastdeck/idle-guard.sh ] && (nohup setsid bash /root/.vastdeck/idle-guard.sh > /dev/null 2>&1 < /dev/null &); ";
+  if(!t) return head + "cd /app/backend && nohup bash start.sh > /var/log/openwebui.log 2>&1 &";
+  // A Vast template: an Ollama VastDeck installed (the template had none) starts again
+  // with the container, then the template starts its own apps as it always does.
+  return head + "[ -f /root/.vastdeck/ollama-added ] && (OLLAMA_HOST=127.0.0.1:$(cat /root/.vastdeck/ollama-added) nohup setsid ollama serve > /var/log/ollama.log 2>&1 < /dev/null &); " +
+         (t.onstart || "").trim();
 }
 async function attachKey(){
   if(!conn.id || !pubkey) return;
@@ -2409,8 +2532,11 @@ async function rentAndLaunch(offer){
   try{
     id = await inv("vast_create", {
       // The image and the model server's settings come from the rental template in use.
-      offerId: offer.id, disk: p.disk, image: rentalImage(), onstart: onstartScript(), label: CAT.label,
-      env: rentalEnv(p), price: kind === "bid" ? Number(offer.bid) : null
+      offerId: offer.id, disk: p.disk, image: tpl ? "" : rentalImage(), onstart: onstartScript(tpl), label: CAT.label,
+      // A template that downloads a model of its own at start (OLLAMA_MODEL) does not:
+      // VastDeck downloads the one chosen, and the template's chat would wait for it.
+      env: Object.assign(rentalEnv(p), tpl && tpl.pullsModel ? {OLLAMA_MODEL: ""} : {}), price: kind === "bid" ? Number(offer.bid) : null,
+      template: tpl ? tpl.hash : null
     });
   }catch(e){
     // The answer can get lost on a bad connection even though Vast did rent the
@@ -2649,8 +2775,22 @@ function prepScript(p){
     '[ -z "$P" ] && [ -r /etc/environment ] && P=$(grep -m1 "^OLLAMA_HOST=" /etc/environment | sed "s/.*://; s/[^0-9]//g")',
     'case "$P" in ""|*[!0-9]*) P=$(ss -tlnp 2>/dev/null | grep -i ollama | grep -o ":[0-9]* " | head -1 | tr -d ": ");; esac',
     'P=${P:-11434}',
+    // No Ollama at all (a Vast template made for something else): install it, and
+    // start it (again with the container, see onstartScript) on 11434, or 21434
+    // when 11434 is taken (Vast's login proxy).
+    'if ! command -v ollama >/dev/null 2>&1; then',
+    '  echo "== Installing Ollama (this template has none; a few minutes) =="',
+    '  curl -fsSL https://ollama.com/install.sh | sh > /tmp/ollama-install.log 2>&1',
+    '  command -v ollama >/dev/null 2>&1 || { echo "Ollama could not be installed. Last lines:"; tail -n 5 /tmp/ollama-install.log; exit 3; }',
+    '  P=11434; ss -tln 2>/dev/null | grep -q ":11434 " && P=21434',
+    '  mkdir -p "$HOME/.vastdeck" && echo "$P" > "$HOME/.vastdeck/ollama-added"',
+    'fi',
+    'if [ -f "$HOME/.vastdeck/ollama-added" ]; then P=$(cat "$HOME/.vastdeck/ollama-added"); pgrep -x ollama >/dev/null 2>&1 || (OLLAMA_HOST=127.0.0.1:$P nohup setsid ollama serve > /var/log/ollama.log 2>&1 < /dev/null &); fi',
     'echo "== Waiting for Ollama on port $P =="',
-    'ok=""; for i in $(seq 1 90); do curl -s -m 2 "http://127.0.0.1:$P/api/version" >/dev/null 2>&1 && { ok=1; break; }; sleep 2; done',
+    // Only a real Ollama answer counts (a login proxy on the port answers too); the
+    // template's Ollama can also sit on 21434 behind Vast's proxy on 11434.
+    'up(){ curl -sf -m 2 "http://127.0.0.1:$1/api/version" 2>/dev/null | grep -q version; }',
+    'ok=""; for i in $(seq 1 90); do for c in $P 21434 11434; do up "$c" && { P=$c; ok=1; break 2; }; done; sleep 2; done',
     'if [ -z "$ok" ]; then echo "Ollama is not answering on port $P."; if [ -r /var/log/openwebui.log ]; then echo "Last lines of the start-up log:"; tail -n 15 /var/log/openwebui.log; fi; exit 3; fi',
     'echo "VASTDECK_OLLAMA_PORT=$P"',
     'export OLLAMA_HOST="127.0.0.1:$P"',
@@ -2690,7 +2830,7 @@ function prepScript(p){
     // The chat UI starts by itself with the container; it can need a few minutes the first time.
     'echo "== Looking for the chat UI =="',
     'C=""; for i in $(seq 1 90); do',
-    '  for c in $CHAT_FIRST 8080 3000 7500 18080; do curl -s -m 3 "http://127.0.0.1:$c/" 2>/dev/null | grep -qi "open webui" && { C=$c; break 2; }; done',
+    '  for c in $CHAT_FIRST 8080 3000 7500 17500 18080; do curl -s -m 3 "http://127.0.0.1:$c/" 2>/dev/null | grep -qi "open webui" && { C=$c; break 2; }; done',
     '  [ $((i % 15)) -eq 0 ] && echo "Still waiting for the chat UI ($((i * 2)) s)..."',
     '  sleep 2',
     'done',
@@ -3349,6 +3489,7 @@ function wire(){
   confirmClick($("btn-api-forget"), "Click again to remove", () => guarded("Remove key", async () => { await inv("settings_set_key", {key: ""}); account = []; renderAccount(); await refreshApi(); }));
 
   $("btn-offers").onclick = () => guarded("Offer search", findOffers);
+  wireTpl();
   wireSshLine("in-line", "txt-line");
 
   ["p-ollama","p-chat","p-local"].forEach(id => $(id).addEventListener("change", () => { readPorts(); renderConn(); }));

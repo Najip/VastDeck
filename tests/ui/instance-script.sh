@@ -13,9 +13,14 @@ STUB=$(mktemp -d); trap 'rm -rf "$STUB"' EXIT
 cat > "$STUB/curl" <<'STUBEOF'
 #!/bin/bash
 # stand-in curl: answers by URL
-url=""; for a in "$@"; do case "$a" in http://*) url="$a";; esac; done
+url=""; for a in "$@"; do case "$a" in http://*|https://*) url="$a";; esac; done
 case "$url" in
-  */api/version) [ "$FAKE_OLLAMA_UP" = 1 ] && { echo '{"version":"0.9.9"}'; exit 0; }; exit 7;;
+  */api/version)
+     # FAKE_PROXY_PORT: a login proxy (Vast's) answers 401 there; FAKE_OLLAMA_PORT: the only port Ollama is on.
+     if [ -n "$FAKE_PROXY_PORT" ] && [[ "$url" == *":$FAKE_PROXY_PORT/"* ]]; then case " $* " in *" -sf "*) exit 22;; esac; echo "Unauthorized"; exit 0; fi
+     if [ "$FAKE_OLLAMA_UP" = 1 ] && { [ -z "$FAKE_OLLAMA_PORT" ] || [[ "$url" == *":$FAKE_OLLAMA_PORT/"* ]]; }; then echo '{"version":"0.9.9"}'; exit 0; fi
+     [ -f "$FAKE_DIR/served" ] && { echo '{"version":"0.9.9"}'; exit 0; }; exit 7;;
+  https://ollama.com/install.sh) echo 'cp "$FAKE_OLLAMA_SRC" "$FAKE_BIN/ollama" && chmod +x "$FAKE_BIN/ollama"';;
   */api/generate) printf '%s' "$FAKE_LOAD"; [ -n "$FAKE_LOAD" ]; exit $?;;
   *) port="${url##*:}"; port="${port%%/*}"
      if [ "$port" = "$FAKE_CHAT_PORT" ]; then
@@ -66,6 +71,24 @@ check "Ollama on its own port"           0 "VASTDECK_OLLAMA_PORT=21434" FAKE_OLL
 check "tool support is reported"         0 "VASTDECK_TOOLS=yes"      FAKE_OLLAMA_UP=1 FAKE_LOAD="$LOADED" FAKE_CHAT_PORT=8080
 check "old Ollama without tool support"  0 "VASTDECK_TOOLS=no"       FAKE_OLLAMA_UP=1 FAKE_LOAD="$LOADED" FAKE_CHAT_PORT=8080 FAKE_TOOLS=0 FAKE_VERSION=0.11.2
 check "Ollama version is reported"       0 "VASTDECK_OLLAMA_VERSION=0.11.2" FAKE_OLLAMA_UP=1 FAKE_LOAD="$LOADED" FAKE_CHAT_PORT=8080 FAKE_VERSION=0.11.2
+# Vast's templates: Ollama on 21434 behind a login proxy on 11434 (OLLAMA_HOST not set in the SSH session).
+check "a login proxy on 11434 is not Ollama" 0 "VASTDECK_OLLAMA_PORT=21434" FAKE_OLLAMA_UP=1 FAKE_PROXY_PORT=11434 FAKE_OLLAMA_PORT=21434 FAKE_LOAD="$LOADED" FAKE_CHAT_PORT=7500
+check "Vast's Open WebUI on 17500"       0 "VASTDECK_CHAT_PORT=17500" FAKE_OLLAMA_UP=1 FAKE_PROXY_PORT=11434 FAKE_OLLAMA_PORT=21434 FAKE_LOAD="$LOADED" FAKE_CHAT_PORT=17500
+# A template without Ollama: it is installed and started; its port is kept for the next start.
+NOOL=$(mktemp -d); for f in "$STUB"/*; do [ "$(basename "$f")" = ollama ] || cp "$f" "$NOOL/"; done
+printf '#!/bin/bash\nexit 1\n' > "$NOOL/pgrep"
+printf '#!/bin/bash\nenv | grep "^OLLAMA_HOST" > "$FAKE_DIR/served"\n' > "$NOOL/nohup"; chmod +x "$NOOL"/*
+noollama(){
+  local d out code; d=$(mktemp -d); mkdir "$d/bin"
+  out=$(env -i PATH="$d/bin:$NOOL:/usr/bin:/bin" HOME="$d" FAKE_DIR="$d" FAKE_BIN="$d/bin" FAKE_OLLAMA_SRC="$STUB/ollama" FAKE_LOAD="$LOADED" FAKE_CHAT_PORT=0 "$@" bash -s < "$PREP" 2>&1); code=$?
+  printf '%s|%s|%s|%s' "$code" "$(cat "$d/.vastdeck/ollama-added" 2>/dev/null)" "$(cat "$d/served" 2>/dev/null)" "$(printf '%s' "$out" | grep -c 'Installing Ollama')"; rm -rf "$d"
+}
+r=$(noollama); [ "$r" = "0|11434|OLLAMA_HOST=127.0.0.1:11434|1" ] && echo "   ok  no Ollama: installed, started on 11434, remembered" || { fails=$((fails+1)); echo "   FAIL no Ollama: installed, started on 11434, remembered ($r)"; }
+printf '#!/bin/bash\necho "LISTEN 0 4096 *:11434 *:*"\n' > "$NOOL/ss"; chmod +x "$NOOL/ss"
+r=$(noollama); [ "$r" = "0|21434|OLLAMA_HOST=127.0.0.1:21434|1" ] && echo "   ok  no Ollama, 11434 taken: started on 21434" || { fails=$((fails+1)); echo "   FAIL no Ollama, 11434 taken: started on 21434 ($r)"; }
+printf '#!/bin/bash\nexit 1\n' > "$NOOL/ss"; chmod +x "$NOOL/ss"
+r=$(noollama FAKE_OLLAMA_SRC=/nonexistent); case "$r" in 3\|*) echo "   ok  no Ollama and the install fails: stops with 3";; *) fails=$((fails+1)); echo "   FAIL no Ollama and the install fails ($r)";; esac
+rm -rf "$NOOL"
 
 # ---- the "Update Ollama" script ----
 UPD="$(dirname "$PREP")/update.sh"

@@ -1098,6 +1098,86 @@ pub fn driver_number(v: &str) -> Option<u64> {
 /// ("amd64" or "arm64"), minDriver ("570" or "570.86.05"), minUbuntu ("22.04"),
 /// minPorts and those in MORE_FILTERS.
 /// Everything is checked here, so nothing typed into a field reaches Vast unchecked.
+/// True for a Vast template's hash: 32 hexadecimal characters.
+pub fn template_hash_ok(h: &str) -> bool {
+    h.len() == 32 && h.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The offer filters of a Vast template (its `extra_filters`: a JSON text or an
+/// object) that VastDeck passes on: the CPU type, CUDA, compute capability, GPU
+/// memory and driver, with Vast's own operators and plain values only.
+pub fn template_filters(v: &Value) -> Value {
+    let parsed = match v {
+        Value::String(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let mut out = serde_json::Map::new();
+    let Some(obj) = parsed.as_object() else { return Value::Object(out) };
+    const KEYS: [&str; 6] = ["cpu_arch", "cuda_max_good", "compute_cap", "gpu_ram", "gpu_total_ram", "driver_version"];
+    const OPS: [&str; 8] = ["eq", "neq", "lt", "lte", "gt", "gte", "in", "notin"];
+    let plain = |x: &Value| x.is_number() || x.as_str().map(|s| s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))).unwrap_or(false);
+    for (k, cond) in obj {
+        if !KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        let Some(c) = cond.as_object() else { continue };
+        let mut keep = serde_json::Map::new();
+        for (op, val) in c {
+            let ok = OPS.contains(&op.as_str()) && (plain(val) || val.as_array().map(|a| a.len() <= 16 && a.iter().all(plain)).unwrap_or(false));
+            if ok {
+                keep.insert(op.clone(), val.clone());
+            }
+        }
+        if !keep.is_empty() {
+            out.insert(k.clone(), Value::Object(keep));
+        }
+    }
+    Value::Object(out)
+}
+
+/// One Vast template as the page shows it, from a row of Vast's template list;
+/// None for a row that is not a usable template. `me` is the account's id (for
+/// "yours").
+pub fn template_card(t: &Value, me: Option<u64>) -> Option<Value> {
+    let hash = t["hash_id"].as_str().filter(|h| template_hash_ok(h))?;
+    let clip = |v: &Value, n: usize| -> String { v.as_str().unwrap_or("").chars().take(n).collect() };
+    let name = clip(&t["name"], 80);
+    let image = clip(&t["image"], 160);
+    if name.trim().is_empty() || image.trim().is_empty() || !t["deleted_at"].is_null() {
+        return None;
+    }
+    let tag = clip(&t["tag"], 80);
+    let env = clip(&t["env"], 4000);
+    let filters = template_filters(&t["extra_filters"]);
+    let all = format!("{} {} {}", name, image, env).to_lowercase();
+    let arm = filters["cpu_arch"]["in"].as_array().map(|a| a.iter().any(|x| x == "arm64")).unwrap_or(false) || filters["cpu_arch"]["eq"] == "arm64";
+    let tags: Vec<String> = t["tags"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).take(6).map(|x| x.chars().take(30).collect()).collect()).unwrap_or_default();
+    Some(json!({
+        "hash": hash,
+        "name": name.trim(),
+        "image": if tag.is_empty() || tag.starts_with('@') { image.clone() } else { format!("{image}:{tag}") },
+        "desc": clip(&t["desc"], 300),
+        "href": clip(&t["href"], 200),
+        "ssh": t["use_ssh"].as_bool().unwrap_or(false) && t["ssh_direct"].as_bool().unwrap_or(false),
+        "jupyter": t["jup_direct"].as_bool().unwrap_or(false) || t["runtype"] == "jupyter",
+        "vm": t["vm"].as_bool().unwrap_or(false),
+        "portal": env.contains("PORTAL_CONFIG") || env.contains("OPEN_BUTTON_PORT"),
+        "ollama": all.contains("ollama") || all.contains("openwebui") || all.contains("open-webui"),
+        "webui": all.contains("openwebui") || all.contains("open-webui") || all.contains("open webui"),
+        "pullsModel": env.contains("OLLAMA_MODEL"),
+        "arm": arm,
+        "cuda": filters["cuda_max_good"]["gte"].as_f64(),
+        "disk": t["recommended_disk_space"].as_f64().filter(|d| *d > 0.0 && *d <= 4000.0),
+        "filters": filters,
+        "onstart": clip(&t["onstart"], 4000),
+        "recommended": t["recommended"].as_bool().unwrap_or(false),
+        "mine": me.is_some() && num(&t["creator_id"]) == me,
+        "private": t["private"].as_bool().unwrap_or(false),
+        "count": num(&t["count_created"]).unwrap_or(0),
+        "tags": tags
+    }))
+}
+
 pub fn offer_query(f: &Value) -> Result<Value, String> {
     let names: Vec<String> = f["gpuNames"]
         .as_array()
@@ -1221,6 +1301,15 @@ pub fn offer_query(f: &Value) -> Result<Value, String> {
     let direct = if f["direct"].as_bool().unwrap_or(true) { 1 } else { 0 };
     if ports.max(direct) > 0 {
         q["direct_port_count"] = json!({ "gte": ports.max(direct) });
+    }
+    // The template's own filters (CUDA, CPU type, GPU memory), where VastDeck's do
+    // not already say something about the same thing.
+    if let Some(tf) = template_filters(&f["templateFilters"]).as_object() {
+        for (k, v) in tf {
+            if q.get(k).is_none() {
+                q[k.as_str()] = v.clone();
+            }
+        }
     }
     q["order"] = match f["sort"].as_str().unwrap_or("price") {
         "down" => json!([["inet_down", "desc"], ["dph_total", "asc"]]),
@@ -1632,6 +1721,36 @@ mod tests {
         assert_eq!(files, vec!["Q4_K_M", "Q8_0", "Qwen4-35B-A3B-Uncensored"]);
         // A repository of one unlabelled file keeps it.
         assert_eq!(gguf_choices(&json!([{ "type": "file", "size": 900000000u64, "path": "tiny.gguf" }])).len(), 1);
+    }
+
+    #[test]
+    fn vast_templates() {
+        // A row as Vast's template list gives it (Open Webui (Ollama), shortened).
+        let row = json!({"hash_id": "1ead0b0e0d216936a5e8781d2f45288c", "name": "Open Webui (Ollama)", "image": "vastai/openwebui", "tag": "v0.12.4",
+            "env": "-p 1111:1111 -p 7500:7500 -e OLLAMA_MODEL=\"qwen3.5:35b\" -e OPEN_BUTTON_PORT=\"1111\" -e PORTAL_CONFIG=\"x\"",
+            "extra_filters": "{\"cpu_arch\": {\"in\": [\"amd64\", \"arm64\"]}, \"cuda_max_good\": {\"gte\": 12.8}, \"gpu_ram\": {\"gte\": 16000}, \"rented\": {\"eq\": true}, \"evil\": 1}",
+            "use_ssh": true, "ssh_direct": true, "jup_direct": true, "runtype": "jupyter", "vm": false, "recommended": true, "recommended_disk_space": 32.0,
+            "onstart": "entrypoint.sh", "creator_id": 525202, "count_created": 7, "deleted_at": null, "tags": ["text-generation"]});
+        let c = template_card(&row, Some(525202)).unwrap();
+        assert_eq!(c["image"], "vastai/openwebui:v0.12.4");
+        assert!(c["ssh"] == true && c["jupyter"] == true && c["portal"] == true && c["ollama"] == true && c["webui"] == true && c["pullsModel"] == true && c["arm"] == true && c["mine"] == true);
+        assert_eq!(c["cuda"], 12.8);
+        assert_eq!(c["disk"], 32.0);
+        assert_eq!(c["filters"], json!({"cpu_arch": {"in": ["amd64", "arm64"]}, "cuda_max_good": {"gte": 12.8}, "gpu_ram": {"gte": 16000}}));
+        assert_eq!(c["onstart"], "entrypoint.sh");
+        let mut gone = row.clone();
+        gone["deleted_at"] = json!(1.0);
+        assert!(template_card(&gone, None).is_none());
+        let mut bad = row.clone();
+        bad["hash_id"] = json!("not-a-hash");
+        assert!(template_card(&bad, None).is_none());
+        assert!(template_hash_ok("1ead0b0e0d216936a5e8781d2f45288c") && !template_hash_ok("1ead0b0e0d216936a5e8781d2f45288") && !template_hash_ok("zead0b0e0d216936a5e8781d2f45288c"));
+        // Filters with odd values are left out; the search takes the rest unless it sets them itself.
+        assert_eq!(template_filters(&json!({"cpu_arch": {"in": ["amd64", "$(x)"]}, "gpu_ram": {"like": 1, "gte": 8000}})), json!({"gpu_ram": {"gte": 8000}}));
+        let q = offer_query(&json!({"gpuNames": ["RTX 4090"], "cpuArch": "amd64", "templateFilters": c["filters"].clone()})).unwrap();
+        assert_eq!(q["cpu_arch"], json!({"eq": "amd64"}));
+        assert_eq!(q["cuda_max_good"], json!({"gte": 12.8}));
+        assert_eq!(q["gpu_ram"], json!({"gte": 16000}));
     }
 
     #[test]

@@ -142,6 +142,31 @@ single card holds it, or when they cost much less. **Use this** switches the GPU
 number of cards and the size together. Pressing a greyed-out model in the list, or
 **GPUs that hold it** under a model that does not fit, shows the same.
 
+**Template** (step 4 of the Deck, above Find offers) says what the rented machine
+starts with. As it comes it is VastDeck's own setup (the rental template on the
+Presets tab: Open WebUI and Ollama, reached only through the SSH tunnel).
+**Change template** opens Vast's own list, as the Vast console's *Select template*
+shows it, read from Vast: **Recommended** (no API key needed), **My templates** (yours,
+private ones too), **Used here**, a search box and *Show only* filters (Ollama,
+Open WebUI, Open button, Jupyter, ARM). A Vast template link or hash can be pasted too.
+With a Vast template, the machine gets the template's image, ports and apps, so
+Vast's **Open** button (View in Vast console) opens its Instance Portal, Jupyter and
+the template's web apps, Open WebUI included, while VastDeck still runs the chat
+through its tunnel:
+
+- the offer search adds the template's own needs (CUDA version, CPU type, GPU memory);
+- the template starts as it always does (its own onstart), after VastDeck's settings;
+- a template that downloads a model of its own at start (`OLLAMA_MODEL`) does not:
+  VastDeck downloads the model you chose;
+- VastDeck finds the template's Ollama even behind Vast's login proxy (port 21434
+  inside), and a template without Ollama gets it installed when VastDeck prepares the
+  machine (a few minutes more; it starts again with the machine);
+- the disk counts the room the template asks for.
+
+A virtual machine, or a template without direct SSH, is greyed out: VastDeck cannot set
+it up. Templates other than Open WebUI and Ollama were checked only against Vast's
+list, not rented.
+
 **Disk** is Auto by default and says what it is made of: the image (Open WebUI and
 Ollama, about 10 GB), the model, 5 GB spare, and at least 40 GB. **Models kept** adds
 room for one or two more models of the same size, so switching between them on the

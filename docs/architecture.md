@@ -181,6 +181,21 @@ type from Vast with `useGpus`) and count; a size goes through `useFile`, which c
 it with Hugging Face first. Greyed-out model chips stay pressable (`aria-disabled`,
 `seg`'s `onOff`) and open the same list.
 
+**Templates** (`vast.rs`, `vast_templates`; `util.rs`, `template_card`,
+`template_filters`; `app.js`, the `tpl` section): `GET /api/v0/template/` with
+`select_cols ["*"]` and `select_filters` (`recommended`, `creator_id` from
+`/users/current`, or `hash_id`), each row made into a card (image, SSH, Jupyter,
+Instance Portal, Ollama, Open WebUI, ARM, CUDA, disk, onstart and the template's
+`extra_filters` cut to cpu_arch, cuda_max_good, compute_cap, gpu_ram, gpu_total_ram
+and driver_version). `offer_query` adds those filters where its own do not set the
+same field. `vast_create` with a template sends `template_hash_id`, no runtype (the
+template's, as Vast's CLI does) and no image; env is merged by Vast (ours wins), and
+the onstart is VastDeck's lines followed by the template's own. `prepScript` takes
+only a real Ollama answer (`curl -f` and a version) on `$P`, 21434 or 11434; when no
+`ollama` exists it installs it, starts it on 11434 (21434 when taken) and records the
+port in `~/.vastdeck/ollama-added` for the next start. The chat is also looked for on
+17500 (Vast's Open WebUI inside its proxy).
+
 **Side files** (`util.rs`, `gguf_choices`; `app.js`): importance matrices, vision
 projectors, `mtp-` draft heads and split parts (`-00001-of-00003`, `.gguf.part1of4`)
 are not offered. `model_files` also returns `params`, the weights of the upload's

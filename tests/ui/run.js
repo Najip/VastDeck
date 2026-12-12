@@ -3019,6 +3019,75 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AP. templates: Vast\'s list, chosen before the offer search, rented with it');
+  {
+    const card = (o) => Object.assign({hash: "", name: "", image: "", desc: "", href: "", ssh: true, jupyter: true, vm: false, portal: true, ollama: false, webui: false,
+      pullsModel: false, arm: false, cuda: null, disk: 32, filters: {}, onstart: "entrypoint.sh", recommended: true, mine: false, private: false, count: 0, tags: []}, o);
+    const owui = card({hash: "1ead0b0e0d216936a5e8781d2f45288c", name: "Open Webui (Ollama)", image: "vastai/openwebui:v0.12.4", desc: "Open Webui with Ollama backend",
+      ollama: true, webui: true, pullsModel: true, arm: true, cuda: 12.8, filters: {cpu_arch: {in: ["amd64", "arm64"]}, cuda_max_good: {gte: 12.8}, gpu_ram: {gte: 16000}}});
+    const comfy = card({hash: "677d08e76aa56a1c707ef50eb81ffa1c", name: "ComfyUI", image: "vastai/comfy:v0.46.0", desc: "Node based image generation", cuda: 13.2, disk: 32});
+    const vm = card({hash: "2c18cabd8f2f0525c2ff8446f5d4e063", name: "Ubuntu 22.04 VM", image: "docker.io/vastai/kvm", vm: true, disk: 130, onstart: ""});
+    const mine = card({hash: "0123456789abcdef0123456789abcdef", name: "My tools", image: "me/tools:1", recommended: false, mine: true, private: true, portal: false, jupyter: false, disk: 0, onstart: ""});
+    const t = await open(browser, {offersStrict: [offer], statusSeq: {9001: [{status: "running", msg: "ok", addrs}]}, tunnelPorts: {local_api: 11434, local_chat: 8081}, httpReadyAfter: 0,
+      templates: {recommended: [owui, vm, comfy], mine: [mine], ["hash:" + mine.hash]: [mine]}});
+    ok(await t.text('tpl-name') === 'VastDeck (Open WebUI + Ollama)' && /^VastDeck's own setup/.test(await t.text('txt-tpl')), 'VastDeck\'s own setup until a template is chosen');
+    await t.page.click('#btn-tpl');
+    ok(await t.page.locator('#tpl').isVisible() && /VastDeck \(Open WebUI \+ Ollama\)/.test(await t.page.locator('#tpl-list').innerText()), 'Change template opens the list, on VastDeck\'s own');
+    await t.page.locator('#seg-tpl button', {hasText: 'Recommended'}).click();
+    await t.page.waitForFunction(() => document.querySelectorAll('#tpl-list .offer').length === 3);
+    const rows = () => t.page.evaluate(() => [...document.querySelectorAll('#tpl-list .offer')].map(r => [r.querySelector('b').firstChild.textContent, r.classList.contains('off'), (r.querySelector('button') || {}).textContent || '', r.querySelector('b').textContent]));
+    let r = await rows();
+    ok(JSON.stringify(r.map(x => x.slice(0, 3))) === JSON.stringify([["Open Webui (Ollama)", false, "Use"], ["ComfyUI", false, "Use"], ["Ubuntu 22.04 VM", true, ""]]) &&
+       /Open WebUI.*Open button.*Jupyter.*ARM.*CUDA 12\.8/.test(r[0][3]), 'Vast\'s recommended templates, a virtual machine last and greyed out: ' + JSON.stringify(r.map(x => x[3])));
+    ok(/^3 of 3 template\(s\), as Vast recommends them\.$/.test(await t.text('tpl-note')) && (await t.fake()).tplAsked.join() === 'recommended', 'asked once, and counted');
+    await t.page.locator('#seg-tpltag button', {hasText: 'Ollama'}).click();
+    r = await rows();
+    ok(r.length === 1 && r[0][0] === 'Open Webui (Ollama)', 'Show only: Ollama');
+    await t.page.locator('#seg-tpltag button', {hasText: 'All'}).click();
+    await t.page.fill('#tpl-q', 'node based');
+    r = await rows();
+    ok(r.length === 1 && r[0][0] === 'ComfyUI', 'search by what it is for');
+    await t.page.fill('#tpl-q', '');
+    await t.page.locator('#seg-tpl button', {hasText: 'My templates'}).click();
+    await t.page.waitForFunction(() => document.querySelectorAll('#tpl-list .offer').length === 1);
+    ok(/Yours, private/.test((await rows())[0][3]), 'your own templates, private ones marked');
+    // A template link: looked up by its hash.
+    await t.page.fill('#tpl-link', 'https://cloud.vast.ai/?ref_id=1&template_id=' + mine.hash);
+    await t.page.click('#tpl-link-go');
+    await t.page.waitForFunction(() => /^Found My tools/.test(document.getElementById('tpl-note').textContent));
+    ok(await t.page.evaluate(() => tplTab === 'recent' && tplRecent[0].name === 'My tools'), 'a pasted link is looked up and listed under Used here');
+    // Use the Open WebUI one.
+    await t.page.locator('#seg-tpl button', {hasText: 'Recommended'}).click();
+    await t.page.waitForFunction(() => document.querySelectorAll('#tpl-list .offer').length === 3);
+    await t.page.locator('#tpl-list .offer', {hasText: 'Open Webui (Ollama)'}).locator('button').click();
+    ok(await t.page.locator('#tpl').isHidden() && await t.text('tpl-name') === 'Open Webui (Ollama)' && /Template: Open Webui \(Ollama\)\.$/.test(await t.text('txt-want')) &&
+       /^VastDeck uses the template's Ollama for .*The template's own model download at start is turned off.*Open button/.test(await t.text('txt-tpl')), 'chosen: shown on the card and in the search line: ' + await t.text('txt-tpl'));
+    ok(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.tpl')).hash) === owui.hash && await t.page.evaluate(() => plan.autoDisk === Math.max(40, Math.ceil((32 + plan.need + 5) / 10) * 10)) &&
+       /^Auto disk \d+ GB: the template 32 GB, the model/.test(await t.text('txt-disk')), 'kept, and the disk counts the template\'s own room: ' + await t.text('txt-disk'));
+    // Search and rent with it.
+    await t.page.click('#btn-launch');
+    await t.page.waitForSelector('#offers .offer');
+    let f = await t.fake();
+    ok(JSON.stringify(f.filters[0].templateFilters) === JSON.stringify(owui.filters), 'the offer search takes the template\'s own filters');
+    await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.calls.some(c => c[0] === 'vast_create'), null, {timeout: 8000});
+    f = await t.fake();
+    const cr = calls(f, 'vast_create')[0][1];
+    ok(cr.template === owui.hash && cr.image === '' && cr.env.OLLAMA_MODEL === '' && cr.env.WEBUI_NAME === 'VastDeck' && /OLLAMA_KEEP_ALIVE/.test(cr.onstart) &&
+       / entrypoint\.sh$/.test(cr.onstart) && !/start\.sh/.test(cr.onstart.replace('entrypoint.sh', '')) && /ollama-added/.test(cr.onstart),
+       'rented from the template: no image of ours, its start kept after ours, its own model download off: ' + JSON.stringify({template: cr.template, image: cr.image, onstart: cr.onstart.slice(-80)}));
+    await t.idle(15000).catch(() => {});
+    // Back to VastDeck's own.
+    await t.page.click('#btn-tpl');
+    await t.page.locator('#seg-tpl button', {hasText: 'VastDeck'}).click();
+    await t.page.locator('#tpl-list .offer button').click();
+    ok(await t.text('tpl-name') === 'VastDeck (Open WebUI + Ollama)' && await t.page.evaluate(() => localStorage.getItem('vd.tpl')) === 'null' &&
+       await t.page.evaluate(() => offerFilter(plan, false).templateFilters === undefined && /start\.sh/.test(onstartScript(tpl))), 'back to VastDeck\'s own setup');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);
