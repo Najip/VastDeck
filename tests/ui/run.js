@@ -46,6 +46,7 @@ async function open(browser, scen, storage, ctxOpts){
     text: id => page.evaluate(i => document.getElementById(i).textContent, id),
   };
 }
+const waitTextIn = (t, id, re, ms = 8000) => t.page.waitForFunction(([i, src]) => new RegExp(src).test(document.getElementById(i).innerText), [id, re.source], {timeout: ms}).then(() => true, () => false);
 const dbl = (page, sel) => page.evaluate(q => { const b = document.querySelector(q), tab = b.closest('section[id^="tab-"]');
   if(tab && tab.hidden) document.querySelector('.tabs button[data-tab="' + tab.id.slice(4) + '"]').click();
   b.click(); const armed = b.textContent; b.click(); return armed; }, sel);
@@ -3287,6 +3288,71 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.locator('#tpl-list .offer button').click();
     ok(await t.text('tpl-name') === 'VastDeck (Open WebUI + Ollama)' && await t.page.evaluate(() => localStorage.getItem('vd.tpl')) === 'null' &&
        await t.page.evaluate(() => offerFilter(plan, false).templateFilters === undefined && /start\.sh/.test(onstartScript(tpl))), 'back to VastDeck\'s own setup');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('AR2. the template editor: made here, saved to Vast, rented by its parts, tested, deleted');
+  {
+    const t = await open(browser, {offersStrict: [offer], statusSeq: {9001: [{status: "running", msg: "ok", addrs}], 9002: [{status: "running", msg: "ok", addrs}]},
+      tunnelPorts: {local_api: 11434, local_chat: 8081}, httpReadyAfter: 0, templates: {recommended: [], mine: []}});
+    await t.page.click('#btn-tpl');
+    await t.page.locator('#seg-tpl button', {hasText: 'Made here'}).click();
+    ok(/No template made here yet/.test(await t.page.innerText('#tpl-list')), 'Made here: none yet');
+    await t.page.locator('#tpl-list button', {hasText: 'New template'}).click();
+    ok(await t.page.isVisible('#tpled') && await t.page.inputValue('#te-image') === 'ghcr.io/najip/vastdeck:ollama', 'the editor opens, on VastDeck\'s own image');
+    await t.page.fill('#te-name', 'My Ollama');
+    await t.page.fill('#te-ports', '8080, 7860');
+    await t.page.selectOption('#te-ollama', 'other'); await t.page.fill('#te-oport', '21434');
+    await t.page.fill('#te-env', 'OLLAMA_KEEP_ALIVE=-1\nHF=hf_abcdefghijklmnopqrstuvwxyz');
+    await t.page.fill('#te-onstart', 'echo hello');
+    await t.page.click('#te-save');
+    ok(/looks like a key or token/.test(await t.page.innerText('#te-out')), 'a token in the settings is refused');
+    await t.page.fill('#te-env', 'OLLAMA_KEEP_ALIVE=-1');
+    await t.page.click('#te-save');
+    ok(/Saved here\./.test(await t.page.innerText('#te-out')), 'saved here');
+    let mt = await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.mytpl')));
+    ok(mt.length === 1 && mt[0].name === 'My Ollama' && JSON.stringify(mt[0].ports) === '[8080,7860]' && mt[0].ollama === 21434 && !mt[0].vast, 'kept by VastDeck: ' + JSON.stringify(mt[0]));
+    await t.page.click('#tpled-close');
+    await t.page.locator('#tpl-list .offer', {hasText: 'My Ollama'}).locator('button', {hasText: 'Use'}).click();
+    ok(await t.text('tpl-name') === 'My Ollama', 'used as the rental template');
+    await t.page.click('#btn-launch');
+    await t.page.waitForSelector('#offers .offer');
+    await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => window.__FAKE.calls.some(c => c[0] === 'vast_create'), null, {timeout: 8000});
+    let f = await t.fake();
+    const cr = calls(f, 'vast_create')[0][1];
+    ok(cr.image === 'ghcr.io/najip/vastdeck:ollama' && cr.template === null && cr.runtype === 'ssh' && cr.env['-p 8080:8080'] === '1' && cr.env['-p 7860:7860'] === '1' &&
+       cr.env.OLLAMA_HOST === '127.0.0.1:21434' && cr.env.OLLAMA_KEEP_ALIVE === '-1' && /echo hello/.test(cr.onstart) && /start\.sh/.test(cr.onstart),
+       'rented by its parts: image, ports, settings, launch mode, its start-up: ' + JSON.stringify({image: cr.image, runtype: cr.runtype, env: cr.env}));
+    await t.idle(15000).catch(() => {});
+    // Saved to Vast: a new one, then a new version of it.
+    await t.page.click('#btn-tpl');
+    await t.page.locator('#seg-tpl button', {hasText: 'Made here'}).click();
+    await t.page.locator('#tpl-list .offer', {hasText: 'My Ollama'}).locator('button', {hasText: 'Edit'}).click();
+    await t.page.click('#te-save-vast');
+    ok(await waitTextIn(t, 'te-out', /Saved to your Vast account \(private\)/), 'saved to the Vast account');
+    await t.page.click('#te-save-vast');
+    await t.page.waitForTimeout(200);
+    f = await t.fake();
+    ok(f.tplSaved.length === 2 && f.tplSaved[0].vastId == null && f.tplSaved[1].vastId === 4243 && f.tplSaved[1].vastHash === 'abcdefabcdefabcdefabcdefabcdef01' &&
+       JSON.stringify(f.tplSaved[0].ports) === '[8080,7860]' && f.tplSaved[0].env.some(e => e.k === 'OLLAMA_HOST') && /start\.sh/.test(f.tplSaved[0].onstart) && f.tplSaved[0].private === true,
+       'a new one, then a new version of the same: ' + JSON.stringify(f.tplSaved[1]));
+    // Test SSH: a cheap machine, a knock on SSH, destroyed.
+    await t.page.click('#te-test');
+    ok(await waitTextIn(t, 'te-out', /Test instance #\d+ destroyed\./, 20000) && /SSH answers \(SSH-2\.0-OpenSSH_9\.6\)/.test(await t.page.innerText('#te-out')), 'tested: ' + (await t.page.innerText('#te-out')).replace(/\n/g, ' | '));
+    f = await t.fake();
+    const tc = calls(f, 'vast_create').pop()[1];
+    ok(tc.label === 'vastdeck-test' && calls(f, 'vast_destroy').some(c => c[1].id === 9002) && f.probed.length >= 1, 'rented as vastdeck-test, destroyed after');
+    await t.page.click('#tpled-close');
+    // Deleted: here and on Vast.
+    const del = t.page.locator('#tpl-list .offer', {hasText: 'My Ollama'}).locator('button', {hasText: 'Delete'});
+    await del.evaluate(b => { b.click(); b.click(); });   // page time runs fast: both clicks at once
+    await t.page.waitForTimeout(200);
+    f = await t.fake();
+    ok(JSON.stringify(f.tplDeleted) === '[4244]' && (await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.mytpl')))).length === 0 && await t.text('tpl-name') === 'VastDeck (Open WebUI + Ollama)',
+       'deleted here and on Vast; the rental template goes back to VastDeck\'s own: ' + JSON.stringify([f.tplDeleted, await t.page.evaluate(() => localStorage.getItem('vd.mytpl')), await t.text('tpl-name')]));
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

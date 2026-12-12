@@ -593,6 +593,9 @@
       st.instances.push({id, label: a.label, status: "", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.61, start: Date.now()/1000, addrs: []});
       return id;
     },
+    vast_template_save: a => { st.tplSaved = (st.tplSaved || []).concat([a.template]); return {id: 4242 + st.tplSaved.length, hash: "abcdefabcdefabcdefabcdefabcdef0" + st.tplSaved.length}; },
+    vast_template_delete: a => { st.tplDeleted = (st.tplDeleted || []).concat([a.id]); return null; },
+    ssh_probe: a => { st.probed = (st.probed || []).concat([a]); if(st.probeFail) throw "no answer (connection refused)"; return "SSH-2.0-OpenSSH_9.6"; },
     vast_update_onstart: a => { st.onstarts = (st.onstarts || []).concat([a]); if(st.repairError) throw st.repairError; return null; },
     vast_set_state: a => { const i = st.instances.find(x => x.id === a.id); if(i){ i.intended = a.state; if(a.state === "stopped") i.status = "exited";
       // statuses reported after a start request (background polls before it must not use them up)

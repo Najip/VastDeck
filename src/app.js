@@ -106,7 +106,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) 
 
 // The page's settings that a backup carries (as PAGE_KEYS in backup.rs): sharing on
 // this device's network (vd.lan) stays with the device.
-const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.web","vd.conn","vd.presets"];
+const BK_KEYS = ["vd.pick","vd.opt","vd.models","vd.gpus","vd.autochat","vd.log","vd.web","vd.conn","vd.presets","vd.mytpl"];
 // A restore starts the page again with the backup's settings in its address
 // (#vd-restore=…): settings written to localStorage just before a reload are not
 // always there yet when the new page reads them. They are written here, before
@@ -361,7 +361,8 @@ const custom = {
 };
 // The Vast template rentals start with (null: VastDeck's own setup); see tplUse.
 const TPL_OK = /^[0-9a-f]{32}$/i;
-let tpl = (t => t && TPL_OK.test(t.hash || "") ? t : null)(store.get("vd.tpl", null));
+// A template made here (tplMade) counts too: `local` names it, `hash` is there once saved to Vast.
+let tpl = (t => t && (TPL_OK.test(t.hash || "") || /^t[0-9a-z]{4,20}$/.test(t.local || "")) ? t : null)(store.get("vd.tpl", null));
 let tplRecent = (store.get("vd.tplRecent", []) || []).filter(t => t && TPL_OK.test(t.hash || "")).slice(0, 8);
 const allModels = () => CAT.models.concat(custom.models);
 const allGpus = () => CAT.gpus.concat(custom.gpus);
@@ -2439,13 +2440,13 @@ function tplRender(){
 function tplUse(t){
   tpl = t ? {hash: t.hash, name: t.name, image: t.image, ssh: t.ssh, jupyter: t.jupyter, vm: t.vm, portal: t.portal, ollama: t.ollama, webui: t.webui,
              pullsModel: t.pullsModel, arm: t.arm, cuda: t.cuda, disk: t.disk, filters: t.filters || {}, onstart: t.onstart || "", recommended: t.recommended,
-             mine: t.mine, private: t.private} : null;
+             mine: t.mine, private: t.private, local: t.local || "", runtype: t.runtype || "", envMap: t.envMap || null} : null;
   store.set("vd.tpl", tpl);
-  if(tpl){ tplRecent = [tpl].concat(tplRecent.filter(x => x.hash !== tpl.hash)).slice(0, 8); store.set("vd.tplRecent", tplRecent); }
+  if(tpl && !tpl.local){ tplRecent = [tpl].concat(tplRecent.filter(x => x.hash !== tpl.hash)).slice(0, 8); store.set("vd.tplRecent", tplRecent); }
   $("tpl").hidden = true; clearOffers(); render(); tplRender();
 }
 async function tplLoad(which, force){
-  if(which === "vastdeck" || which === "recent") return;
+  if(which === "vastdeck" || which === "recent" || which === "made") return;
   if(tplRows[which] && !force) return;
   if(!inApp){ tplRows[which] = []; note("tpl-note", "The list comes from Vast inside the VastDeck app."); return; }
   tplBusy = true; note("tpl-note", "Asking Vast for its templates…");
@@ -2461,12 +2462,16 @@ function tplList(){
     if(!tpl){ r.classList.add("cur"); r.querySelector("button").disabled = true; }
     box.appendChild(r); return;
   }
+  if(tplTab === "made"){ madeList(box, q); return; }
   const rows = (tplTab === "recent" ? tplRecent : tplRows[tplTab]) || [];
   const shown = rows.filter(t => (!tplTag || t[tplTag]) && (!q || [t.name, t.image, t.desc, (t.tags || []).join(" ")].join(" ").toLowerCase().includes(q)));
   shown.sort((a, b) => (tplNo(a) ? 1 : 0) - (tplNo(b) ? 1 : 0));
   shown.forEach(t => {
     const no = tplNo(t), on = tpl && tpl.hash === t.hash;
     const r = resultRow(t.name, [t.image, t.desc, no].filter(Boolean).join(" · "), on ? "In use" : no ? "" : "Use", () => tplUse(t));
+    // Edit a copy: a link under its name, so the row keeps one button (Use).
+    const cp = el("a", "tplcopy", "Edit a copy"); cp.href = "#"; cp.title = "Open it in the template editor as a template of your own";
+    cp.onclick = e => { e.preventDefault(); madeEdit(madeFromVast(t)); }; r.querySelector("small").append(" · ", cp);
     const b = r.querySelector("b"); tplPills(t).forEach(x => b.appendChild(el("span", "pill", x)));
     if(on){ r.classList.add("cur"); r.querySelector("button").disabled = true; }
     if(no) r.classList.add("off");
@@ -2475,11 +2480,12 @@ function tplList(){
   if(!shown.length && !tplBusy) box.appendChild(el("p", "dimtxt", tplTab === "recent" ? "No template used here yet." : rows.length ? "No template matches." : ""));
   if(rows.length && tplTab !== "recent") note("tpl-note", shown.length + " of " + rows.length + " template(s)" + (tplTab === "recommended" ? ", as Vast recommends them" : "") + ".");
 }
+const TPL_TABS = [{key: "vastdeck", name: "VastDeck"}, {key: "made", name: "Made here"}, {key: "recommended", name: "Recommended"}, {key: "mine", name: "My templates"}, {key: "recent", name: "Used here"}];
 async function tplShowTab(k){
   tplTab = k;
-  seg("seg-tpl", [{key: "vastdeck", name: "VastDeck"}, {key: "recommended", name: "Recommended"}, {key: "mine", name: "My templates"}, {key: "recent", name: "Used here"}],
+  seg("seg-tpl", TPL_TABS,
       tplTab, tplShowTab);
-  if(k === "vastdeck" || k === "recent") note("tpl-note", "");
+  if(k === "vastdeck" || k === "recent" || k === "made") note("tpl-note", "");
   tplList();
   await tplLoad(k);
   if(tplTab === k) tplList();
@@ -2500,7 +2506,7 @@ async function tplLookup(){
     const r = (await inv("vast_templates", {which: "hash", hash: m[1].toLowerCase()})) || [];
     if(!r.length){ note("tpl-note", "Vast has no template with that hash that VastDeck can see (a private one of someone else's cannot be used).", "warn"); return; }
     tplTab = "recent"; tplRecent = [r[0]].concat(tplRecent.filter(x => x.hash !== r[0].hash)).slice(0, 8);
-    seg("seg-tpl", [{key: "vastdeck", name: "VastDeck"}, {key: "recommended", name: "Recommended"}, {key: "mine", name: "My templates"}, {key: "recent", name: "Used here"}], tplTab, tplShowTab);
+    seg("seg-tpl", TPL_TABS, tplTab, tplShowTab);
     $("tpl-link").value = ""; note("tpl-note", "Found " + r[0].name + (tplNo(r[0]) ? ", but " + tplNo(r[0]) : ". Press Use to rent with it") + ".", tplNo(r[0]) ? "warn" : "");
     tplList();
   }catch(e){ note("tpl-note", msg(e), "warn"); }
@@ -2511,9 +2517,178 @@ function wireTpl(){
   $("tpl").addEventListener("click", e => { if(e.target === $("tpl")) $("tpl").hidden = true; });
   $("tpl-q").addEventListener("input", tplList);
   $("tpl-link-go").onclick = tplLookup;
+  wireMade();
   $("tpl-link").addEventListener("keydown", e => { if(e.key === "Enter") tplLookup(); });
   tplRender();
 }
+// ---------------------------------------------------------------- templates made here
+// The template editor: templates of your own, kept by VastDeck (vd.mytpl, in backups),
+// with the fields of Vast's own editor (image, launch mode, ports, settings, on-start,
+// disk) and VastDeck's own (where Ollama listens, which chat app starts). One button
+// also saves a template to the Vast account (vast_template_save: new, or a new version
+// of the one saved before); a template saved there rents by its hash, one that is not
+// by its parts. Test SSH rents the cheapest machine with open ports for a few minutes
+// to see that SSH answers, then destroys it.
+let made = (store.get("vd.mytpl", []) || []).filter(t => t && /^t[0-9a-z]{4,20}$/.test(t.id || "") && t.name && t.image).slice(0, 100);
+let madeCur = null, madeTesting = false;
+const madeSave = () => store.set("vd.mytpl", made);
+const MADE0 = {name: "", image: CAT.image, runtype: "ssh", disk: 40, ports: [], env: [], onstart: "", desc: "", private: true, ollama: 11434, chat: "openwebui"};
+// Its start-up part, as Vast (or VastDeck) runs it: yours, then the chat app started.
+const madeOnstart = t => [String(t.onstart || "").trim(), t.chat === "openwebui" ? "[ -f /app/backend/start.sh ] && (cd /app/backend && nohup bash start.sh > /var/log/openwebui.log 2>&1 &)" : ""].filter(Boolean).join("\n");
+// Its settings for Vast: yours, and where Ollama listens when not on 11434.
+function madeEnv(t){
+  const o = {};
+  (t.env || []).forEach(e => { o[e.k] = e.v; });
+  if(t.ollama > 0 && t.ollama !== 11434) o.OLLAMA_HOST = "127.0.0.1:" + t.ollama;
+  return o;
+}
+// As the rental template in use (tpl, see tplUse).
+function madeAsTpl(t){
+  const env = madeEnv(t), envMap = Object.assign({}, env);
+  (t.ports || []).forEach(p => { envMap["-p " + p + ":" + p] = "1"; });
+  return {hash: t.vast && t.vast.hash || undefined, local: t.id, name: t.name, image: t.image, runtype: t.runtype, envMap,
+          ssh: t.runtype !== "args" || (t.ports || []).includes(22), jupyter: t.runtype === "jupyter", vm: false, portal: false,
+          ollama: t.ollama !== 0, webui: t.chat === "openwebui", pullsModel: "OLLAMA_MODEL" in env, disk: t.disk, filters: {}, onstart: madeOnstart(t), mine: true, private: !!t.private};
+}
+// A Vast template as a starting point of your own.
+function madeFromVast(v){
+  return Object.assign({}, MADE0, {name: (v.name + " (mine)").slice(0, 80), image: v.image, disk: v.disk || 40, onstart: v.onstart || "", desc: v.desc || "",
+    runtype: v.jupyter ? "jupyter" : "ssh", chat: v.webui ? "none" : "none", ollama: v.ollama ? 11434 : 0});
+}
+function madeList(box, q){
+  const add = el("button", "btn sm", "New template"); add.type = "button"; add.onclick = () => madeEdit(Object.assign({}, MADE0, {name: "My template"}));
+  box.appendChild(add);
+  const shown = made.filter(t => !q || [t.name, t.image, t.desc].join(" ").toLowerCase().includes(q));
+  shown.forEach(t => {
+    const on = tpl && tpl.local === t.id, sub = [t.image, t.runtype === "args" ? "its own entrypoint" : t.runtype === "jupyter" ? "Jupyter and SSH" : "SSH",
+      t.vast ? "saved to your Vast account" : "only here", t.desc].filter(Boolean).join(" · ");
+    const r = resultRow(t.name, sub, on ? "In use" : "Use", () => tplUse(madeAsTpl(t)));
+    if(on){ r.classList.add("cur"); r.querySelector("button").disabled = true; }
+    const ed = el("button", "btn sm", "Edit"); ed.type = "button"; ed.onclick = () => madeEdit(t);
+    const del = el("button", "btn sm danger", "Delete"); del.type = "button";
+    confirmClick(del, () => t.vast ? "Click again: here and on Vast" : "Click again to delete", () => madeDelete(t));
+    r.insertBefore(ed, r.querySelector("button")); r.appendChild(del);
+    box.appendChild(r);
+  });
+  if(!shown.length) box.appendChild(el("p", "dimtxt", made.length ? "No template matches." : "No template made here yet. New template starts one; Edit a copy on any Vast template starts from it."));
+}
+function madeEdit(t){
+  madeCur = Object.assign({}, MADE0, t);
+  $("tpled-title").textContent = t.id ? "Edit template" : "New template";
+  $("te-name").value = madeCur.name; $("te-image").value = madeCur.image; $("te-mode").value = madeCur.runtype; $("te-disk").value = String(madeCur.disk || 40);
+  $("te-ports").value = (madeCur.ports || []).join(", ");
+  $("te-ollama").value = madeCur.ollama === 0 ? "none" : madeCur.ollama === 11434 ? "11434" : "other"; $("te-oport").value = String(madeCur.ollama > 0 ? madeCur.ollama : 21434);
+  $("te-oport-w").hidden = $("te-ollama").value !== "other";
+  $("te-chat").value = madeCur.chat; $("te-env").value = (madeCur.env || []).map(e => e.k + "=" + e.v).join("\n");
+  $("te-onstart").value = madeCur.onstart || ""; $("te-desc").value = madeCur.desc || ""; $("te-private").checked = madeCur.private !== false;
+  $("te-out").innerHTML = ""; $("te-test").disabled = madeTesting;
+  $("tpled").hidden = false; $("te-name").focus();
+}
+// The editor's fields as a template, or a reason they cannot be one.
+function madeRead(){
+  const t = Object.assign({}, madeCur || MADE0);
+  t.name = $("te-name").value.trim(); t.image = $("te-image").value.trim(); t.runtype = $("te-mode").value;
+  t.disk = Math.max(8, Math.min(4000, parseInt($("te-disk").value, 10) || 40));
+  if(!t.name) throw "Give the template a name.";
+  if(!/^[A-Za-z0-9.\/_:@\-]{1,200}$/.test(t.image)) throw "The image is not a Docker image name (like ghcr.io/owner/name:tag).";
+  const ports = $("te-ports").value.split(/[\s,]+/).filter(Boolean).map(x => parseInt(x, 10));
+  if(ports.some(p => !(p >= 1 && p <= 65535))) throw "A port is not a number from 1 to 65535.";
+  t.ports = [...new Set(ports)].slice(0, 20);
+  const env = [];
+  for(const line of $("te-env").value.split(/\r?\n/).map(l => l.trim()).filter(Boolean)){
+    const m = /^([A-Za-z_][A-Za-z0-9_]{0,63})=(.*)$/.exec(line);
+    if(!m) throw "“" + line.slice(0, 40) + "” is not NAME=value.";
+    if(SECRET.test(m[2])) throw "The setting " + m[1] + " looks like a key or token. Templates never hold those.";
+    if(/["'\\]/.test(m[2])) throw "The value of " + m[1] + " has quotes or a backslash, which Vast's settings cannot hold.";
+    env.push({k: m[1], v: m[2]});
+  }
+  t.env = env.slice(0, 40);
+  t.ollama = $("te-ollama").value === "none" ? 0 : $("te-ollama").value === "11434" ? 11434 : Math.max(1, Math.min(65535, parseInt($("te-oport").value, 10) || 21434));
+  t.chat = $("te-chat").value === "openwebui" ? "openwebui" : "none";
+  t.onstart = $("te-onstart").value.slice(0, 7000); t.desc = $("te-desc").value.trim().slice(0, 300); t.private = $("te-private").checked;
+  if(SECRET.test(t.onstart)) throw "The on-start script holds what looks like a key or token. Templates never hold those.";
+  return t;
+}
+async function madeStore(toVast){
+  const out = $("te-out"); out.innerHTML = "";
+  let t;
+  try{ t = madeRead(); }catch(e){ appendLine(out, msg(e), "err"); return; }
+  t.id = t.id || ("t" + Date.now().toString(36));
+  if(toVast){
+    if(!inApp){ appendLine(out, "Saving to Vast works inside the VastDeck app.", "err"); return; }
+    appendLine(out, "Saving it to your Vast account…", "step");
+    try{
+      const env = madeEnv(t);
+      const r = await inv("vast_template_save", {template: {name: t.name, image: t.image, runtype: t.runtype, ports: t.ports, env: Object.keys(env).map(k => ({k, v: env[k]})),
+        onstart: madeOnstart(t), disk: t.disk, desc: t.desc, private: t.private, vastId: t.vast ? t.vast.id : null, vastHash: t.vast ? t.vast.hash : null}});
+      t.vast = {id: r.id, hash: r.hash};
+      appendLine(out, "Saved to your Vast account" + (t.private ? " (private)" : "") + ". It shows under My templates there and in the Vast console.", "good");
+    }catch(e){ appendLine(out, msg(e), "err"); return; }
+  }
+  const i = made.findIndex(x => x.id === t.id);
+  if(i >= 0) made[i] = t; else made.unshift(t);
+  madeSave(); madeCur = t;
+  // In use: the rental template follows the change.
+  if(tpl && tpl.local === t.id){ tpl = madeAsTpl(t); store.set("vd.tpl", tpl); clearOffers(); render(); tplRender(); }
+  appendLine(out, "Saved here. Use it from Change template → Made here.", "good");
+  if(tplTab === "made") tplList();
+}
+async function madeDelete(t){
+  if(t.vast && inApp){ try{ await inv("vast_template_delete", {id: t.vast.id}); }catch(e){ note("tpl-note", "Deleted here, but Vast kept it: " + msg(e), "warn"); } }
+  made = made.filter(x => x.id !== t.id); madeSave();
+  if(tpl && tpl.local === t.id) tplUse(null);
+  tplList();
+}
+// Rents the cheapest single GPU with open ports with this template, waits for it to
+// run, checks that an SSH server answers on its direct port, and destroys it whatever
+// happened. Costs a few cents.
+const TEST_GPUS = ["RTX 3060", "RTX 3070", "RTX 3080", "RTX 3090", "RTX 4060 Ti", "RTX 4070", "RTX A2000", "RTX A4000", "Tesla T4", "GTX 1080 Ti"];
+async function madeTest(){
+  const out = $("te-out"); out.innerHTML = "";
+  let t; try{ t = madeRead(); }catch(e){ appendLine(out, msg(e), "err"); return; }
+  if(!inApp){ appendLine(out, "Testing works inside the VastDeck app.", "err"); return; }
+  if(madeTesting) return;
+  madeTesting = true; $("te-test").disabled = true;
+  let id = null;
+  const say = (x, c) => appendLine(out, x, c);
+  try{
+    say("Looking for the cheapest machine with open ports…", "step");
+    const offers = (await inv("vast_search", {filter: {gpuNames: TEST_GPUS, numGpus: 1, disk: t.disk, maxDph: 0.5, minDown: 300, minReliability: 0.95,
+                                                      countries: [], datacenter: false, direct: true, sort: "price", rent: "ondemand"}})) || [];
+    const o = offers[0]; if(!o) throw "No cheap machine with open ports is offered right now. Try again later.";
+    say("Renting " + o.gpu_name + " at $" + Number(o.dph_total || 0).toFixed(3) + "/hr for the test…", "step");
+    const tt = madeAsTpl(t);
+    id = await inv("vast_create", {offerId: o.id, disk: t.disk, image: t.image, onstart: onstartScript(tt), label: CAT.label + "-test",
+                                   env: Object.assign({}, tt.envMap), price: null, template: null, runtype: t.runtype});
+    say("Instance #" + id + " made; waiting for it to run (pulling the image can take a few minutes)…", "step");
+    const t0 = Date.now(); let inst = null;
+    while(Date.now() - t0 < 20 * 60000){
+      await nap(10000);
+      inst = await inv("vast_instance", {id});
+      if(!inst) throw "The test instance disappeared.";
+      if(inst.status === "running" && (inst.addrs || []).some(a => a.kind === "direct")) break;
+    }
+    const d = inst && (inst.addrs || []).find(a => a.kind === "direct");
+    if(!d) throw "It did not run with a direct port within 20 minutes.";
+    say("Running. Knocking on SSH at " + d.host + ":" + d.port + "…", "step");
+    let banner = "", last = "";
+    for(let n = 0; n < 18 && !banner; n++){ try{ banner = await inv("ssh_probe", {host: d.host, port: d.port}); }catch(e){ last = msg(e); await nap(10000); } }
+    if(banner) say("SSH answers (" + banner + "): VastDeck can set up and reach machines made with this template.", "good");
+    else say("SSH did not answer in 3 minutes (" + last + "). With this image VastDeck cannot reach the machine; its start-up has to start an SSH server, or use the SSH launch mode.", "err");
+  }catch(e){ say(msg(e), "err"); }
+  finally{
+    if(id){ try{ await inv("vast_destroy", {id}); say("Test instance #" + id + " destroyed.", "dim"); }catch(e){ say("Could not destroy test instance #" + id + ": destroy it in card 5 or the Vast console. " + msg(e), "err"); } }
+    madeTesting = false; $("te-test").disabled = false;
+  }
+}
+function wireMade(){
+  $("tpled-close").onclick = () => { $("tpled").hidden = true; };
+  $("te-ollama").onchange = () => { $("te-oport-w").hidden = $("te-ollama").value !== "other"; };
+  $("te-save").onclick = () => madeStore(false);
+  $("te-save-vast").onclick = () => madeStore(true);
+  $("te-test").onclick = madeTest;
+}
+
 function offerFilter(p, relaxed){
   const f = {gpuNames: p.g.vast, numGpus: p.n, disk: p.disk, maxDph: opt.maxDph > 0 ? Number(opt.maxDph) : null,
              minDown: relaxed ? 0 : Number(opt.minDown) || 0, minReliability: relaxed ? 0 : Number(opt.minRel) || 0,
@@ -2702,11 +2877,13 @@ async function rentAndLaunch(offer){
   try{
     id = await inv("vast_create", {
       // The image and the model server's settings come from the rental template in use.
-      offerId: offer.id, disk: p.disk, image: tpl ? "" : rentalImage(), onstart: onstartScript(tpl), label: CAT.label,
+      // A template made here and not saved to Vast is sent as its parts (image, ports and settings, launch mode).
+      offerId: offer.id, disk: p.disk, image: tpl && tpl.local && !tpl.hash ? tpl.image : tpl ? "" : rentalImage(), onstart: onstartScript(tpl), label: CAT.label,
+      runtype: tpl && tpl.local && !tpl.hash ? tpl.runtype : null,
       // A template that downloads a model of its own at start (OLLAMA_MODEL) does not:
       // VastDeck downloads the one chosen, and the template's chat would wait for it.
-      env: Object.assign(rentalEnv(p), tpl && tpl.pullsModel ? {OLLAMA_MODEL: ""} : {}), price: kind === "bid" ? Number(offer.bid) : null,
-      template: tpl ? tpl.hash : null
+      env: Object.assign(rentalEnv(p), tpl && tpl.local && !tpl.hash ? tpl.envMap || {} : {}, tpl && tpl.pullsModel ? {OLLAMA_MODEL: ""} : {}), price: kind === "bid" ? Number(offer.bid) : null,
+      template: tpl && tpl.hash ? tpl.hash : null
     });
   }catch(e){
     // The answer can get lost on a bad connection even though Vast did rent the

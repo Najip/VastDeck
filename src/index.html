@@ -639,6 +639,37 @@
     </div>
   </div>
 </div>
+<!-- The template editor (app.js, "templates made here"): VastDeck keeps them; one
+     button also saves one to the Vast account. -->
+<div class="modal" id="tpled" hidden>
+  <div class="box">
+    <div class="tplhead"><h2 id="tpled-title">New template</h2><button class="btn sm" id="tpled-close">Close</button></div>
+    <div class="psgrid two">
+      <div class="psf"><label class="lbl" for="te-name">Name</label><input type="text" id="te-name" maxlength="80" spellcheck="false" /></div>
+      <div class="psf"><label class="lbl" for="te-image">Image and tag</label><input type="text" id="te-image" spellcheck="false" placeholder="ghcr.io/najip/vastdeck:ollama" /></div>
+      <div class="psf"><label class="lbl" for="te-mode">Launch mode</label><select id="te-mode">
+        <option value="ssh">SSH (recommended)</option><option value="jupyter">Jupyter, with SSH</option><option value="args">The image's own entrypoint</option></select></div>
+      <div class="psf"><label class="lbl" for="te-disk">Disk (GB)</label><input type="number" id="te-disk" min="8" max="4000" value="40" /></div>
+      <div class="psf"><label class="lbl" for="te-ports">Ports to open</label><input type="text" id="te-ports" spellcheck="false" placeholder="8080, 7860" /></div>
+      <div class="psf"><label class="lbl" for="te-ollama">Ollama</label><select id="te-ollama">
+        <option value="11434">In the image, port 11434</option><option value="other">In the image, another port</option><option value="none">Not in the image: VastDeck installs it</option></select></div>
+      <div class="psf" id="te-oport-w" hidden><label class="lbl" for="te-oport">Ollama's port</label><input type="number" id="te-oport" min="1" max="65535" value="21434" /></div>
+      <div class="psf"><label class="lbl" for="te-chat">Chat app</label><select id="te-chat">
+        <option value="openwebui">Open WebUI in the image: start it</option><option value="none">None, or the image starts its own</option></select></div>
+    </div>
+    <div class="psf"><label class="lbl" for="te-env">Settings (one per line: NAME=value)</label><textarea id="te-env" rows="3" spellcheck="false" placeholder="OLLAMA_KEEP_ALIVE=-1"></textarea></div>
+    <div class="psf"><label class="lbl" for="te-onstart">On-start script (runs each time the machine starts)</label><textarea id="te-onstart" rows="4" spellcheck="false"></textarea></div>
+    <div class="psf"><label class="lbl" for="te-desc">Description</label><input type="text" id="te-desc" maxlength="300" /></div>
+    <label class="chk"><input type="checkbox" id="te-private" checked /> Private on Vast (only you can see it there)</label>
+    <p class="hint" id="te-note">VastDeck adds its own part at start (SSH made to work, its settings) and its model on top. Settings never hold keys or tokens.</p>
+    <div class="btns">
+      <button class="btn sm primary" id="te-save">Save</button>
+      <button class="btn sm" id="te-save-vast">Save, also to my Vast account</button>
+      <button class="btn sm" id="te-test" title="Rents the cheapest machine with open ports for a few minutes, checks that SSH answers, then destroys it (a few cents)">Test SSH on a cheap machine</button>
+    </div>
+    <div class="out ps-out" id="te-out"></div>
+  </div>
+</div>
 <div class="modal" id="mpick" hidden>
   <div class="box">
     <h2 id="mpick-title">Which model?</h2>
