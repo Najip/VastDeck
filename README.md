@@ -36,7 +36,10 @@ drives are credited in [CREDITS.md](CREDITS.md).
    there is not downloaded again, and when other models are there, or there is no
    room, it asks: use one that is there, delete some to make room, or (when the model
    is bigger than the whole disk) rent with a bigger disk next time. When Ollama cannot
-   read a model file, VastDeck updates Ollama once and tries again.
+   read a model file, VastDeck updates Ollama once and tries again. Files of a type
+   Ollama cannot read at all (a fork's own, such as the 1-bit PTQ1_0 or PQ2_0) are
+   greyed out in the list of sizes, and their load error says so instead of blaming the
+   GPU's memory.
    An **alarm** rings when an instance starts running (after loading, or when a stopped one starts again), so you can do
    something else while an on-demand rental pulls its image. Choose the sound (alarm
    clock, siren, digital beeps, klaxon, phone ring or chime) and the volume in card 5,
@@ -46,7 +49,9 @@ drives are credited in [CREDITS.md](CREDITS.md).
    never (it rings until you stop it). While the alarm is on and
    an instance starts, VastDeck checks its status every 20 seconds (every 30 after 5
    minutes, in one request for all your instances). When Vast answers "too many
-   requests" it waits longer, so the checks never look like spam.
+   requests" it waits longer, so the checks never look like spam. **Also ring briefly
+   when the chat is ready** (on as it comes) adds a 10-second ring once the model is
+   downloaded and loaded and the chat is open: the moment to come back.
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running: destroy,
    stop, or leave it running. Tick **Remember my choice** to have it done without asking
@@ -113,6 +118,12 @@ it, or starts it fresh from its image (downloaded models are then gone); both ke
 machine and its GPU, so the reservation stays, and VastDeck reconnects by itself.
 **Repair SSH** there makes the instance again on the same machine with VastDeck's
 start-up (below), for one whose SSH does not come up; what was on its disk is gone.
+
+**VastDeck's own image.** Rentals use `ghcr.io/najip/vastdeck:ollama`: Open WebUI's
+own `open-webui:ollama` with OpenSSH and the tools Vast's SSH setup expects added
+([docker/Dockerfile](docker/Dockerfile)), built and pushed weekly by the Image workflow
+to follow Open WebUI's updates. **Repair SSH** moves an instance still on Open WebUI's
+own image to it.
 
 **SSH is made to work at start.** Some images come without SSH programs: Open
 WebUI's own image now does, because Vast's SSH setup tries to install a package
@@ -201,14 +212,34 @@ through its tunnel:
   machine (a few minutes more; it starts again with the machine);
 - the disk counts the room the template asks for.
 
+**Made here** is the template editor: templates of your own, with the fields of Vast's
+editor (image and tag, launch mode: SSH, Jupyter with SSH or the image's own
+entrypoint, ports to open, settings, an on-start script, disk, a description) and
+VastDeck's own (where Ollama listens in the image, or that VastDeck installs it; whether
+Open WebUI in the image is started). **New template** starts one, **Edit a copy** under
+any Vast template starts from it. **Save** keeps it in VastDeck (and in its backups);
+**Save, also to my Vast account** saves it there too, private unless you untick it, and
+saves a new version each time after. Settings and the on-start script never take a key
+or token. **Test SSH on a cheap machine** rents the cheapest single GPU with open ports
+for a few minutes, checks that an SSH server answers, and destroys it (a few cents).
+A template saved to Vast rents by its hash; one kept only here by its parts.
+
+<img src="docs/img/template-editor.png" alt="The template editor" width="640">
+
 A virtual machine, or a template without direct SSH, is greyed out: VastDeck cannot set
 it up. Templates other than Open WebUI and Ollama were checked only against Vast's
 list, not rented.
 
 <img src="docs/img/templates.png" alt="Select template: Vast's own list, filtered to Ollama" width="640">
 
+**Helper model** (Options) puts a small second model on the instance (Llama 3.2 3B,
+Gemma 3 1B or Qwen2.5 3B) for chat titles, tags and follow-up suggestions (Open WebUI's
+task model, set by Apply presets), and, when the Chat model preset says so, for summing
+up long chats. It runs on the GPU when there is room beside the chat model, else on the
+CPU, so it never pushes the chat model out of the GPU.
+
 **Disk** is Auto by default and says what it is made of: the image (Open WebUI and
-Ollama, about 10 GB), the model, 5 GB spare, and at least 40 GB. **Models kept** adds
+Ollama, about 10 GB), the model, the helper model when one is chosen, 5 GB spare, and at least 40 GB. **Models kept** adds
 room for one or two more models of the same size, so switching between them on the
 instance needs no new download, and **Your files** adds room for files you put there
 yourself. A disk set by hand that is smaller is warned about. A
@@ -237,9 +268,47 @@ VastDeck takes it from there. Fixes for common error messages, and the safety ru
 are on the **Log** tab; the ones VastDeck recognises in what the instance prints show
 up in Activity by themselves.
 
+## The chat on this PC
+
+Card 6 on the Deck, **Chat on this PC**, keeps the chat here: Open WebUI on your PC holds
+your chats, account and settings, and the rented machine only runs the model. Its
+buttons come in the order you use them:
+
+- **Open chat on this PC** opens the tunnel, starts the chat when it is not running and
+  opens it in your browser (also in card 5, and after **Provision & launch**).
+- **Set it up on this PC** installs Open WebUI with uv (no Docker), its data in your
+  home folder's `open-webui` folder, and runs it on `http://localhost:3000`. VastDeck
+  starts it when needed; it keeps running when VastDeck closes; **Stop it** ends it.
+- **Bring over my chats from WSL2** copies an Open WebUI that runs in WSL2 (Docker or
+  not) to the one on Windows: chats, accounts and passwords, settings and uploads (the
+  database through SQLite's own backup, so a running one is copied whole). The copy in
+  WSL2 is not changed. Open WebUI in WSL2 cannot reach the tunnel or VastDeck's tools on
+  Windows, which is why it is offered.
+- **Runs in: Windows / WSL2** (Windows only) chooses where VastDeck's Open WebUI runs,
+  and **Move it** moves it with its chats (the side it came from keeps its copy). In
+  WSL2, VastDeck opens a second tunnel inside WSL2 for the model; GitHub's tools, the
+  terminal and Ghidra need it on Windows, and so does sharing.
+- **Share on my local network** lets a phone or laptop at home open it at this PC's
+  address (shown in the card), with Open WebUI's own login; a firewall rule of its own
+  lets in the local network only, on that one port.
+- **Apply presets** sends the presets there (see Presets). **Save password (not
+  recommended)** keeps the password in VastDeck's settings file, readable by your
+  account only; leave the field empty to use it. **Back up my chats** saves every chat
+  into Downloads as Open WebUI's own export (Settings > Chats > Import takes it back).
+
+After a new rental the card asks you to press Apply presets again, so the chat uses the
+new instance. When the Deck's model is another than the chat model was made from,
+Apply asks: **New chat model for it** (named after the model; the old one stays for
+older chats) or **Switch** the old one to it. The Chat model preset can answer that
+for you (*When the Deck's model changes*). A dropped tunnel is opened again by itself
+while the instance runs (each minute after a few failures), so the chat does not lose
+the model.
+
+<img src="docs/img/chat-on-this-pc.png" alt="Card 6: the chat on this PC" width="480">
+
 ## The chat on the web
 
-Card **6** on the Deck tab puts the chat on the internet through Cloudflare while the
+Card **7** on the Deck tab puts the chat on the internet through Cloudflare while the
 tunnel is open, so you can open it from your phone or anywhere else:
 
 - **Own address**: `chat.your-domain.com` on a domain you have on Cloudflare. Press
@@ -318,17 +387,19 @@ delete and reset:
 
 The built-in presets come with VastDeck ([catalog.json](catalog.json)). Your changes to
 them are kept apart, so an update never overwrites them, and **Reset to default**
-forgets them. **Apply presets** sends the chat model, chat settings, GitHub tools, the
-terminal and memories in use to an Open WebUI running on this PC (for example at
-`http://localhost:8080`), never to the rented machine. It signs in with your Open WebUI
-email and password; the password is used once and never saved. VastDeck looks for
+forgets them. **Apply presets** (Deck, card 6) sends the chat model, chat settings,
+GitHub tools, the terminal and memories in use to an Open WebUI running on this PC (for
+example at `http://localhost:3000`), never to the rented machine. It signs in with your
+Open WebUI email and password; the password is used once and not saved, unless you tick
+Save password. VastDeck looks for
 Open WebUI by itself (the port in the field, then 3000, 8080, 3001 and 8081) and fills
 in the port that answers. Memories already there
 are not added twice.
 
 Open WebUI shows that VastDeck set it up, and keeps its own name and logo: VastDeck's
-chat models get the VastDeck logo as their picture (one chosen by hand in Open WebUI
-stays), Apply adds a banner that can be closed, *VastDeck, powered by Open WebUI*, and
+chat models get the VastDeck logo as their picture (one uploaded by hand in Open WebUI
+stays; a picture address, such as one of an Open WebUI that ran elsewhere before, gets
+the logo again), Apply adds a banner that can be closed, *VastDeck, powered by Open WebUI*, and
 on a rented machine Open WebUI is named *VastDeck (Open WebUI)* (`WEBUI_NAME`; a rental
 template's own value wins). Open WebUI's license allows such co-branding for a chat
 with 50 users or fewer in 30 days, which a personal chat is.

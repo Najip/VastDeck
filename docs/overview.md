@@ -20,6 +20,17 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
 - **Template** — what the rented machine starts with: VastDeck's own setup, or one
   of Vast's templates from Vast's own list (recommended, yours, used here, a link),
   so Vast's Open button gives its Instance Portal, Jupyter and web apps.
+- **Template editor** — Made here: templates of your own with Vast's fields and
+  VastDeck's (Ollama's port, the chat app), kept here and optionally saved to the Vast
+  account; Test SSH checks one on a cheap machine for a few cents.
+- **Chat on this PC** — card 6: Open WebUI installed (uv) and run by VastDeck on this
+  PC, an Open WebUI in WSL2 brought over, Windows or WSL2 with Move it, sharing with the
+  local network, Apply presets (password saved only if ticked), Back up my chats, and a
+  request to apply again after each rental.
+- **Helper model** — a small second model for titles, tags and summaries, on the GPU
+  when there is room, else the CPU.
+- **VastDeck's own image** — Open WebUI with Ollama plus SSH (docker/Dockerfile),
+  pushed weekly to ghcr.io/najip/vastdeck, so Vast's SSH setup works.
 - **Fits on…** — for a model or size the chosen GPU cannot hold: the GPU setups that
   can (one card preferred), with context, speed, price and disk, and one button that
   switches to it. Auto disk counts the image, the model, models kept and your files.

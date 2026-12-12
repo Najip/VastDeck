@@ -11,6 +11,13 @@
   frontends, editions). Pulled remotely to stay current without shipping an app update.
 - **Versioning** (`.github/scripts/`, `VERSION`) — `base_version.sh` / `version_code.sh`,
   mirrored from the author's module repos; drives releases and the in-app update check.
+- **Rental image** (`docker/Dockerfile`, `.github/workflows/image.yml`) — Open WebUI's
+  `open-webui:ollama` with OpenSSH and the tools Vast's SSH launch mode installs, built
+  weekly (and when the Dockerfile changes) and pushed to `ghcr.io/najip/vastdeck:ollama`
+  (public). Vast's SSH layer asks apt for `software-properties-common`, which Debian
+  trixie lacks, so on the plain image it installs nothing and SSH never starts; with
+  everything already there it does not matter. `util::repair_image` moves an instance
+  off the old image at Repair SSH.
 - **Builds** (`.github/workflows/build.yml`) — pull requests and everyday pushes build
   the test set: Windows x64 Lite and Full as portable exes, and the arm64 Android
   module. Full's installer, Windows arm64 and the universal macOS app (Apple silicon
@@ -52,6 +59,45 @@ Vast's relay. VastDeck tries the direct one first and falls back to the relay. W
 local tunnel port is already in use (on either form of localhost, so a program inside
 WSL counts too), the next free one is taken and shown. A tunnel that drops is reopened
 by itself while its instance is still running.
+
+## The chat on this PC
+
+`localchat.rs` installs and runs Open WebUI on this PC: `uv tool install open-webui`
+(uv's own installer when uv is missing), `open-webui serve --host 127.0.0.1 --port 3000`
+from `~/open-webui` with `DATA_DIR` there (its sign-in secret is kept in the folder it
+starts in). It is started detached and noted in `open-webui.pid` as
+`<pid> lan|local here|wsl`, so it outlives VastDeck and `stop` ends the right one.
+
+- **WSL2** (Windows): the same install inside WSL2 as the person's own user, started
+  through `wsl.exe` (which stays attached, so WSL2 keeps running); WSL2 passes Windows'
+  `localhost:3000` on. The model there comes through a second ssh inside WSL2 as root
+  (`wsl_model_tunnel`, VastDeck's key copied to `/root/.ssh`, port 11434 or the next free
+  one there), stopped with the tunnel on Windows. `local_chat.place` in `settings.json`
+  says where; `move_to` stops it and copies `~/open-webui` across with tar.
+- **Another Open WebUI in WSL2** (Docker, say) is found by its listening process
+  (`ss -ltnp` as root) and copied in with `nsenter` into its namespaces: the folder by
+  tar, the database by SQLite's backup run by its own Python.
+- **Sharing**: `--host 0.0.0.0` after `ssh::local_chat_rule` adds its own firewall rule
+  (VastDeck-localchat-LAN, local subnet, port 3000).
+- **Presets there**: `basics::webui_signin` signs in, keeping the password in
+  `settings.json` only with Save password; the page learns which login is saved, never
+  the password. `webui_chats_backup` writes Open WebUI's own export to Downloads.
+- **After a rental** `psAskApply` compares the model and the tunnel's API port with the
+  last Apply (`vd.webui.applied`) and asks for Apply again; Apply compares the chat
+  model's base with the Deck's model and asks (or follows the preset's `onModel`):
+  a new chat model `vd-<name>-<model>`, or the same one switched.
+
+## Templates made here
+
+`vd.mytpl` keeps them (in backups). `util::template_body` turns one into Vast's template
+fields (image and tag apart, ports and settings as one docker-flag string, runtype,
+`ssh_direct`, `recommended_disk_space`, private); `vast_template_save` POSTs a new one
+or PUTs `/api/v1/template` with `id` and `hash_id` for a new version;
+`vast_template_delete` deletes it. One not saved to Vast rents by its parts:
+`create_body` gets the image, the settings with `-p` ports, and `runtype_for` (SSH,
+`jupyter_direc ssh_direc ssh_proxy`, or `args`). Test SSH searches the cheapest single
+GPU with open ports, rents it labelled `vastdeck-test`, waits for a direct address, reads
+the SSH greeting with `ssh_probe` (no login) and destroys it.
 
 ## Vast.ai API
 
