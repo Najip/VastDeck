@@ -50,6 +50,16 @@ drives are credited in [CREDITS.md](CREDITS.md).
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 
+**A new rental that cannot be reached** (card 5, on as it comes). When the machine
+just rented does not start, or SSH does not reach it after its tries, VastDeck rings
+the alarm (when that is on) and asks: **Keep trying**, **Keep it, stop trying** (it
+stays on your account and bills; Provision & launch tries again) or **Destroy it**.
+**If I do not answer** sets what happens when you are away: destroy it after 5, 15
+(as it comes) or 30 minutes, or wait for your answer. Only the first start of a new
+rental asks; an instance that worked before reports its failures as usual. Untick
+**When a new rental cannot be reached, ask me…** to get the old behaviour (the error,
+and the instance left as it is).
+
 **The idle guard** (card 5, off as it comes) acts for you when you forget an instance:
 tick **When a running instance sits idle, act for me**, choose **Stop it** or **Destroy
 it** and a time (10 minutes to 4 hours, or any number of minutes from 5 to 1440). An

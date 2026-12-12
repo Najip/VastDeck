@@ -3088,6 +3088,65 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AQ. a new rental that cannot be reached: keep it or destroy it (first launch only)');
+  {
+    const down = n => Array.from({length: n}, () => "ssh: connect to host x port 1: Connection timed out");
+    const rent = async (scen, storage) => {
+      const t = await open(browser, Object.assign({offersStrict: [offer], statusSeq: {9001: [{status: "running", msg: "ok", addrs}]}, tunnelPorts: {local_api: 11434, local_chat: 8081}, httpReadyAfter: 0}, scen), storage);
+      await t.page.click('#btn-launch');
+      await t.page.waitForSelector('#offers .offer');
+      await t.idle();
+      await dbl(t.page, '#offers .offer button');
+      return t;
+    };
+    const asked = t => t.page.waitForFunction(() => !document.getElementById('askfail').hidden, null, {timeout: 20000});
+    // Never reachable: asked, the alarm rings, Destroy.
+    let t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}});
+    await asked(t);
+    ok(/^VastDeck rented instance #9001 but could not reach it: SSH did not come up after 30 tries/.test(await t.text('askfail-txt')) &&
+       /^Without an answer, VastDeck destroys it in 1[45]:\d\d\.$/.test(await t.text('askfail-auto')) && await t.page.locator('#alarm-bar').isVisible(),
+       'asked, with the reason and the time left, and the alarm rings: ' + await t.text('askfail-auto'));
+    await t.page.click('#askfail-destroy');
+    await t.idle();
+    let f = await t.fake(), a = await t.activity();
+    ok(calls(f, 'vast_destroy').length === 1 && calls(f, 'vast_destroy')[0][1].id === 9001 && (await t.conn()).id == null && await t.page.locator('#askfail').isHidden() &&
+       has(a, /^Instance #9001 could not be reached, so it was destroyed\. Its billing has stopped/) && !has(a, /SSH did not come up after 30 tries \(/), 'Destroy it: destroyed, said so, no error on top');
+    await t.ctx.close();
+    // Keep trying, and the second round reaches it: the launch goes on.
+    t = await rent({sshFail: {"203.0.113.9:40123": down(15), "ssh4.vast.ai:12345": down(15)}});
+    await asked(t);
+    await t.page.click('#askfail-retry');
+    await t.page.waitForFunction(() => window.__FAKE.opened.length > 0, null, {timeout: 20000});
+    await t.idle();
+    f = await t.fake(); a = await t.activity();
+    ok(calls(f, 'vast_destroy').length === 0 && has(a, /^Trying again to reach instance #9001/) && has(a, /^Done\./), 'Keep trying: tried again, reached it, and the chat opened');
+    await t.ctx.close();
+    // Keep it: nothing destroyed, the launch stops.
+    t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}});
+    await asked(t);
+    await t.page.click('#askfail-keep');
+    await t.idle();
+    f = await t.fake(); a = await t.activity();
+    ok(calls(f, 'vast_destroy').length === 0 && (await t.conn()).id === 9001 && has(a, /^Instance #9001 stays on your account and keeps billing/) && !has(a, /^Done\./), 'Keep it: kept, said it bills, the launch stops');
+    await t.ctx.close();
+    // Nobody answers: destroyed after the time set.
+    t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}}, {"vd.askfail": {on: true, after: 5}});
+    await asked(t);
+    await t.page.waitForFunction(() => document.getElementById('askfail').hidden, null, {timeout: 20000});
+    await t.idle();
+    f = await t.fake(); a = await t.activity();
+    ok(calls(f, 'vast_destroy').length === 1 && has(a, /destroyed \(no answer in 5 minutes\)/), 'no answer in 5 minutes: destroyed');
+    await t.ctx.close();
+    // Turned off: the failure is told as before, nothing asked, nothing destroyed.
+    t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}}, {"vd.askfail": {on: false, after: 15}});
+    await t.idle(30000);
+    f = await t.fake(); a = await t.activity();
+    ok(calls(f, 'vast_destroy').length === 0 && await t.page.locator('#askfail').isHidden() && has(a, /SSH did not come up after 30 tries/) &&
+       await t.page.locator('#askfail-row').isHidden() && !(await t.page.isChecked('#opt-askfail')), 'turned off: not asked, the error as before, its setting hidden');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

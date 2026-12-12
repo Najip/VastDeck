@@ -280,6 +280,11 @@
             <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
           </div>
           <label class="chk"><input type="checkbox" id="opt-autochat" checked /> Open the chat in my browser when it is ready</label>
+          <label class="chk"><input type="checkbox" id="opt-askfail" checked /> When a new rental cannot be reached, ask me whether to keep or destroy it</label>
+          <div class="alarm-row" id="askfail-row">
+            <label for="sel-askfail">If I do not answer</label>
+            <select id="sel-askfail"></select>
+          </div>
           <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance starts running</label>
           <div class="alarm-row" id="alarm-row">
             <select id="sel-alarm" aria-label="Alarm sound"></select>
@@ -549,6 +554,19 @@
   </div>
 </div>
 <!-- Shown before a model is downloaded on an instance that has other models, or no room -->
+<!-- A new rental that could not be reached (first launch only): keep it or destroy it -->
+<div class="modal" id="askfail" hidden>
+  <div class="box">
+    <h2 id="askfail-title">The new instance cannot be reached</h2>
+    <p id="askfail-txt"></p>
+    <p class="hint" id="askfail-auto"></p>
+    <div class="btns">
+      <button class="btn sm" id="askfail-retry">Keep trying</button>
+      <button class="btn sm" id="askfail-keep">Keep it, stop trying</button>
+      <button class="btn sm danger" id="askfail-destroy">Destroy it</button>
+    </div>
+  </div>
+</div>
 <div class="modal" id="tpl" hidden>
   <div class="box">
     <div class="tplhead"><h2>Select template</h2><button class="btn sm" id="tpl-close">Close</button></div>

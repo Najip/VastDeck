@@ -2559,9 +2559,69 @@ async function rentAndLaunch(offer){
   act("Instance #" + id + " created. Waiting for it to start (this usually takes a few minutes)…", "good");
   if(prev) act("Instance #" + prev.id + (prev.bills ? " keeps running and billing" : " stays on your account") + ". It is listed under Also on your Vast account, with Use to switch back to it.", "dim");
   if(kind === "reserved") await reserveInstance(id, offer);
-  await waitRunning({});
-  await attachKey();
-  await launchChain(p);
+  if(!(await firstStart(id))) return;
+  await launchChain(p, {sshDone: true});
+}
+// The first start of a new rental: it runs, and SSH reaches it. When that fails
+// (and Cancel was not pressed), and "ask me" is on (card 5), VastDeck rings and asks:
+// keep trying, keep the instance and stop, or destroy it. Nobody answering: what the
+// setting says (destroy it after some minutes, or wait). Only here: a resumed or
+// restarted instance worked before, and its failures are reported as they were.
+// False when it stops here (kept or destroyed).
+const ASKFAIL_AFTER = [0, 5, 15, 30];
+const askFail = Object.assign({on: true, after: 15}, store.get("vd.askfail", {}));
+async function firstStart(id){
+  for(;;){
+    try{
+      await waitRunning({});
+      await attachKey();
+      await waitSsh();
+      return true;
+    }catch(e){
+      if(e === CANCEL || !askFail.on || conn.id !== id) throw e;
+      const a = await askFailed(id, msg(e));
+      if(a === "retry"){ act("Trying again to reach instance #" + id + "…", "step"); continue; }
+      if(a === "keep"){
+        act("Instance #" + id + " stays on your account and keeps billing. Provision & launch tries it again; Destroy instance stops its billing.", "dim");
+        return false;
+      }
+      await destroyInstance();
+      act("Instance #" + id + " could not be reached, so it was destroyed" + (a === "auto" ? " (no answer in " + askFail.after + " minutes)" : "") +
+          ". Its billing has stopped. Find offers again for another machine.", "good");
+      return false;
+    }
+  }
+}
+// The question itself: resolves "retry", "keep", "destroy", or "auto" (destroyed when
+// nobody answered in time).
+function askFailed(id, why){
+  return new Promise(res => {
+    const box = $("askfail"), after = askFail.after * 60000, t0 = Date.now();
+    $("askfail-txt").textContent = "VastDeck rented instance #" + id + " but could not reach it: " + why + " It bills while it is on your account.";
+    let tick = null;
+    const done = a => { clearInterval(tick); box.hidden = true; stopAlarm(); res(a); };
+    const show = () => {
+      if(!after){ $("askfail-auto").textContent = "VastDeck waits for your answer; it bills meanwhile."; return; }
+      const left = Math.max(0, after - (Date.now() - t0));
+      $("askfail-auto").textContent = "Without an answer, VastDeck destroys it in " + clock(left) + ".";
+      if(left <= 0) done("auto");
+    };
+    $("askfail-retry").onclick = () => done("retry");
+    $("askfail-keep").onclick = () => done("keep");
+    $("askfail-destroy").onclick = () => done("destroy");
+    box.hidden = false; show(); tick = setInterval(show, 1000);
+    act("Instance #" + id + " cannot be reached. VastDeck asks whether to keep or destroy it.", "err");
+    if($("opt-alarm").checked) ringAlarm("Instance #" + id + " cannot be reached: keep or destroy it?");
+  });
+}
+function wireAskFail(){
+  const sel = $("sel-askfail"); sel.innerHTML = "";
+  ASKFAIL_AFTER.forEach(n => { const o = el("option", null, n ? "Destroy it after " + n + " minutes" : "Wait for my answer"); o.value = String(n); sel.appendChild(o); });
+  const sync = () => { $("opt-askfail").checked = askFail.on; $("sel-askfail").value = String(askFail.after); $("askfail-row").hidden = !askFail.on; };
+  const save = () => { askFail.on = $("opt-askfail").checked; askFail.after = ASKFAIL_AFTER.includes(Number($("sel-askfail").value)) ? Number($("sel-askfail").value) : 15;
+    store.set("vd.askfail", askFail); sync(); };
+  $("opt-askfail").onchange = save; $("sel-askfail").onchange = save;
+  sync();
 }
 // Prepays the reserved term to a new instance: the amount confirmed on the Rent
 // button, sent once. When it does not go through, the instance stays on demand.
@@ -2948,8 +3008,8 @@ async function waitChat(){
   return false;
 }
 async function openChat(){ await inv("open_url", {url: chatUrl()}); }
-async function launchChain(p){
-  await waitSsh();
+async function launchChain(p, o){
+  if(!(o && o.sshDone)) await waitSsh();
   await prepare(p);
   await openTunnel();
   const end = " When you finish, click Destroy instance here, or it keeps billing.";
@@ -3489,7 +3549,7 @@ function wire(){
   confirmClick($("btn-api-forget"), "Click again to remove", () => guarded("Remove key", async () => { await inv("settings_set_key", {key: ""}); account = []; renderAccount(); await refreshApi(); }));
 
   $("btn-offers").onclick = () => guarded("Offer search", findOffers);
-  wireTpl();
+  wireTpl(); wireAskFail();
   wireSshLine("in-line", "txt-line");
 
   ["p-ollama","p-chat","p-local"].forEach(id => $(id).addEventListener("change", () => { readPorts(); renderConn(); }));

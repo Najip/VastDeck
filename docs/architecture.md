@@ -181,6 +181,12 @@ type from Vast with `useGpus`) and count; a size goes through `useFile`, which c
 it with Hugging Face first. Greyed-out model chips stay pressable (`aria-disabled`,
 `seg`'s `onOff`) and open the same list.
 
+**First start of a new rental** (`app.js`, `firstStart`, `askFailed`): `rentAndLaunch`
+runs `waitRunning`, `attachKey` and `waitSsh` in a loop; a failure other than Cancel,
+with `vd.askfail.on`, shows the `#askfail` dialog (and the alarm) and resolves retry,
+keep, destroy, or auto (destroyed after `vd.askfail.after` minutes, 0: wait). Then
+`launchChain(p, {sshDone: true})` goes on without testing SSH again.
+
 **Templates** (`vast.rs`, `vast_templates`; `util.rs`, `template_card`,
 `template_filters`; `app.js`, the `tpl` section): `GET /api/v0/template/` with
 `select_cols ["*"]` and `select_filters` (`recommended`, `creator_id` from
