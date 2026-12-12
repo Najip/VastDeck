@@ -16,9 +16,9 @@ const CAT = {
   specCheck: {recommendLiteBelow: {cores: 6, ramGB: 16},
               byOs: {"macos-aarch64": {cores: 4, ramGB: 8}, "macos-x86_64": {cores: 4, ramGB: 8}}},
   models:[
-    {key:"q38",name:"Qwen3.8-27B",defaultCtx:65536,ollama:"huihui_ai/qwen3.8-abliterated",ollamaBig:"huihui_ai/qwen3.8-abliterated:27b-q8_0",
+    {key:"q38",name:"Qwen3.8-27B",defaultCtx:65536,maxCtx:262144,ollama:"huihui_ai/qwen3.8-abliterated",ollamaBig:"huihui_ai/qwen3.8-abliterated:27b-q8_0",
      vllm:"huihui-ai/Huihui-Qwen3.8-27B-abliterated",sizeGB:{fp4:17.7,fp8:30,bf16:54}},
-    {key:"q4",name:"Qwen4-35B-A3B",defaultCtx:131072,ollama:"orcarouter/qwen4-35b-a3b-abliterated",
+    {key:"q4",name:"Qwen4-35B-A3B",defaultCtx:131072,maxCtx:1048576,ollama:"orcarouter/qwen4-35b-a3b-abliterated",
      vllm:"OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",sizeGB:{fp4:33,fp8:40,bf16:70}}
   ],
   gpus:[
@@ -396,13 +396,13 @@ function computePlan(){
   const autoCtx = fit > 0 ? Math.min(fit, most) : usual;
   // Max context (the option's value is -1): everything this GPU's memory holds beside
   // the model, whatever the tuning's and the catalog's usual limits say; only the
-  // model's own limit stops it, when that is known (a search result from Hugging Face),
-  // else the largest step (256K). maxKnown tells whether that limit is known.
+  // model's own limit stops it, when that is known (the catalog, Hugging Face or
+  // Ollama), else 256K. maxKnown tells whether that limit is known.
   // The model's own limit: what Hugging Face told for a model found by search, else
   // what Ollama said about this build the last time an instance was prepared with it.
   const ownCtx = m.maxCtx > 0 ? m.maxCtx : (modelCtx[b.id] || 0);
   const maxKnown = ownCtx > 0;
-  const maxCtx = fit > 0 ? Math.min(fit, maxKnown ? ownCtx : CTX_STEPS[0]) : usual;
+  const maxCtx = fit > 0 ? Math.min(fit, maxKnown ? ownCtx : 262144) : usual;
   // A context chosen by hand that this GPU cannot hold beside the model (or that is
   // past the model's own limit) is not used: the most that fits is, and the dropdown
   // greys such choices out. When the GPU's memory is not known, nothing is ruled out.
@@ -457,18 +457,20 @@ function render(){
   $("o-count").value = String(plan.n);
   renderRanges();
   $("o-ctx").value = String(opt.ctx || 0);
-  $("o-ctx").options[0].textContent = "Auto (" + (plan.autoCtx / 1024) + "K)";
-  $("o-ctx").options[1].textContent = "Max (" + (plan.maxCtx / 1024) + "K)";
+  $("o-ctx").options[0].textContent = "Auto (" + kOf(plan.autoCtx) + ")";
+  $("o-ctx").options[1].textContent = "Max (" + kOf(plan.maxCtx) + ")";
   // Sizes that do not fit this GPU beside the model are greyed out. One chosen before
   // (for another GPU) stays shown, with what is used in its place.
   [...$("o-ctx").options].slice(2).forEach(o => {
     const v = Number(o.value), over = plan.ctxTop > 0 && v > plan.ctxTop;
     o.disabled = over;
-    o.textContent = (v / 1024) + "K" + (!over ? "" : v === opt.ctx ? " (does not fit: " + (plan.ctx / 1024) + "K is used)" : " (does not fit)");
+    // Past the model's own limit when the memory would hold it; else the memory is the reason.
+    const why = plan.ownCtx > 0 && v > plan.ownCtx && plan.fit >= v ? "more than the model takes" : "does not fit";
+    o.textContent = kOf(v) + (!over ? "" : v === opt.ctx ? " (" + why + ": " + kOf(plan.ctx) + " is used)" : " (" + why + ")");
   });
   $("o-ctx").title = "Auto: the largest context that fits " + plan.n + "× " + plan.g.name + " beside the model, up to the usual limit for this GPU (" + kOf(plan.g.opt.maxCtx) +
     ") and for the model (" + kOf(plan.m.custom && plan.m.maxCtx > 0 ? plan.m.maxCtx : (plan.m.defaultCtx || 32768)) + "). Max: all that fits the GPU's memory, " +
-    (plan.maxKnown ? "up to the model's own limit (" + kOf(plan.ownCtx) + (plan.m.maxCtx > 0 ? ", from Hugging Face" : ", as Ollama reported it") + ")." :
+    (plan.maxKnown ? "up to the model's own limit (" + kOf(plan.ownCtx) + (plan.m.maxCtx > 0 ? (plan.m.custom ? ", from Hugging Face" : ", from the model's page") : ", as Ollama reported it") + ")." :
       "up to 256K; this model's own limit is not known yet (VastDeck learns it from Ollama when an instance is prepared with it), so it may answer worse far beyond what it was made for.") +
     " A bigger context uses more memory and makes long chats slower.";
   const twoBuilds = !m.custom && !!m.ollamaBig;
@@ -512,7 +514,7 @@ function render(){
 // The folded Options in one line: what is set, defaults included where they matter.
 function optSummary(){
   const sel = id => { const o = $(id).selectedOptions[0]; return o ? o.textContent : ""; };
-  const t = [plan.n + " GPU" + (plan.n > 1 ? "s" : ""), "context " + (plan.ctx / 1024) + "K", plan.disk + " GB disk",
+  const t = [plan.n + " GPU" + (plan.n > 1 ? "s" : ""), "context " + kOf(plan.ctx), plan.disk + " GB disk",
     opt.rent === "bid" ? "interruptible" + (opt.bid ? " +" + opt.bid + "%" : "") : opt.rent === "reserved" ? "reserved " + monthsText(opt.term) : "on demand",
     sel("o-sort").toLowerCase() + " first"];
   if(opt.region !== "any" && REGIONS[opt.region]) t.push(REGIONS[opt.region].name);
@@ -840,8 +842,9 @@ const RANK_BY = [
 // guessed from the model's size.
 const QBITS = {Q2: 2.9, Q3: 3.9, Q4: 4.8, Q5: 5.7, Q6: 6.6, Q8: 8.5, F16: 16, BF16: 16};
 const KVF = {q4_0: 0.28, q8_0: 0.53, f16: 1};
-const CTX_STEPS = [262144, 131072, 65536, 32768, 16384, 8192, 4096];
-const kOf = c => Math.round(c / 1024) + "K";
+const CTX_STEPS = [1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192, 4096];
+// A context size in words: 32K, 256K, 1M.
+const kOf = c => c >= 1048576 && c % 1048576 === 0 ? (c / 1048576) + "M" : Math.round(c / 1024) + "K";
 function modelShape(p){
   const name = (p.m.name || "") + " " + (p.id || "");
   const bits = QBITS[((/^(Q\d|BF16|F16)/i.exec(p.build || "") || ["Q4"])[0]).toUpperCase()] || 4.8, fromSize = p.need * 8 / bits;
@@ -3052,7 +3055,7 @@ function wireQuit(){
 function wireOptions(){
   const fillSel = (id, items) => { const s = $(id); s.innerHTML = ""; items.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); }); };
   fillSel("o-count", [1, 2, 4, 8].map(n => [String(n), String(n)]));
-  fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256].map(k => [String(k * 1024), k + "K"])));
+  fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256, 512, 1024].map(k => [String(k * 1024), kOf(k * 1024)])));
   fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
   fillSel("o-sort", [["price", "Cheapest"], ["down", "Fastest download"], ["up", "Fastest upload"], ["reliability", "Most reliable"],

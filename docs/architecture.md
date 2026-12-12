@@ -166,7 +166,8 @@ estimate) decides. `render` greys out model chips whose smallest build gives no
 context on the chosen GPU and count; the search greys out hits whose name says more
 weights than the memory holds at 0.35 GB per billion, and files with no room; and the
 context dropdown greys out sizes above `plan.ctxTop`. The model's own limit
-(`plan.ownCtx`) is the catalog's or Hugging Face's `maxCtx`, else what `ollama show`
+(`plan.ownCtx`) is the catalog's `maxCtx` (taken from the built-in models' Ollama
+pages) or Hugging Face's, else what `ollama show`
 printed in the prepare script (`VASTDECK_CTX`, kept in `vd.modelctx`).
 
 Closing the window while VastDeck's instances bill (the followed one and the others it

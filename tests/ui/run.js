@@ -583,7 +583,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     let rk = await ranked();
     ok(rk.slice(0, 5).join() === 'H100 SXM,RTX A6000,A100 PCIE,RTX 5090,RTX 4090' && (await seps()).join('|') === 'Would overflow at 128K context|Nobody offers these right now',
        'best for my model: cards that fit the model and its context first, fastest first: ' + rk.slice(0, 5).join(', ') + ' / ' + (await seps()).join(' | '));
-    ok(/^≈\d+ tok\/s$/.test(await rowOf('H100 SXM').locator('.rk-nums .on').innerText()) && /fits up to 256K/.test(await rowOf('H100 SXM').locator('.rk-nums').innerText()), 'with an estimated speed and the longest context that fits');
+    ok(/^≈\d+ tok\/s$/.test(await rowOf('H100 SXM').locator('.rk-nums .on').innerText()) && /fits up to (512K|1M)/.test(await rowOf('H100 SXM').locator('.rk-nums').innerText()), 'with an estimated speed and the longest context that fits: ' + await rowOf('H100 SXM').locator('.rk-nums').innerText());
     ok(/fits only 64K/.test(await rowOf('A100 PCIE').locator('.rk-nums .small').innerText()) && /too small for the model/.test(await rowOf('RTX 4090').locator('.rk-nums').innerText()), 'and what overflows says how far it gets');
     ok(/^Qwen4-35B-A3B \(Q4, 33 GB\), 128K context, 1 card: estimated speed/.test(await t.text('txt-grank')), 'the hint names the model and context: ' + (await t.text('txt-grank')).slice(0, 80));
     await t.page.selectOption('#o-ctx', '32768');
@@ -2478,8 +2478,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await t.page.evaluate(() => psFill('{tools}', 8192)) === 'No tool packs are installed on this machine yet. Say so if a task needs one; they are installed from VastDeck (Presets > Terminal for the chat > Tools).', 'no packs: the prompt says so');
     // Max context: all that the GPU's memory holds; Auto keeps to the usual limits.
     const ctxOpts = () => t.page.locator('#o-ctx option').allInnerTexts();
-    const p0 = await t.page.evaluate(() => ({auto: plan.autoCtx, max: plan.maxCtx, known: plan.maxKnown, gpu: plan.g.name, cap: plan.g.opt.maxCtx}));
-    ok((await ctxOpts())[0] === 'Auto (' + p0.auto / 1024 + 'K)' && (await ctxOpts())[1] === 'Max (' + p0.max / 1024 + 'K)' && p0.max >= p0.auto, 'the two first choices: ' + (await ctxOpts()).slice(0, 2).join(', ') + ' on ' + p0.gpu);
+    const p0 = await t.page.evaluate(() => ({auto: plan.autoCtx, max: plan.maxCtx, known: plan.maxKnown, gpu: plan.g.name, cap: plan.g.opt.maxCtx, a: kOf(plan.autoCtx), m: kOf(plan.maxCtx)}));
+    ok((await ctxOpts())[0] === 'Auto (' + p0.a + ')' && (await ctxOpts())[1] === 'Max (' + p0.m + ')' && p0.max >= p0.auto, 'the two first choices: ' + (await ctxOpts()).slice(0, 2).join(', ') + ' on ' + p0.gpu);
     await t.page.selectOption('#o-ctx', '-1');
     ok(await t.page.evaluate(() => plan.ctx === plan.maxCtx && opt.ctx === -1), 'choosing Max uses it');
     const per = await t.page.evaluate(() => CAT.gpus.map(g => { pick.gpu = g.key; const p = computePlan(); return [g.name, p.autoCtx / 1024, p.maxCtx / 1024, p.ctx / 1024]; }));
@@ -2488,14 +2488,21 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // Sizes the GPU cannot hold are greyed out; one chosen for a bigger GPU is not used.
     const greyed = () => t.page.evaluate(() => [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled).map(o => o.textContent));
     await t.page.evaluate(() => { pick.model = 'q38'; pick.gpu = 'b200'; opt.ctx = 262144; render(); });
-    ok((await greyed()).length === 0 && await t.page.evaluate(() => plan.ctx) === 262144, 'a big GPU: every size can be chosen');
+    ok(JSON.stringify(await greyed()) === JSON.stringify(['512K (more than the model takes)', '1M (more than the model takes)']) && await t.page.evaluate(() => plan.ctx) === 262144,
+       'a big GPU: every size up to the model\'s own 256K can be chosen; past it, the model is the reason: ' + (await greyed()).join(', '));
     await t.page.evaluate(() => { pick.gpu = '5090'; render(); });
     const small = await t.page.evaluate(() => ({top: plan.ctxTop, ctx: plan.ctx, chosen: opt.ctx, shown: document.getElementById('o-ctx').value}));
     ok(small.top > 0 && small.top < 262144 && small.ctx === small.top && small.chosen === 262144 && small.shown === '262144' &&
-       JSON.stringify(await greyed()) === JSON.stringify([8, 16, 32, 64, 128, 256].filter(k => k * 1024 > small.top).map(k => k + 'K (does not fit' + (k === 256 ? ': ' + small.top / 1024 + 'K is used)' : ')'))),
+       JSON.stringify(await greyed()) === JSON.stringify([8, 16, 32, 64, 128, 256, 512, 1024].filter(k => k * 1024 > small.top).map(k => (k === 1024 ? '1M' : k + 'K') + ' (does not fit' + (k === 256 ? ': ' + small.top / 1024 + 'K is used)' : ')'))),
        'a smaller GPU: the sizes that do not fit are greyed out, and the one chosen before is replaced by what fits: ' + (await greyed()).join(', '));
     await t.page.evaluate(() => { pick.gpu = 'b200'; render(); });
-    ok((await greyed()).length === 0 && await t.page.evaluate(() => plan.ctx) === 262144, 'back on the big GPU the choice counts again');
+    ok((await greyed()).length === 2 && await t.page.evaluate(() => plan.ctx) === 262144, 'back on the big GPU the choice counts again');
+    // The built-in models carry their own limit from their pages: 256K and 1M.
+    ok(JSON.stringify(await t.page.evaluate(() => CAT.models.map(m => [m.key, m.maxCtx]))) === '[["q38",262144],["q4",1048576]]' &&
+       JSON.stringify(JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../catalog.json'), 'utf8')).models.map(m => [m.key, m.maxCtx])) === '[["q38",262144],["q4",1048576]]', 'the built-in models\' own limits are in the catalog: 256K and 1M');
+    await t.page.evaluate(() => { pick.model = 'q4'; pick.gpu = 'b200'; opt.ctx = -1; render(); });
+    ok(await t.page.evaluate(() => plan.ctx === 1048576 && plan.maxKnown) && (await ctxOpts())[1] === 'Max (1M)' && (await greyed()).length === 0 &&
+       /up to the model's own limit \(1M, from the model's page\)\./.test(await t.page.getAttribute('#o-ctx', 'title')), 'a 1M model on a big GPU: Max is 1M');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }
@@ -2595,13 +2602,15 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const inst = {id: 41, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX PRO 6000", dph: 1.41, start: 1765000000, gpu_util: 50, addrs};
     const conn = {id: 41, host: "ssh4.vast.ai", port: 12345, sshOk: "ssh4.vast.ai:12345", status: "running", intended: "running", ollamaPort: 11434, chatPort: 8080};
     t = await open(browser, {instances: [inst]}, {'vd.conn': conn});
+    // A model added by its Ollama name: nothing tells its limit yet.
+    await t.page.evaluate(() => { custom.models = [{key: "o:mystery:12b", name: "mystery:12b", custom: true, ollama: "mystery:12b", vllm: null, sizeGB: {fp4: 8}, quant: "", defaultCtx: 32768, maxCtx: 0}]; pick.model = "o:mystery:12b"; savePick(); render(); });
     const p0 = await t.page.evaluate(() => ({id: plan.id, max: plan.maxCtx, known: plan.maxKnown, script: prepScript(plan)}));
     ok(!p0.known && p0.max === 262144 && p0.script.includes('echo "VASTDECK_CTX=$MODEL $(ollama show "$MODEL" 2>/dev/null | awk \'/context length/{print $NF; exit}\')"'), 'not known yet: Max goes to 256K, and Prepare asks Ollama for it');
     await t.page.evaluate(id => noteModelCtx(id + ' 40960'), p0.id);
     const p1 = await t.page.evaluate(() => ({max: plan.maxCtx, known: plan.maxKnown, own: plan.ownCtx, opt1: document.querySelector('#o-ctx').options[1].textContent, title: document.getElementById('o-ctx').title,
       off: [...document.querySelectorAll('#o-ctx option')].filter(o => o.disabled).map(o => o.textContent), kept: JSON.parse(localStorage.getItem('vd.modelctx'))}));
     ok(p1.known && p1.max === 40960 && p1.opt1 === 'Max (40K)' && /up to the model's own limit \(40K, as Ollama reported it\)\./.test(p1.title) && p1.kept[p0.id] === 40960 &&
-       JSON.stringify(p1.off) === JSON.stringify(['64K (does not fit)', '128K (does not fit)', '256K (does not fit)']), 'once Ollama said 40,960: Max is 40K, and bigger sizes are greyed out: ' + p1.opt1 + '; ' + p1.off.join(', '));
+       JSON.stringify(p1.off) === JSON.stringify(['64K', '128K', '256K', '512K'].map(k => k + ' (more than the model takes)').concat(['1M (does not fit)'])), 'once Ollama said 40,960: Max is 40K, and bigger sizes are greyed out: ' + p1.opt1 + '; ' + p1.off.join(', '));
     await t.page.evaluate(() => noteModelCtx('junk'));
     ok(await t.page.evaluate(() => plan.ownCtx) === 40960, 'an odd answer changes nothing');
 

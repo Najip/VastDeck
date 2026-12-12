@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "catalogVersion": "2026.12.12",
+  "catalogVersion": "2026.12.13",
   "updatedUtc": "2026-12-12",
   "source": "https://raw.githubusercontent.com/Najip/VastDeck/main/catalog.json",
   "note": "Living catalog. VastDeck orchestrates only; it ships no inference engine. Model names and sizes were checked against the Ollama library, and GPU names against Vast's own list, on updatedUtc. The app's built-in copy is in src/app.js; keep the two in step.",
@@ -22,6 +22,7 @@
       "released": "2026-08",
       "license": "Apache-2.0 (base)",
       "defaultCtx": 65536,
+      "maxCtx": 262144,
       "ollama": "huihui_ai/qwen3.8-abliterated",
       "ollamaBig": "huihui_ai/qwen3.8-abliterated:27b-q8_0",
       "vllm": "huihui-ai/Huihui-Qwen3.8-27B-abliterated",
@@ -35,6 +36,7 @@
       "released": "2026-12-04",
       "license": "Apache-2.0 (base)",
       "defaultCtx": 131072,
+      "maxCtx": 1048576,
       "ollama": "orcarouter/qwen4-35b-a3b-abliterated",
       "vllm": "OBLITERATUS/Qwen4-35B-A3B-OBLITERATED",
       "sizeGB": { "q4": 33, "q8": 40, "bf16": 70 },

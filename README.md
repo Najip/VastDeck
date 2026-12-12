@@ -106,13 +106,18 @@ gets a bigger context and a smaller one gets less. A model found by search stays
 32K when Hugging Face does not tell its limit; pick a larger value by hand if you know
 the model takes it. **Max** takes all the context the GPU's memory holds beside the
 model, past those usual limits, up to the model's own limit. That limit comes from the
-model's information: Hugging Face tells it for a model found by search, and Ollama
-tells it the first time an instance is prepared with the model (VastDeck remembers it).
-Until it is known, Max goes up to 256K. The dropdown shows both numbers for the GPU you chose (for example
+model's information: the two built-in models carry it from their Ollama pages (256K
+for Qwen3.8-27B, 1M for Qwen4-35B-A3B), Hugging Face tells it for a model found by
+search, and Ollama tells it the first time an instance is prepared with any other
+model (VastDeck remembers it). Until it is known, Max goes up to 256K. What fits is an
+estimate, and it is roughest for very large contexts: after Prepare, Activity says
+whether the model with its context sits fully on the GPU. Qwen4's page gives 1M as
+inherited from the base model and measured only at short lengths, so expect to test it. The dropdown shows both numbers for the GPU you chose (for example
 *Auto (128K)* and *Max (256K)*), and hovering over it says how each was worked out. Sizes
 the chosen GPU cannot hold beside the model are greyed out; one you chose for a bigger
-GPU stays shown as *does not fit*, and the most that fits is used instead. 256K is the
-largest size VastDeck offers, whatever the GPU.
+GPU stays shown as *does not fit*, and the most that fits is used instead. Sizes past
+the model's own limit are greyed out as *more than the model takes*. The sizes go up
+to 1M.
 
 **The GPU guards the models too.** With a GPU chosen, a model whose smallest build that
 GPU cannot hold (times the number of cards) is greyed out in the model list, with the
