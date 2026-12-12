@@ -1098,6 +1098,42 @@ pub fn driver_number(v: &str) -> Option<u64> {
 /// ("amd64" or "arm64"), minDriver ("570" or "570.86.05"), minUbuntu ("22.04"),
 /// minPorts and those in MORE_FILTERS.
 /// Everything is checked here, so nothing typed into a field reaches Vast unchecked.
+/// How VastDeck asks Vast for SSH: direct, with Vast's relay as the fallback, in the
+/// exact words Vast's own CLI sends ("ssh_direc", without the t, is Vast's spelling;
+/// "ssh_direct" is not one of its values, and an instance rented with it can come up
+/// with SSH refused on both the direct port and the relay).
+pub const SSH_RUNTYPE: &str = "ssh_direc ssh_proxy";
+
+/// The body of Vast's "rent this offer" request (PUT /asks/{id}/). From a Vast
+/// template: its image, ports and way of starting (Jupyter, its Instance Portal)
+/// come from the template, so no runtype and no image are sent (as Vast's CLI does);
+/// VastDeck's settings are added to its environment, and the onstart (the
+/// template's own, after VastDeck's lines) is given in full by the page.
+#[allow(clippy::too_many_arguments)]
+pub fn create_body(image: &str, disk: u32, label: &str, env: &Value, onstart: &str, price: Option<f64>, template: Option<&str>) -> Value {
+    let mut body = json!({
+        "client_id": "me",
+        "image": image,
+        "disk": disk,
+        "runtype": SSH_RUNTYPE,
+        "label": label,
+        "env": env,
+        "onstart": onstart,
+        "target_state": "running"
+    });
+    if let Some(p) = price {
+        body["price"] = json!(p);
+    }
+    if let (Some(t), Some(o)) = (template, body.as_object_mut()) {
+        o.insert("template_hash_id".into(), json!(t));
+        o.remove("runtype");
+        if image.trim().is_empty() {
+            o.remove("image");
+        }
+    }
+    body
+}
+
 /// True for a Vast template's hash: 32 hexadecimal characters.
 pub fn template_hash_ok(h: &str) -> bool {
     h.len() == 32 && h.chars().all(|c| c.is_ascii_hexdigit())
@@ -1721,6 +1757,19 @@ mod tests {
         assert_eq!(files, vec!["Q4_K_M", "Q8_0", "Qwen4-35B-A3B-Uncensored"]);
         // A repository of one unlabelled file keeps it.
         assert_eq!(gguf_choices(&json!([{ "type": "file", "size": 900000000u64, "path": "tiny.gguf" }])).len(), 1);
+    }
+
+    #[test]
+    fn the_rent_request() {
+        let env = json!({"OLLAMA_KEEP_ALIVE": "-1"});
+        let b = create_body("ghcr.io/open-webui/open-webui:ollama", 50, "vastdeck", &env, "touch x", None, None);
+        // SSH as Vast's CLI asks for it: direct, and the relay as a fallback.
+        assert_eq!(b["runtype"], "ssh_direc ssh_proxy");
+        assert_eq!(b["image"], "ghcr.io/open-webui/open-webui:ollama");
+        assert!(b.get("price").is_none() && b.get("template_hash_id").is_none());
+        assert_eq!(create_body("x", 50, "vastdeck", &env, "", Some(0.25), None)["price"], 0.25);
+        let t = create_body("", 50, "vastdeck", &env, "entrypoint.sh", None, Some("1ead0b0e0d216936a5e8781d2f45288c"));
+        assert!(t.get("runtype").is_none() && t.get("image").is_none() && t["template_hash_id"] == "1ead0b0e0d216936a5e8781d2f45288c");
     }
 
     #[test]

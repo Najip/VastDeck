@@ -352,6 +352,7 @@
             <summary>Fix it without renting again</summary>
             <div class="btns" style="margin-top:6px">
               <button class="btn sm" id="btn-fix-log">Read its log</button>
+              <button class="btn sm" id="btn-fix-ssh" title="Vast makes it again on the same machine with a start-up that installs and starts an SSH server when the image has none; what is on its disk is gone">Repair SSH</button>
               <button class="btn sm" id="btn-fix-restart">Restart it</button>
               <button class="btn sm danger" id="btn-fix-fresh">Start it fresh</button>
             </div>
@@ -375,6 +376,12 @@
         <section class="card">
           <div class="cardhead"><h2>Activity</h2><span class="job" id="txt-job"></span><button class="btn sm" id="btn-cancel" hidden>Cancel</button></div>
           <div class="out" id="activity"></div>
+          <!-- While a new rental starts: what Vast's logs say the machine is doing (no SSH needed) -->
+          <details class="more" id="hostlog-w" open hidden>
+            <summary>The machine, as Vast sees it <span class="moren" id="hostlog-when"></span></summary>
+            <p class="hint" id="hostlog-why"></p>
+            <pre class="logbox" id="hostlog"></pre>
+          </details>
           <div class="inrow" style="margin-top:10px">
             <input type="text" id="in-cmd" placeholder="Run a command on the instance, e.g. nvidia-smi" autocomplete="off" spellcheck="false" />
             <button class="btn sm" id="btn-cmd">Run</button>
@@ -576,9 +583,12 @@
   <div class="box">
     <h2 id="askfail-title">The new instance cannot be reached</h2>
     <p id="askfail-txt"></p>
+    <p class="hint" id="askfail-why"></p>
+    <pre class="logbox" id="askfail-log" hidden></pre>
     <p class="hint" id="askfail-auto"></p>
     <div class="btns">
       <button class="btn sm" id="askfail-retry">Keep trying</button>
+      <button class="btn sm" id="askfail-repair" title="Vast makes it again on the same machine with a start-up that installs and starts an SSH server">Repair SSH and try again</button>
       <button class="btn sm" id="askfail-keep">Keep it, stop trying</button>
       <button class="btn sm danger" id="askfail-destroy">Destroy it</button>
     </div>

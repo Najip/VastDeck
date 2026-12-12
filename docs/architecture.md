@@ -181,6 +181,17 @@ type from Vast with `useGpus`) and count; a size goes through `useFile`, which c
 it with Hugging Face first. Greyed-out model chips stay pressable (`aria-disabled`,
 `seg`'s `onOff`) and open the same list.
 
+**SSH** (`util.rs` `SSH_RUNTYPE`, `create_body`; `app.js` `sshRepair`, `repairSsh`,
+`hostLogRead`, `hostWhy`; `vast.rs` `vast_update_onstart`): rentals ask for
+`ssh_direc ssh_proxy`, as Vast's CLI does. The onstart starts with `sshRepair()`: install
+OpenSSH when `ssh` or `sshd` is missing (apt-get, apk, dnf, microdnf, yum), add the PC's
+key (`VASTDECK_PUBKEY_B64` from the environment, else the one written into the script),
+host keys, `/run/sshd`, and start `sshd -p 22` with its options on the command line when
+none runs; `/var/log/vastdeck-ssh.log`. Repair SSH sends the same onstart with
+`PUT /instances/update_template/{id}/` (Vast recreates the instance on its machine), then
+waits as a restart does. While a new rental starts, `vast_logs` (daemon, and the
+container once running) is read every 30 s into `#hostlog`; `hostWhy` sums it up.
+
 **Recovery words** (`backup.rs`: `phrase_from`, `new_phrase`, `read_phrase`,
 `backup_words`; `app.js`: `bkPassRow`, `bkNewWords`, `bkWordBoxes`, `bkWordCheck`):
 128 random bits plus the first 4 bits of their SHA-256 make 12 words of the BIP39

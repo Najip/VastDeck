@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok};
+use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok, create_body};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -446,30 +446,7 @@ pub async fn vast_create(
         if !env.is_object() {
             return Err("The settings for the instance are not in the expected form.".into());
         }
-        let mut body = json!({
-            "client_id": "me",
-            "image": image,
-            "disk": disk,
-            "runtype": "ssh_direct",
-            "label": label,
-            "env": env,
-            "onstart": onstart,
-            "target_state": "running"
-        });
-        if let Some(p) = price {
-            body["price"] = json!(p);
-        }
-        // From a Vast template: its image, ports and way of starting (Jupyter, its
-        // Instance Portal) come from the template; VastDeck's settings are added to
-        // its environment, and the onstart (the template's own, after VastDeck's
-        // lines) is given in full by the page.
-        if let (Some(t), Some(o)) = (&template, body.as_object_mut()) {
-            o.insert("template_hash_id".into(), json!(t));
-            o.remove("runtype");
-            if image.trim().is_empty() {
-                o.remove("image");
-            }
-        }
+        let body = create_body(&image, disk, &label, &env, &onstart, price, template.as_deref());
         let how = price.map(|p| format!(", bid ${p:.3}/hr")).unwrap_or_default();
         log(&app, false, format!("renting offer {offer_id} ({disk} GB disk, image {image}{how})"));
         let v = call(&app, "PUT", &format!("/asks/{offer_id}/"), &[], Some(body), false)?;
@@ -565,6 +542,25 @@ pub async fn vast_logs(app: AppHandle, id: u64, tail: u32, daemon: bool) -> Resu
             }
         }
         Err("The log was not ready after 10 seconds. Try again in a moment.".into())
+    })
+    .await
+}
+
+/// Gives an instance a new onstart script and has Vast recreate it with it, on
+/// the same machine and without SSH (Vast's "update instance"). VastDeck uses it to
+/// repair SSH on an instance whose image came without it (see the page's sshRepair).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_update_onstart(app: AppHandle, id: u64, onstart: String) -> Result<(), String> {
+    blocking(move || {
+        if onstart.trim().is_empty() || onstart.len() > 16_000 {
+            return Err("The start-up script is empty or too long.".into());
+        }
+        let v = call(&app, "PUT", &format!("/instances/update_template/{id}/"), &[], Some(json!({ "id": id, "onstart": onstart })), false)?;
+        if v["success"] == json!(false) {
+            return Err(format!("Vast.ai did not take the new start-up script: {}", v["msg"].as_str().unwrap_or("no reason given")));
+        }
+        log(&app, false, format!("instance {id}: new onstart, recreated by Vast"));
+        Ok(())
     })
     .await
 }

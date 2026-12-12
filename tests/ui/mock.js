@@ -554,6 +554,7 @@
       st.instances.push({id, label: a.label, status: "", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.61, start: Date.now()/1000, addrs: []});
       return id;
     },
+    vast_update_onstart: a => { st.onstarts = (st.onstarts || []).concat([a]); if(st.repairError) throw st.repairError; return null; },
     vast_set_state: a => { const i = st.instances.find(x => x.id === a.id); if(i){ i.intended = a.state; if(a.state === "stopped") i.status = "exited";
       // statuses reported after a start request (background polls before it must not use them up)
       if(a.state === "running" && st.startSeq && st.startSeq[a.id]){ st.statusSeq[a.id] = st.startSeq[a.id]; delete st.startSeq[a.id]; } } return null; },
@@ -566,7 +567,9 @@
     vast_deposit: a => (st.deposits || {})[a.id] || null,
     vast_restart: a => { const i = st.instances.find(x => x.id === a.id); if(!i) throw "Vast.ai answered 404: no such instance";
       st.restarts = (st.restarts || []).concat([[a.id, !!a.fresh]]); return null; },
-    vast_logs: a => { if(st.logsError) throw st.logsError; return (st.logText || "Starting Ollama...\nOllama is listening on 127.0.0.1:11434") + "\n(tail " + a.tail + ")"; },
+    vast_logs: a => { st.logReads = (st.logReads || []).concat([a.daemon ? "daemon" : "container"]); if(st.logsError) throw st.logsError;
+      if(a.daemon) return st.daemonText || "Pulling image ghcr.io/open-webui/open-webui:ollama\nStarting container";
+      return (st.logText || "Starting Ollama...\nOllama is listening on 127.0.0.1:11434") + "\n(tail " + a.tail + ")"; },
     vast_add_key: () => "added", vast_attach_key: () => null,
     ssh_forget: () => null,
     ssh_test: a => { const k = a.host + ":" + a.port, f = st.sshFail[k];

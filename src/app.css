@@ -351,3 +351,4 @@ ol.words.in input:focus{outline:none}
 ol.words.in li:focus-within{border-color:var(--accent)}
 ol.words.in li.bad{border-color:var(--bad)}
 ol.words.in li.good{border-color:#2f6f55}
+#askfail .btn.primary-ish{border-color:var(--accent2);color:var(--accent2)}

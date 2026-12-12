@@ -1294,7 +1294,7 @@ async function useGpus(){
 
 // ---------------------------------------------------------------- Deck: instance state
 const CONN0 = {id:null, host:"", port:0, addrs:[], status:"", intended:"", msg:"", dph:null, start:null, gpu:"", label:"", bid:false, discountMax:null,
-               sshOk:"", chatFound:true, liveChat:0, liveApi:0, shared:false, lanIp:"", wantTunnel:false};
+               sshOk:"", chatFound:true, liveChat:0, liveApi:0, shared:false, lanIp:"", wantTunnel:false, tpl:null};
 const conn = Object.assign({}, CONN0, {ollamaPort:11434, chatPort:8080, localChat:8080}, store.get("vd.conn", {}));
 conn.addrs = Array.isArray(conn.addrs) ? conn.addrs.slice() : [];
 let credit = null, hasKey = false, account = [];
@@ -2568,6 +2568,42 @@ async function findOffers(){
   if(notes.length){ n.hidden = false; n.textContent = notes.join(" "); }
   act(offers.length + " offer(s) found. Pick one to rent.", "good");
 }
+// A working SSH server, before anything else: some images (Open WebUI's own among
+// them) carry no SSH programs, and Vast's start-up then keeps failing with "ssh:
+// command not found" while the direct port refuses. VastDeck cannot reach a machine
+// without SSH, so this runs from the onstart, which Vast starts without SSH (and the
+// Repair SSH button gives an instance again, see repairSsh). It:
+// - installs OpenSSH when ssh or sshd is missing, with the image's own package tool
+//   (apt-get, apk, dnf, microdnf or yum); a minute or so;
+// - adds this PC's public key (VASTDECK_PUBKEY_B64, base64 so its space survives; the
+//   key is public), next to the keys Vast puts there itself;
+// - makes the folders and host keys sshd needs, and, when no sshd runs, starts one
+//   on port 22 with its settings on the command line (so an image's own sshd_config
+//   cannot turn them off): keys only, root by key, forwarding on for the tunnel,
+//   keepalives so a quiet tunnel is not dropped. A drop-in file says the same for an
+//   sshd the image starts itself.
+// An image whose SSH works is left as it is, apart from the key. What it did goes to
+// /var/log/vastdeck-ssh.log.
+const SSHD_OPTS = ["PermitRootLogin=prohibit-password", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no", "PubkeyAuthentication=yes",
+                   "AllowTcpForwarding=yes", "ClientAliveInterval=30", "ClientAliveCountMax=4"];
+const pubkeyB64 = () => typeof pubkey === "string" && /^ssh-[a-z0-9-]+ [A-Za-z0-9+\/=]+/.test(pubkey) ? btoa(pubkey.trim()) : "";
+function sshRepair(){
+  const b64 = pubkeyB64();
+  return "{ L=/var/log/vastdeck-ssh.log; K64=\"${VASTDECK_PUBKEY_B64:-" + b64 + "}\"; " +
+    "if ! command -v ssh >/dev/null 2>&1 || ! { command -v sshd >/dev/null 2>&1 || [ -x /usr/sbin/sshd ]; }; then echo \"$(date) installing OpenSSH\" >> $L; " +
+      "if command -v apt-get >/dev/null 2>&1; then (export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-server openssh-client) >> $L 2>&1; " +
+      "elif command -v apk >/dev/null 2>&1; then apk add --no-cache openssh openssh-server >> $L 2>&1; " +
+      "elif command -v dnf >/dev/null 2>&1; then dnf install -y openssh-server openssh-clients >> $L 2>&1; " +
+      "elif command -v microdnf >/dev/null 2>&1; then microdnf install -y openssh-server openssh-clients >> $L 2>&1; " +
+      "elif command -v yum >/dev/null 2>&1; then yum install -y openssh-server openssh-clients >> $L 2>&1; " +
+      "else echo \"$(date) no package tool to install OpenSSH with\" >> $L; fi; fi; " +
+    "mkdir -p /run/sshd /var/run/sshd /root/.ssh /etc/ssh/sshd_config.d && chmod 700 /root/.ssh; " +
+    "if [ -n \"$K64\" ]; then K=$(printf %s \"$K64\" | base64 -d 2>/dev/null); [ -n \"$K\" ] && { grep -qxF \"$K\" /root/.ssh/authorized_keys 2>/dev/null || echo \"$K\" >> /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys; }; fi; " +
+    "printf '" + SSHD_OPTS.map(o => o.replace("=", " ")).join("\\n") + "\\n' > /etc/ssh/sshd_config.d/vastdeck.conf; " +
+    "S=$(command -v sshd || echo /usr/sbin/sshd); " +
+    "if [ -x \"$S\" ] && ! { pgrep -x sshd >/dev/null 2>&1 || ps -e 2>/dev/null | grep -qw sshd; }; then ssh-keygen -A >> $L 2>&1; " +
+      "\"$S\" -p 22 " + SSHD_OPTS.map(o => "-o " + o).join(" ") + " >> $L 2>&1 && echo \"$(date) sshd started\" >> $L; fi; } ; ";
+}
 function onstartScript(t){
   // Runs every time the container starts: make the settings visible to ssh
   // sessions (once), then start Ollama and the chat UI that ship in the image.
@@ -2575,10 +2611,10 @@ function onstartScript(t){
          "touch /root/.no_auto_tmux; " +
          // The idle guard's watcher, when VastDeck put one on this instance, starts with the container.
          "[ -f /root/.vastdeck/idle-guard.sh ] && (nohup setsid bash /root/.vastdeck/idle-guard.sh > /dev/null 2>&1 < /dev/null &); ";
-  if(!t) return head + "cd /app/backend && nohup bash start.sh > /var/log/openwebui.log 2>&1 &";
+  if(!t) return head + sshRepair() + "cd /app/backend && nohup bash start.sh > /var/log/openwebui.log 2>&1 &";
   // A Vast template: an Ollama VastDeck installed (the template had none) starts again
   // with the container, then the template starts its own apps as it always does.
-  return head + "[ -f /root/.vastdeck/ollama-added ] && (OLLAMA_HOST=127.0.0.1:$(cat /root/.vastdeck/ollama-added) nohup setsid ollama serve > /var/log/ollama.log 2>&1 < /dev/null &); " +
+  return head + sshRepair() + "[ -f /root/.vastdeck/ollama-added ] && (OLLAMA_HOST=127.0.0.1:$(cat /root/.vastdeck/ollama-added) nohup setsid ollama serve > /var/log/ollama.log 2>&1 < /dev/null &); " +
          (t.onstart || "").trim();
 }
 async function attachKey(){
@@ -2630,7 +2666,9 @@ async function rentAndLaunch(offer){
   keepInAccount();
   try{ await inv("tunnel_stop"); }catch(e){}
   Object.assign(conn, CONN0, {id, addrs:[], status:"created", intended:"running", dph: kind === "bid" ? Number(offer.bid) : offer.dph_total, gpu: offer.gpu_name || "",
-    label: CAT.label, bid: kind === "bid", ollamaPort:11434, chatPort:8080});
+    label: CAT.label, bid: kind === "bid", ollamaPort:11434, chatPort:8080,
+    // The template it was rented from (its own onstart), for Repair SSH.
+    tpl: tpl ? {name: tpl.name, onstart: tpl.onstart || ""} : null});
   saveConn(); clearOffers(); renderAccount();
   act("Instance #" + id + " created. Waiting for it to start (this usually takes a few minutes)…", "good");
   if(prev) act("Instance #" + prev.id + (prev.bills ? " keeps running and billing" : " stays on your account") + ". It is listed under Also on your Vast account, with Use to switch back to it.", "dim");
@@ -2647,16 +2685,24 @@ async function rentAndLaunch(offer){
 const ASKFAIL_AFTER = [0, 5, 15, 30];
 const askFail = Object.assign({on: true, after: 15}, store.get("vd.askfail", {}));
 async function firstStart(id){
+  hostLogStart(id);
+  try{ return await firstStartLoop(id); }
+  finally{ hostLogStop(); }
+}
+async function firstStartLoop(id){
   for(;;){
     try{
       await waitRunning({});
       await attachKey();
       await waitSsh();
+      $("hostlog-w").hidden = true;
       return true;
     }catch(e){
       if(e === CANCEL || !askFail.on || conn.id !== id) throw e;
+      await hostLogRead(true);
       const a = await askFailed(id, msg(e));
       if(a === "retry"){ act("Trying again to reach instance #" + id + "…", "step"); continue; }
+      if(a === "repair"){ await repairSsh(id); await nap(10000); continue; }
       if(a === "keep"){
         act("Instance #" + id + " stays on your account and keeps billing. Provision & launch tries it again; Destroy instance stops its billing.", "dim");
         return false;
@@ -2674,6 +2720,10 @@ function askFailed(id, why){
   return new Promise(res => {
     const box = $("askfail"), after = askFail.after * 60000, t0 = Date.now();
     $("askfail-txt").textContent = "VastDeck rented instance #" + id + " but could not reach it: " + why + " It bills while it is on your account.";
+    // What the machine's own logs said last (hostLogRead), to choose with.
+    const h = hostLast;
+    $("askfail-why").textContent = h ? "What the machine says: " + h.why : ""; $("askfail-why").hidden = !h;
+    $("askfail-log").hidden = !h; $("askfail-log").textContent = h ? h.tail : "";
     let tick = null;
     const done = a => { clearInterval(tick); box.hidden = true; stopAlarm(); res(a); };
     const show = () => {
@@ -2683,12 +2733,65 @@ function askFailed(id, why){
       if(left <= 0) done("auto");
     };
     $("askfail-retry").onclick = () => done("retry");
+    $("askfail-repair").onclick = () => done("repair");
+    // Suggested when the logs say the image has no SSH.
+    $("askfail-repair").classList.toggle("primary-ish", !!(hostLast && /no SSH programs/.test(hostLast.why)));
     $("askfail-keep").onclick = () => done("keep");
     $("askfail-destroy").onclick = () => done("destroy");
     box.hidden = false; show(); tick = setInterval(show, 1000);
     act("Instance #" + id + " cannot be reached. VastDeck asks whether to keep or destroy it.", "err");
     if($("opt-alarm").checked) ringAlarm("Instance #" + id + " cannot be reached: keep or destroy it?");
   });
+}
+// ---------------------------------------------------------------- the machine, as Vast sees it
+// While a new rental starts, VastDeck reads the machine's logs from Vast every 30
+// seconds, as the console's LOG button shows them and without SSH: Vast's own log
+// for the instance on its machine (pulling the image, starting the container), and
+// once it runs, the instance's own output (its SSH server, the chat app). They are
+// shown under Activity with a line on what they mean (hostWhy), and their last lines
+// go into the keep-or-destroy question.
+const HOSTLOG_MS = 30000;
+let hostLog = null, hostLast = null;
+function hostLogStart(id){
+  hostLogStop(); hostLast = null;
+  $("hostlog-w").hidden = false; $("hostlog").textContent = "Asking Vast for the machine's log…"; note("hostlog-why", ""); $("hostlog-when").textContent = "";
+  hostLog = {id, busy: null, timer: setInterval(() => hostLogRead(), HOSTLOG_MS)};
+  setTimeout(() => hostLogRead(), 8000);
+}
+function hostLogStop(){ if(hostLog) clearInterval(hostLog.timer); hostLog = null; }
+// Reads both logs once (now = wait for a read already going); keeps what it found in hostLast.
+async function hostLogRead(now){
+  const h = hostLog; if(!h || !inApp) return;
+  if(h.busy){ if(now) await h.busy; return; }
+  h.busy = (async () => {
+    const tail = t => String(t || "").split("\n").filter(Boolean).slice(-40).join("\n");
+    const get = daemon => inv("vast_logs", {id: h.id, tail: 80, daemon}).then(tail, e => "(" + msg(e) + ")");
+    const running = conn.status === "running";
+    const [d, c] = await Promise.all([get(true), running ? get(false) : Promise.resolve("")]);
+    if(hostLog !== h) return;
+    const text = "== Vast's log for it on the machine ==\n" + (d || "(nothing yet)") + (running ? "\n\n== The instance's own output ==\n" + (c || "(nothing yet)") : "");
+    const why = hostWhy(d, c, running);
+    hostLast = {why, tail: text.split("\n").slice(-16).join("\n")};
+    $("hostlog").textContent = text; $("hostlog").scrollTop = $("hostlog").scrollHeight;
+    note("hostlog-why", why, /error|failed|refused|full|cannot/i.test(why) ? "warn" : "");
+    $("hostlog-when").textContent = "(read " + new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + ")";
+  })().finally(() => { h.busy = null; });
+  if(now) await h.busy;
+}
+// What the logs say, in a line: the last thing that matters in them.
+function hostWhy(d, c, running){
+  const all = (d || "") + "\n" + (c || ""), lines = all.split("\n").map(l => l.trim()).filter(Boolean);
+  const last = re => { for(let i = lines.length - 1; i >= 0; i--) if(re.test(lines[i])) return lines[i].slice(0, 160); return ""; };
+  const err = last(/\b(error|failed|fatal|panic|denied|refused|no space|out of memory|oom|cannot|unable)\b/i);
+  // Vast's start-up keeps calling ssh in an image that has none: SSH cannot come up.
+  if(/ssh: (command )?not found|sshd: (command )?not found/i.test(all)) return "the machine's image has no SSH programs (\"ssh: command not found\"), so SSH cannot come up there. VastDeck installs them at start on new rentals; for this one, press Repair SSH (it is made again on the same machine) or destroy it.";
+  if(/no space left/i.test(all)) return "the machine's disk is full: " + last(/no space left/i);
+  if(/(address already in use|port is already allocated)/i.test(all)) return "a port it needs is taken on the machine: " + last(/address already in use|port is already allocated/i);
+  if(running && /(sshd|ssh server|server listening on .*port 22|Server listening)/i.test(c || "")) return "its SSH server has started" + (err ? "; the last error it printed: " + err : ".");
+  if(!running && /(pull|download|extract|waiting|verifying)/i.test(d || "")) return "Vast is still getting the image ready: " + last(/pull|download|extract|waiting|verifying/i);
+  if(err) return "it printed an error: " + err;
+  if(running && !(c || "").trim()) return "the instance has printed nothing yet, so it may still be starting.";
+  return lines.length ? "the last thing it printed: " + lines[lines.length - 1].slice(0, 160) : "Vast has no log for it yet.";
 }
 function wireAskFail(){
   const sel = $("sel-askfail"); sel.innerHTML = "";
@@ -2775,6 +2878,18 @@ async function readLog(){
 }
 // Restarts the followed instance (or makes it fresh from its image) on its machine,
 // then reconnects as Provision & launch would.
+// Repair SSH: Vast recreates the instance on the same machine (no SSH needed) with
+// VastDeck's onstart, whose first part makes SSH work (sshRepair). What was on its
+// disk is gone; VastDeck downloads the model again when it runs.
+async function repairSsh(id){
+  id = id || conn.id;
+  if(!id) throw "Follow an instance first.";
+  conn.wantTunnel = false; try{ await inv("tunnel_stop"); }catch(e){}
+  act("Repairing SSH on instance #" + id + ": Vast makes it again on the same machine, with a start-up that installs and starts an SSH server when the image has none…", "step");
+  await inv("vast_update_onstart", {id, onstart: onstartScript(conn.id === id ? conn.tpl : null)});
+  conn.status = "recycling"; conn.sshOk = ""; saveConn(); pollTunnel();
+  act("Instance #" + id + " is being made again with the SSH repair. VastDeck reconnects when it runs.", "good");
+}
 async function restartFollowed(fresh){
   const id = conn.id;
   if(!id) throw "Follow an instance first.";
@@ -3690,6 +3805,7 @@ function wire(){
   confirmClick($("btn-rsv"), () => "Click again: prepays $" + reserveAmount(parseInt($("sel-rsv").value, 10) || 1).toFixed(2), () => guarded("Reserve", reserveFollowed));
   $("btn-fix-log").onclick = () => guarded("Read log", readLog);
   confirmClick($("btn-fix-restart"), "Click again to restart", () => preempt("Restart", () => restartFollowed(false)));
+  confirmClick($("btn-fix-ssh"), "Click again: models go", () => preempt("Repair SSH", async () => { await repairSsh(); await nap(10000); await resumeInstance(Object.assign({}, plan)); }));
   confirmClick($("btn-fix-fresh"), "Click again: models go", () => preempt("Start fresh", () => restartFollowed(true)));
 
   // Log tab

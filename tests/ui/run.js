@@ -65,6 +65,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(calls(f, 'vast_create').length === 1, 'rented exactly once');
     ok(await t.page.evaluate(() => [...document.querySelectorAll('#activity > div')].every(d => getComputedStyle(d).display === 'block' && d.getBoundingClientRect().width > 200)), 'every Activity line is a plain full-width line');
     const cr = calls(f, 'vast_create')[0][1];
+    ok(/installing OpenSSH/.test(cr.onstart) && /sshd_config\.d\/vastdeck\.conf/.test(cr.onstart) && /start\.sh/.test(cr.onstart) &&
+       (!cr.env.VASTDECK_PUBKEY_B64 || /^ssh-/.test(Buffer.from(cr.env.VASTDECK_PUBKEY_B64, 'base64').toString())), 'the onstart makes sure SSH works first (installs OpenSSH when missing), with this PC\'s key');
     ok(cr.label === 'vastdeck' && cr.env.OLLAMA_CONTEXT_LENGTH === '131072' && cr.disk === 50, 'create args: label/context/disk = ' + cr.label + '/' + cr.env.OLLAMA_CONTEXT_LENGTH + '/' + cr.disk);
     ok(c.id === 9001 && c.host === 'ssh4.vast.ai' && c.port === 12345, 'settled on the relay address after direct failed');
     ok(calls(f, 'vast_attach_key').length >= 2, 'key attached (after start + after "Permission denied")');
@@ -3105,8 +3107,16 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     };
     const asked = t => t.page.waitForFunction(() => !document.getElementById('askfail').hidden, null, {timeout: 20000});
     // Never reachable: asked, the alarm rings, Destroy.
-    let t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}});
+    let t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"},
+      logText: "Welcome to vast.ai\nsshd: error: Bind to port 22 on 0.0.0.0 failed: Address already in use."});
     await asked(t);
+    ok(/^What the machine says: a port it needs is taken on the machine: sshd: error: Bind to port 22/.test(await t.text('askfail-why')) &&
+       /== The instance's own output ==/.test(await t.text('askfail-log')) && /Pulling image/.test(await t.text('hostlog')) && await t.page.locator('#hostlog-w').isVisible(),
+       'the machine\'s logs, read from Vast without SSH: shown under Activity, and the reason in the question: ' + await t.text('askfail-why'));
+    ok((await t.fake()).logReads.includes('daemon') && (await t.fake()).logReads.includes('container'), 'both logs: Vast\'s on the machine, and the instance\'s own');
+    ok(/^the machine's image has no SSH programs \("ssh: command not found"\).*press Repair SSH .* or destroy it\.$/.test(await t.page.evaluate(() =>
+         hostWhy("2026-12-12 03:59:30 UTC: success, running ghcr.io/open-webui/open-webui_ollama/ssh", "Sat Dec 12 04:04:11 UTC 2026\n/.launch: line 48: ssh: command not found", true))),
+       'the log line from a real failing rental is explained: no SSH programs in the image');
     ok(/^VastDeck rented instance #9001 but could not reach it: SSH did not come up after 30 tries/.test(await t.text('askfail-txt')) &&
        /^Without an answer, VastDeck destroys it in 1[45]:\d\d\.$/.test(await t.text('askfail-auto')) && await t.page.locator('#alarm-bar').isVisible(),
        'asked, with the reason and the time left, and the alarm rings: ' + await t.text('askfail-auto'));
@@ -3124,6 +3134,20 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.idle();
     f = await t.fake(); a = await t.activity();
     ok(calls(f, 'vast_destroy').length === 0 && has(a, /^Trying again to reach instance #9001/) && has(a, /^Done\./), 'Keep trying: tried again, reached it, and the chat opened');
+    ok(await t.page.locator('#hostlog-w').isHidden(), 'reached: the machine\'s log panel goes away');
+    await t.ctx.close();
+    // Repair SSH and try again: Vast makes it again with the SSH repair; still refused, asked again.
+    t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}, logText: "/.launch: line 48: ssh: command not found"});
+    await asked(t);
+    ok(await t.page.evaluate(() => document.getElementById('askfail-repair').classList.contains('primary-ish')) && /no SSH programs/.test(await t.text('askfail-why')),
+       'the logs say the image has no SSH: Repair SSH is suggested');
+    await t.page.click('#askfail-repair');
+    await t.page.waitForFunction(() => (window.__FAKE.onstarts || []).length === 1);
+    await asked(t);
+    f = await t.fake(); a = await t.activity();
+    ok(f.onstarts[0].id === 9001 && /installing OpenSSH/.test(f.onstarts[0].onstart) && /-o AllowTcpForwarding=yes/.test(f.onstarts[0].onstart) && /start\.sh/.test(f.onstarts[0].onstart) &&
+       has(a, /^Repairing SSH on instance #9001/) && calls(f, 'vast_destroy').length === 0, 'Repair SSH: the instance is made again with the SSH repair in its start-up, then VastDeck tries again');
+    await t.page.click('#askfail-destroy'); await t.idle();
     await t.ctx.close();
     // Keep it: nothing destroyed, the launch stops.
     t = await rent({sshFail: {"203.0.113.9:40123": "always", "ssh4.vast.ai:12345": "always"}});

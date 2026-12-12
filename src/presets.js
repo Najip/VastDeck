@@ -262,7 +262,9 @@ const rentalImage = () => rentalNow().image || CAT.image;
 // beside ours. A template's own WEBUI_NAME wins.
 function rentalEnv(p){
   const r = rentalNow();
-  return Object.assign({WEBUI_NAME: "VastDeck"}, psEnv(r.env).vars, {OLLAMA_FLASH_ATTENTION: r.flash === false ? "0" : "1", OLLAMA_KV_CACHE_TYPE: p.g.opt.kv,
+  // This PC's public key, for the onstart's SSH repair (app.js, sshRepair). Public, so safe in the environment.
+  const pk = pubkeyB64() ? {VASTDECK_PUBKEY_B64: pubkeyB64()} : {};
+  return Object.assign({WEBUI_NAME: "VastDeck"}, pk, psEnv(r.env).vars, {OLLAMA_FLASH_ATTENTION: r.flash === false ? "0" : "1", OLLAMA_KV_CACHE_TYPE: p.g.opt.kv,
                                            OLLAMA_KEEP_ALIVE: r.keep || "-1", OLLAMA_CONTEXT_LENGTH: String(p.ctx)});
 }
 // Added to the Deck's "Looking for" line when a rental template other than the

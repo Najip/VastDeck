@@ -392,6 +392,7 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
                 a["template"].as_str().map(str::to_string),
             )))
         }
+        "vast_update_onstart" => to_json(block_on(vast::vast_update_onstart(h(), arg_u64(a, "id")?, arg_str(a, "onstart")?))),
         "vast_templates" => to_json(block_on(vast::vast_templates(h(), arg_str(a, "which")?, a["hash"].as_str().map(str::to_string)))),
         "vast_deposit" => to_json(block_on(vast::vast_deposit(h(), arg_u64(a, "id")?))),
         "vast_restart" => to_json(block_on(vast::vast_restart(h(), arg_u64(a, "id")?, a["fresh"].as_bool().unwrap_or(false)))),

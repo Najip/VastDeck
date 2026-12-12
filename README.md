@@ -50,10 +50,16 @@ drives are credited in [CREDITS.md](CREDITS.md).
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
    about it when you close the window while an instance is still running.
 
-**A new rental that cannot be reached** (card 5, on as it comes). When the machine
-just rented does not start, or SSH does not reach it after its tries, VastDeck rings
-the alarm (when that is on) and asks: **Keep trying**, **Keep it, stop trying** (it
-stays on your account and bills; Provision & launch tries again) or **Destroy it**.
+**A new rental that cannot be reached** (card 5, on as it comes). While a new rental
+starts, **The machine, as Vast sees it** (under Activity) shows what Vast's logs say,
+read every 30 seconds without SSH: Vast's own log for the machine (the image being
+fetched and prepared) and, once it runs, the instance's own output, with a line on what
+they mean (an image without SSH, a full disk, a port taken, an error). When the machine
+does not start, or SSH does not reach it after its tries, VastDeck rings the alarm
+(when that is on) and asks, with the last lines of those logs: **Keep trying**, **Repair
+SSH and try again** (suggested when the logs show the image has no SSH), **Keep it,
+stop trying** (it stays on your account and bills; Provision & launch tries again) or
+**Destroy it**.
 **If I do not answer** sets what happens when you are away: destroy it after 5, 15
 (as it comes) or 30 minutes, or wait for your answer. Only the first start of a new
 rental asks; an instance that worked before reports its failures as usual. Untick
@@ -101,6 +107,20 @@ hours cost on demand. While an instance is off its GPU is free for others to ren
 its disk is still billed. **Fix it without renting again** reads the instance's log without SSH, restarts
 it, or starts it fresh from its image (downloaded models are then gone); both keep the
 machine and its GPU, so the reservation stays, and VastDeck reconnects by itself.
+**Repair SSH** there makes the instance again on the same machine with VastDeck's
+start-up (below), for one whose SSH does not come up; what was on its disk is gone.
+
+**SSH is made to work at start.** Some images come without SSH programs: Open
+WebUI's own image now does, because Vast's SSH setup tries to install a package
+(`software-properties-common`) that its package list no longer has, so OpenSSH is not
+installed at all and SSH is refused on both the direct port and Vast's relay. VastDeck's
+start-up therefore checks first: when `ssh` or `sshd` is missing it installs OpenSSH
+with the image's own package tool (apt-get, apk, dnf, microdnf or yum), adds this
+device's public key, makes the host keys and starts an SSH server (keys only, root by
+key, forwarding on for the tunnel, keepalives). An image whose SSH works is left as it
+is. VastDeck also asks Vast for SSH the way Vast's own tool does (direct, with Vast's
+relay as the fallback). What the start-up did is in `/var/log/vastdeck-ssh.log` on the
+instance.
 
 **More than one instance.** **Find offers** (step 4 of the Deck) works while you
 have an instance: rent as many as you like. VastDeck follows one of them in card 5;
