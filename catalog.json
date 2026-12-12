@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "catalogVersion": "2026.12.13",
+  "catalogVersion": "2026.12.12",
   "updatedUtc": "2026-12-12",
   "source": "https://raw.githubusercontent.com/Najip/VastDeck/main/catalog.json",
   "note": "Living catalog. VastDeck orchestrates only; it ships no inference engine. Model names and sizes were checked against the Ollama library, and GPU names against Vast's own list, on updatedUtc. The app's built-in copy is in src/app.js; keep the two in step.",
