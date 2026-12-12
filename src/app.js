@@ -3421,25 +3421,33 @@ function hfFetch(m){
     'D="${OLLAMA_MODELS:-$HOME/.ollama}/vastdeck-hf"; mkdir -p "$D"',
     m.gated ? "T='@@VASTDECK_HF_TOKEN@@'" : 'T=""',
     m.gated ? 'if [ -z "$T" ]; then echo "This model is gated and VastDeck has no Hugging Face token: add one under Keys for the chat."; exit 9; fi' : ':',
-    // One file, resumed after a break; the token, when there is one, only as a header on stdin.
-    'get(){ n=0; until if [ -n "$T" ]; then printf "Authorization: Bearer %s\\n" "$T" | curl -fL --retry 3 -C - --progress-bar -H @- -o "$D/$2" "$1"; else curl -fL --retry 3 -C - --progress-bar -o "$D/$2" "$1"; fi; do',
-    '  n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times (a refused token or terms not accepted show as error 401 or 403)."; exit 9; fi; sleep 5; done; }'
+    // One file, resumed after a break (a part already whole answers 416: done), marked
+    // done so a later run skips it; the token, when there is one, only as a header on stdin.
+    'get(){ [ -f "$D/$2.done" ] && { echo "Already here."; return 0; }; n=0; while :; do',
+    '  c=$(if [ -n "$T" ]; then printf "Authorization: Bearer %s\\n" "$T" | curl -L --retry 3 -C - --progress-bar -H @- -w "%{http_code}" -o "$D/$2" "$1"; else curl -L --retry 3 -C - --progress-bar -w "%{http_code}" -o "$D/$2" "$1"; fi)',
+    '  case "$c" in 200|206|416) touch "$D/$2.done"; return 0;; 401|403|404) rm -f "$D/$2";; esac',
+    '  n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times (HTTP $c; a refused token or terms not accepted show as 401 or 403)."; exit 9; fi; sleep 5; done; }'
   ];
   parts.forEach((x, i) => { out.push('echo "== Part ' + (i + 1) + ' of ' + parts.length + ' =="'); out.push('get "' + url(x) + '" "' + base(x) + '"'); });
   out.push('unset T');
-  if(parts.length === 1) out.push('mv "$D/' + base(parts[0]) + '" "$D/model.gguf"');
-  else if(m.split === "raw") out.push('echo "== Joining the parts =="', 'cat ' + parts.map(x => '"$D/' + base(x) + '"').join(" ") + ' > "$D/model.gguf" && rm -f ' + parts.map(x => '"$D/' + base(x) + '"').join(" "));
+  if(parts.length === 1) out.push('mv "$D/' + base(parts[0]) + '" "$D/model.gguf"; rm -f "$D/' + base(parts[0]) + '.done"');
+  else if(m.split === "raw") out.push('echo "== Joining the parts =="', 'cat ' + parts.map(x => '"$D/' + base(x) + '"').join(" ") + ' > "$D/model.gguf" && rm -f ' + parts.map(x => '"$D/' + base(x) + '" "$D/' + base(x) + '.done"').join(" "));
   else out.push(
     'echo "== Joining the parts (llama.cpp gguf-split) =="',
     'G=$(command -v llama-gguf-split 2>/dev/null); [ -z "$G" ] && G=$(find "$HOME/.vastdeck/llama" -name llama-gguf-split -type f 2>/dev/null | head -1)',
+    // llama.cpp's builds are its numbered releases (b12345; its "latest" release has no
+    // files): the newest number from GitHub's API, or from the releases page when the
+    // API limits this machine, then that build for this CPU.
     'if [ -z "$G" ]; then',
-    '  U=$(curl -fsSL https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | grep -o "https://[^\\"]*bin-ubuntu-x64\\.zip" | head -1)',
-    '  mkdir -p "$HOME/.vastdeck/llama" && curl -fsSL "$U" -o "$HOME/.vastdeck/llama.zip" && (python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$HOME/.vastdeck/llama.zip" "$HOME/.vastdeck/llama" 2>/dev/null || unzip -oq "$HOME/.vastdeck/llama.zip" -d "$HOME/.vastdeck/llama")',
-    '  G=$(find "$HOME/.vastdeck/llama" -name llama-gguf-split -type f | head -1); [ -n "$G" ] && chmod +x "$G"',
+    '  B=$(curl -fsSL "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5" 2>/dev/null | grep -o "\\"tag_name\\": *\\"b[0-9]*\\"" | head -1 | grep -o "b[0-9][0-9]*")',
+    '  [ -z "$B" ] && B=$(curl -fsSL https://github.com/ggml-org/llama.cpp/releases 2>/dev/null | grep -o "releases/tag/b[0-9][0-9]*" | head -1 | sed "s#.*/##")',
+    '  case "$(uname -m)" in aarch64|arm64) A=arm64;; *) A=x64;; esac',
+    '  if [ -n "$B" ]; then mkdir -p "$HOME/.vastdeck/llama" && curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/$B/llama-$B-bin-ubuntu-$A.tar.gz" | tar -xz -C "$HOME/.vastdeck/llama"; fi',
+    '  G=$(find "$HOME/.vastdeck/llama" -name llama-gguf-split -type f 2>/dev/null | head -1); [ -n "$G" ] && chmod +x "$G"',
     'fi',
     'if [ -z "$G" ]; then echo "llama.cpp\'s tool to join the parts could not be fetched."; exit 4; fi',
     'LD_LIBRARY_PATH="$(dirname "$G"):$LD_LIBRARY_PATH" "$G" --merge "$D/' + base(parts[0]) + '" "$D/model.gguf" || { echo "The parts could not be joined."; exit 4; }',
-    'rm -f ' + parts.map(x => '"$D/' + base(x) + '"').join(" "));
+    'rm -f ' + parts.map(x => '"$D/' + base(x) + '" "$D/' + base(x) + '.done"').join(" "));
   out.push(
     'printf "FROM %s\\n" "$D/model.gguf" > "$D/Modelfile"',
     'echo "== Handing the file to Ollama =="',
