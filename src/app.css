@@ -339,3 +339,15 @@ details.sub.calc{margin-top:8px;border-top:1px dashed var(--border)}
 #tpl .box > #tpl-list{flex:1 1 auto;min-height:120px;overflow:auto;padding-right:4px}
 #tpl-list .offer.cur b{color:var(--accent2)}
 #tpl-list .offer small a{color:var(--accent)}
+/* ---- Recovery words of a backup (app.js, bkWords*) ---- */
+#seg-bklock{margin:8px 0 6px}
+ol.words{list-style:none;counter-reset:w;display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:6px;margin:6px 0 0;padding:0}
+ol.words li{counter-increment:w;display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:6px 8px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+ol.words li::before{content:counter(w);color:var(--muted);font-size:11px;min-width:16px;text-align:right}
+ol.words.in li{padding:2px 4px 2px 8px}
+ol.words.in input{border:0;background:transparent;padding:5px 2px;min-width:0;width:100%;font:inherit;color:var(--txt)}
+ol.words.in input:focus{outline:none}
+ol.words.in li:focus-within{border-color:var(--accent)}
+ol.words.in li.bad{border-color:var(--bad)}
+ol.words.in li.good{border-color:#2f6f55}

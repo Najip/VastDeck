@@ -109,18 +109,35 @@
           <details class="more" id="bk">
             <summary>Backup and restore</summary>
             <div class="mgrp">Back up this PC</div>
-            <input type="password" id="bk-pass" placeholder="Passphrase, to take the keys along (optional)" autocomplete="new-password" spellcheck="false" />
-            <div class="inrow" style="margin-top:8px">
-              <input type="password" id="bk-pass2" placeholder="The passphrase again" autocomplete="new-password" spellcheck="false" hidden />
-              <button class="btn sm" id="btn-bk-save">Back up</button>
+            <label class="chk"><input type="checkbox" id="bk-keys" checked /> Take the keys along (the Vast API key, VastDeck's SSH key, the Cloudflare settings), locked</label>
+            <div id="bk-lock">
+              <div class="seg" id="seg-bklock" role="group" aria-label="How the keys are locked"></div>
+              <!-- Recovery words that VastDeck makes, like a wallet's or Brave's sync code -->
+              <div id="bk-wbox">
+                <p class="hint">Your recovery words. Write them down in this order, or keep them in a password manager: the backup's keys open only with them.</p>
+                <ol class="words" id="bk-words"></ol>
+                <div class="btns" style="margin-top:6px"><button class="btn sm" id="btn-bk-wcopy">Copy the words</button><button class="btn sm" id="btn-bk-wnew">New words</button></div>
+                <label class="chk"><input type="checkbox" id="bk-wsaved" /> I wrote these 12 words down, or keep them somewhere safe</label>
+              </div>
+              <div id="bk-obox" hidden>
+                <input type="password" id="bk-pass" placeholder="Your passphrase (8 characters or more)" autocomplete="new-password" spellcheck="false" />
+                <input type="password" id="bk-pass2" placeholder="The passphrase again" autocomplete="new-password" spellcheck="false" style="margin-top:8px" />
+              </div>
             </div>
-            <p class="hint">One file in your Downloads folder, for VastDeck on any system: Windows, macOS, Linux or Android, x64 or arm64. It holds your choices, options, guide and the instance you follow. With a passphrase of 8 characters or more, it also holds the Vast API key, VastDeck's SSH key and the Cloudflare settings, locked with that passphrase; without one, they stay out of the file. Nobody can unlock them without the passphrase, so keep it somewhere safe.</p>
+            <div class="btns"><button class="btn sm" id="btn-bk-save">Back up</button></div>
+            <p class="hint">One file in your Downloads folder, for VastDeck on any system: Windows, macOS, Linux or Android, x64 or arm64. It holds your choices, options, guide and the instance you follow. With the keys ticked, it also holds the Vast API key, VastDeck's SSH key and the Cloudflare settings, locked with your recovery words (or a passphrase of your own); without, they stay out of the file. Nobody can unlock them without the words, so keep them somewhere safe.</p>
             <div class="mgrp">Restore</div>
             <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-bk-file">Choose a backup file</button>
               <input type="file" id="bk-file" accept=".json,application/json" hidden /></div>
             <div id="bk-list"></div>
             <div id="bk-chosen" hidden>
               <p class="bkinfo" id="bk-info"></p>
+              <!-- A backup locked with recovery words: one box a word, with suggestions -->
+              <div id="bk-win" hidden>
+                <ol class="words in" id="bk-wordin"></ol>
+                <datalist id="bk-wl"></datalist>
+                <p class="hint" id="bk-wcheck"></p>
+              </div>
               <div class="inrow">
                 <input type="password" id="bk-open" placeholder="The backup's passphrase" autocomplete="off" spellcheck="false" />
                 <button class="btn sm" id="btn-bk-restore">Restore</button>

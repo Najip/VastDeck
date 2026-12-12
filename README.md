@@ -231,10 +231,24 @@ comes with the Android module; it runs on your device, never on the rented machi
 
 **Backup and restore** in card 2 saves VastDeck's settings as one file in your
 Downloads folder: the model and GPU choice, the options, your presets, the guide's
-progress and the instance you follow. With a passphrase (8 characters or more) the Vast API key,
-VastDeck's SSH key, the Cloudflare settings, the GitHub token and the search keys go
-along too, locked with that passphrase; without one they stay out of the file. Keep the passphrase safe: nobody
-can unlock them without it.
+progress and the instance you follow. With **Take the keys along** (ticked as it
+comes) the Vast API key, VastDeck's SSH key, the Cloudflare settings, the GitHub token
+and the search keys go along too, locked; unticked, they stay out of the file.
+
+They are locked with **recovery words**, like a wallet's or Brave's sync code: VastDeck
+shows 12 words, numbered, to write down (or **Copy the words** into a password manager;
+**New words** makes others). **Back up** waits until you tick that you wrote them
+down, and every backup gets new words. The words come from the BIP39 list of 2048
+words, so each is told apart by its first 4 letters, and the last word carries a
+checksum. **My own passphrase** (8 characters or more, typed twice) is still there for
+those who prefer it. Keep the words safe: nobody can unlock the keys without them.
+
+To restore a backup locked with words, VastDeck shows 12 numbered boxes with
+suggestions from the list: type the words (a space moves to the next box), or paste
+all of them into the first box. The first 4 letters of each word are enough, capitals
+do not matter, and a word not in the list is marked and named. With all 12 in, VastDeck
+says whether they belong together, so a mistyped or swapped word is caught before the
+restore. Left empty, only the settings come back.
 
 The file restores in VastDeck on any system and processor (Windows, macOS, Linux or
 Android; x64 or arm64) from the same card: **Choose a backup file**, or press **Use** on

@@ -181,6 +181,17 @@ type from Vast with `useGpus`) and count; a size goes through `useFile`, which c
 it with Hugging Face first. Greyed-out model chips stay pressable (`aria-disabled`,
 `seg`'s `onOff`) and open the same list.
 
+**Recovery words** (`backup.rs`: `phrase_from`, `new_phrase`, `read_phrase`,
+`backup_words`; `app.js`: `bkPassRow`, `bkNewWords`, `bkWordBoxes`, `bkWordCheck`):
+128 random bits plus the first 4 bits of their SHA-256 make 12 words of the BIP39
+English list (`src-tauri/words/bip39-english.txt`, checked against the BIP39 test
+vectors). The words joined by spaces are the passphrase for the same PBKDF2 and
+AES-256-GCM lock; the file gets `"lock": {"kind": "words", "count": 12}` (never the
+words). `read_phrase` takes any case, separators and numbering, a unique prefix of 4+
+letters for a word, and checks the count and the checksum; `backup_restore` reads a
+words-locked backup's input through it, so a typo is named instead of "does not open".
+Older backups (and "My own passphrase") have no `lock` and open as before.
+
 **First start of a new rental** (`app.js`, `firstStart`, `askFailed`): `rentAndLaunch`
 runs `waitRunning`, `attachKey` and `waitSsh` in a loop; a failure other than Cancel,
 with `vd.askfail.on`, shows the `#askfail` dialog (and the alarm) and resolves retry,

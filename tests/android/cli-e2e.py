@@ -511,6 +511,21 @@ try:
     aside = [n for n in os.listdir(os.path.dirname(k2)) if n.startswith("vastdeck_ed25519.before-restore-") and not n.endswith(".pub")]
     ok(open(k2).read() == key and len(aside) == 1 and open(os.path.join(os.path.dirname(k2), aside[0])).read() == other,
        "a different key that was there is kept beside it")
+    # Locked with recovery words (12 BIP39 words VastDeck makes): typed back loosely.
+    w = call("backup_words", {"action": "new"})["ok"]["words"]
+    ok(len(w) == 12 and call("backup_words", {"action": "check", "text": " ".join(w)})["ok"]["ok"] is True, "12 recovery words that check out: " + " ".join(w[:2]) + " ...")
+    ok(len(call("backup_words", {"action": "list"})["ok"]) == 2048, "the BIP39 word list, for suggestions")
+    swapped = "winner legal thank year wave sausage worth useful legal winner thank yellow"   # a BIP39 test phrase, two words swapped
+    ok("do not belong together" in call("backup_save", {"settings": page, "passphrase": swapped, "words": True}).get("err", ""), "words that do not check out are refused before saving")
+    rw = call("backup_save", {"settings": page, "passphrase": " ".join(w), "words": True})["ok"]
+    tw = open(rw["path"]).read()
+    ok(json.loads(tw)["lock"] == {"kind": "words", "count": 12} and " ".join(w) not in tw, "saved locked with the words; the file says so, without them")
+    ok(call2("backup_read", {"path": rw["path"]})["ok"]["info"]["lock"] == "words", "read back: the restore asks for words")
+    short = " ".join(x[:4].upper() for x in w)
+    bad = " ".join(w[:4] + ["zzzz"] + w[5:])
+    ok(call2("backup_restore", {"text": tw, "passphrase": bad}).get("err", "").startswith("Word 5 is not in the word list"), "a mistyped word is named")
+    r = call2("backup_restore", {"text": tw, "passphrase": short})["ok"]
+    ok("Vast API key" in r["restored"], "restored with the first 4 letters of each word, in capitals: " + ", ".join(r["restored"]))
     made_elsewhere = dict(doc, **{"from": {"os": "windows", "arch": "x86_64", "edition": "Full"}})
     r = call2("backup_restore", {"text": json.dumps(made_elsewhere), "passphrase": ""})["ok"]
     ok(r["keysLeft"] is True and r["restored"] == ["settings"], "a backup from Windows x64 restores here; without the passphrase only its settings")

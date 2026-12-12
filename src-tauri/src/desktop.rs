@@ -355,6 +355,7 @@ pub fn run() {
             crate::cloudflare::cf_start,
             crate::cloudflare::cf_stop,
             crate::backup::backup_save,
+            crate::backup::backup_words,
             crate::backup::backup_list,
             crate::backup::backup_read,
             crate::backup::backup_restore,

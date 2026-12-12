@@ -22,6 +22,11 @@ VastDeck claims no affiliation with or endorsement by any of them.
   authors on Hugging Face under the base model's license; see each model's `source`
   link in [catalog.json](catalog.json). VastDeck only references them.
 
+## Backups
+- **BIP39 English word list** (BIP 39 by Marek Palatinus, Pavol Rusnak, Aaron Voisine and
+  Sean Bowe), taken from python-mnemonic — MIT. The recovery words of a backup come from
+  it (`src-tauri/words/bip39-english.txt`). https://github.com/trezor/python-mnemonic
+
 ## Chat frontends
 - **Open WebUI** — BSD-3-Clause. https://github.com/open-webui/open-webui
 - **LibreChat** — MIT. https://github.com/danny-avila/LibreChat

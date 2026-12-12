@@ -42,7 +42,16 @@
   };
   const bkParse = text => { let d; try{ d = JSON.parse(text); }catch(e){ throw "That file is not a VastDeck backup."; }
     if(!d || d.format !== "vastdeck-backup" || typeof d.settings !== "object") throw "That file is not a VastDeck backup."; return d; };
-  const bkInfo = d => ({made: d.made, app: d.app, from: d.from, secrets: !!d.secrets, settings: Object.keys(d.settings).length});
+  const bkInfo = d => ({made: d.made, app: d.app, from: d.from, secrets: !!d.secrets, lock: d.secrets ? (d.lock && d.lock.kind === "words" ? "words" : "passphrase") : "none", settings: Object.keys(d.settings).length});
+  // Recovery words (backup.rs): a short stand-in list and the phrases that "check out".
+  const WL = ["legal", "winner", "thank", "year", "wave", "sausage", "worth", "useful", "yellow", "letter", "advice", "cage", "absurd", "amount", "doctor", "acoustic", "avoid", "above", "abandon", "about"];
+  const PHRASES = ["legal winner thank year wave sausage worth useful legal winner thank yellow", "letter advice cage absurd amount doctor acoustic avoid letter advice cage above"];
+  const readWords = t => { const ws = String(t || "").split(/[\s,]+/).filter(Boolean).map(w => w.toLowerCase());
+    const out = ws.map(w => WL.includes(w) ? w : (w.length >= 4 && WL.filter(x => x.startsWith(w)).length === 1 ? WL.find(x => x.startsWith(w)) : null));
+    const unknown = out.map((w, i) => w ? 0 : i + 1).filter(Boolean);
+    if(unknown.length) return {ok: false, unknown, problem: "Word" + (unknown.length > 1 ? "s " : " ") + unknown.join(", ") + (unknown.length > 1 ? " are" : " is") + " not in the word list. Check the spelling (the first 4 letters are enough)."};
+    if(out.length !== 12) return {ok: false, unknown: [], problem: "The recovery phrase has 12 words; " + out.length + " were given."};
+    return PHRASES.includes(out.join(" ")) ? {ok: true, words: out} : {ok: false, unknown: [], problem: "These words do not belong together: one of them is wrong, or two are swapped."}; };
   const cfStatus = () => ({hasToken: !!cf().token, tokenHint: cf().token ? cf().token.slice(-4) : "", web: cf().web || null, run: runStatus()});
   const tm = () => (st.term = st.term || {});
   const termStatus = () => {
@@ -468,11 +477,17 @@
     cf_stop: () => { if(cf().run) st.cfStops = (st.cfStops || 0) + 1; cf().run = null; return {active: false}; },
     // Backups: st.backups is the Downloads folder. The fake keeps a backup's passphrase
     // in the clear; the real program locks the keys with it (backup.rs).
+    backup_words: a => { st.wordsAsked = (st.wordsAsked || 0) + (a.action === "new" ? 1 : 0);
+      if(a.action === "new") return {words: PHRASES[(st.wordsAsked - 1) % PHRASES.length].split(" ")};
+      if(a.action === "list") return WL.slice();
+      return readWords(a.text); },
     backup_save: a => {
-      if(a.passphrase && a.passphrase.length < 8) throw "Use a passphrase of at least 8 characters, or none to leave the keys and tokens out.";
+      if(a.words){ const r = readWords(a.passphrase); if(!r.ok) throw r.problem; }
+      else if(a.passphrase && a.passphrase.length < 8) throw "Use a passphrase of at least 8 characters, or none to leave the keys and tokens out.";
       const bs = st.backups = st.backups || [], made = new Date(Date.UTC(2026, 11, 10, 14, 39, bs.length)).toISOString().replace(/\.\d+Z$/, "Z");
       const doc = {format: "vastdeck-backup", version: 1, made, app: "0.1.0", from: {os: st.os || "windows", arch: "x86_64", edition: st.edition || "Full"}, settings: a.settings};
       if(a.passphrase) doc.secrets = {pass: a.passphrase};
+      if(a.passphrase && a.words) doc.lock = {kind: "words", count: 12};
       const name = "VastDeck-backup-20261210-1439" + String(bs.length).padStart(2, "0") + ".json";
       bs.push({name, path: "C:/Users/me/Downloads/" + name, text: JSON.stringify(doc, null, 2)});
       return {path: "C:/Users/me/Downloads/" + name, name, secrets: !!a.passphrase};
@@ -486,7 +501,9 @@
     backup_restore: a => {
       const doc = bkParse(a.text), restored = ["settings"];
       if(doc.secrets && a.passphrase){
-        if(a.passphrase !== doc.secrets.pass) throw "The passphrase does not open this backup's keys and tokens.";
+        let pass = a.passphrase;
+        if(doc.lock && doc.lock.kind === "words"){ const r = readWords(pass); if(!r.ok) throw r.problem; pass = r.words.join(" "); }
+        if(pass !== doc.secrets.pass) throw "The passphrase does not open this backup's keys and tokens.";
         restored.push("Vast API key", "SSH key");
       }
       st.restores = (st.restores || 0) + 1;

@@ -319,7 +319,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.evaluate(() => { window.__FAKE.instances = []; });
     await t.page.waitForFunction(() => (JSON.parse(localStorage.getItem('vd.conn') || '{}')).id === null, null, {timeout: 8000});
     ok(has(await t.activity(), /no longer on your Vast account/) || has(await t.activity(), /is gone/), 'noticed the instance is gone');
-    await t.page.waitForTimeout(150);
+    await t.page.waitForFunction(() => window.__FAKE.guard === false, null, {timeout: 3000}).catch(() => {});
     ok((await t.fake()).guard === false, 'close guard off again');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
@@ -929,9 +929,12 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#bk summary');
     await t.page.waitForTimeout(80);
     ok(calls(await t.fake(), 'backup_list').length === 1 && (await t.page.locator('#bk-list .offer').count()) === 0, 'opening the panel looks in Downloads; nothing there yet');
-    ok(await t.page.locator('#bk-pass2').isHidden(), 'the second passphrase field waits for a passphrase');
-    await t.page.fill('#bk-pass', 'short'); await t.page.dispatchEvent('#bk-pass', 'input');
-    ok(!(await t.page.locator('#bk-pass2').isHidden()), 'and shows with one');
+    // As it comes the keys are locked with recovery words; this test types its own passphrase.
+    await t.page.waitForFunction(() => document.querySelectorAll('#bk-words li').length === 12);
+    ok(await t.page.isDisabled('#btn-bk-save') && await t.page.locator('#bk-obox').isHidden(), 'recovery words first: Back up waits until they are written down');
+    await t.page.locator('#seg-bklock button', {hasText: 'My own passphrase'}).click();
+    ok(await t.page.locator('#bk-wbox').isHidden() && !(await t.page.locator('#bk-pass2').isHidden()) && !(await t.page.isDisabled('#btn-bk-save')), 'My own passphrase: both fields, Back up on');
+    await t.page.fill('#bk-pass', 'short');
     await t.page.click('#btn-bk-save');
     ok(/at least 8 characters/.test(await msgTxt()) && !calls(await t.fake(), 'backup_save').length, 'a short passphrase is refused before anything is saved');
     await t.page.fill('#bk-pass', 'correct horse'); await t.page.dispatchEvent('#bk-pass', 'input'); await t.page.fill('#bk-pass2', 'correct hose');
@@ -944,8 +947,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(sv.passphrase === 'correct horse' && sv.settings['vd.opt'].more.minCuda === 12.8 && sv.settings['vd.conn'].id === 4242 && sv.settings['vd.pick'].gpu === '5090', 'the page hands over its settings and the passphrase');
     ok(!('vd.lan' in sv.settings), 'sharing on this network stays with the device');
     ok(/with the keys and tokens locked/.test(await msgTxt()), 'the message says the keys went along, locked: ' + await msgTxt());
-    ok((await t.page.inputValue('#bk-pass')) === '' && await t.page.locator('#bk-pass2').isHidden(), 'the passphrase fields are emptied');
+    ok((await t.page.inputValue('#bk-pass')) === '' && (await t.page.inputValue('#bk-pass2')) === '', 'the passphrase fields are emptied');
     ok((await t.page.locator('#bk-list .offer').count()) === 1 && /with the keys, locked/.test(await t.page.locator('#bk-list .offer').first().innerText()), 'the new backup is listed');
+    await t.page.uncheck('#bk-keys');
     await t.page.click('#btn-bk-save');
     await t.page.waitForFunction(() => document.querySelectorAll('#bk-list .offer').length === 2, null, {timeout: 3000});
     ok(/settings only/.test(await msgTxt()) && calls(await t.fake(), 'backup_save')[1][1].passphrase === '', 'without a passphrase: settings only');
@@ -3143,6 +3147,61 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     f = await t.fake(); a = await t.activity();
     ok(calls(f, 'vast_destroy').length === 0 && await t.page.locator('#askfail').isHidden() && has(a, /SSH did not come up after 30 tries/) &&
        await t.page.locator('#askfail-row').isHidden() && !(await t.page.isChecked('#opt-askfail')), 'turned off: not asked, the error as before, its setting hidden');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
+  console.log('AR. backups locked with recovery words: shown to write down, typed back into word boxes');
+  {
+    const t = await open(browser, {});
+    await t.page.click('#bk summary');
+    await t.page.waitForFunction(() => document.querySelectorAll('#bk-words li').length === 12);
+    const shown = () => t.page.evaluate(() => [...document.querySelectorAll('#bk-words li')].map(l => l.textContent).join(' '));
+    ok(await shown() === 'legal winner thank year wave sausage worth useful legal winner thank yellow' && await t.page.isDisabled('#btn-bk-save') &&
+       /Write the 12 words down first/.test(await t.page.getAttribute('#btn-bk-save', 'title')), 'VastDeck makes 12 words to write down; Back up waits for the tick');
+    await t.page.click('#btn-bk-wnew');
+    await t.page.waitForFunction(() => document.querySelector('#bk-words li').textContent === 'letter');
+    ok(!(await t.page.isChecked('#bk-wsaved')), 'New words: other words, and the tick is taken off');
+    await t.page.check('#bk-wsaved');
+    ok(!(await t.page.isDisabled('#btn-bk-save')), 'ticked: Back up is on');
+    await t.page.click('#btn-bk-save');
+    await t.page.waitForFunction(() => /Saved in your Downloads/.test(document.getElementById('bk-msg').textContent), null, {timeout: 3000});
+    let f = await t.fake(); const sv = calls(f, 'backup_save')[0][1];
+    ok(sv.words === true && sv.passphrase === 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above' && /locked with your recovery words\./.test(await t.text('bk-msg')),
+       'saved with the words as the lock: ' + await t.text('bk-msg'));
+    ok(await shown() === 'legal winner thank year wave sausage worth useful legal winner thank yellow' && !(await t.page.isChecked('#bk-wsaved')), 'the next backup gets new words');
+    // Restore it: word boxes instead of a passphrase field.
+    await t.page.locator('#bk-list .offer').first().locator('button').click();
+    await t.page.waitForFunction(() => !document.getElementById('bk-win').hidden && document.querySelectorAll('#bk-wordin input').length === 12);
+    ok(await t.page.locator('#bk-open').isHidden() && /Type its 12 recovery words/.test(await t.text('bk-info')) && /^Type or paste the 12 recovery words/.test(await t.text('bk-wcheck')),
+       'a backup locked with words asks for them, one box a word');
+    const paste = (n, text) => t.page.evaluate(([n, text]) => { const dt = new DataTransfer(); dt.setData('text/plain', text);
+      document.querySelectorAll('#bk-wordin input')[n].dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true})); }, [n, text]);
+    const boxes = () => t.page.evaluate(() => [...document.querySelectorAll('#bk-wordin li')].map(l => [l.querySelector('input').value, l.className]));
+    await paste(0, '1. letter 2. advice 3. cage 4. absurd 5. amount 6. doctor 7. acoustic 8. avoid 9. letter 10. advice 11. cage 12. above');
+    await t.page.waitForFunction(() => /check out/.test(document.getElementById('bk-wcheck').textContent));
+    let b = await boxes();
+    ok(b.map(x => x[0]).join(' ') === 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above' && b.every(x => x[1] === 'good'), 'the whole phrase pasted into the first box fills all 12, and they check out');
+    await t.page.fill('#bk-wordin li:nth-child(5) input', 'amoxx');
+    await t.page.waitForFunction(() => /Word 5 is not in the word list/.test(document.getElementById('bk-wcheck').textContent));
+    ok((await boxes())[4][1] === 'bad', 'a word not in the list is named and marked');
+    await t.page.fill('#bk-wordin li:nth-child(5) input', 'doctor'); await t.page.fill('#bk-wordin li:nth-child(6) input', 'amount');
+    await t.page.waitForFunction(() => /do not belong together/.test(document.getElementById('bk-wcheck').textContent));
+    ok(true, 'two words swapped: told they do not belong together');
+    // Typed word by word, the first 4 letters each, a space moving on.
+    await t.page.evaluate(() => document.querySelectorAll('#bk-wordin input').forEach(i => { i.value = ''; }));
+    await t.page.click('#bk-wordin li:nth-child(1) input');
+    await t.page.keyboard.type('lett advi cage absu amou doct acou avoi lett advi cage abov');
+    await t.page.waitForFunction(() => /check out/.test(document.getElementById('bk-wcheck').textContent));
+    b = await boxes();
+    ok(b.map(x => x[0]).join(' ') === 'lett advi cage absu amou doct acou avoi lett advi cage abov', 'typed with spaces: each word lands in its own box, 4 letters are enough');
+    const sent = [];
+    t.page.on('console', m => { if(m.text().startsWith('RESTORE:')) sent.push(m.text().slice(8)); });
+    await t.page.evaluate(() => { const old = window.__TAURI__.core.invoke; window.__TAURI__.core.invoke = (c, a) => { if(c === 'backup_restore') console.log('RESTORE:' + a.passphrase); return old(c, a); }; });
+    await Promise.all([t.page.waitForEvent('load'), dbl(t.page, '#btn-bk-restore')]);
+    await t.page.waitForTimeout(250);
+    ok(sent[0] === 'lett advi cage absu amou doct acou avoi lett advi cage abov' && has(await t.activity(), /Restored the backup made .*: settings, Vast API key, SSH key\./),
+       'restored with the words as typed (the program reads the short forms): the keys came back');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

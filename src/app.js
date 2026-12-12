@@ -1723,9 +1723,76 @@ function bkMade(i){
   const when = isNaN(d) ? "at an unknown time" : d.toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
   return "made " + when + " by VastDeck " + (i.app || "?") + ed + " on " + sys + (cpu ? " " + cpu : "");
 }
+// How a backup's keys are locked: with recovery words VastDeck makes (12 words from
+// the BIP39 list, like a wallet's or Brave's sync code; backup.rs), or with a
+// passphrase of your own. The words are made when the panel opens, and again with
+// New words; Back up waits until "I wrote them down" is ticked.
+let bkLock = store.get("vd.bklock", "words") === "own" ? "own" : "words", bkPhrase = [], bkWordList = null;
 function bkPassRow(){
-  const has = !!$("bk-pass").value;
-  $("bk-pass2").hidden = !has; if(!has) $("bk-pass2").value = "";
+  const keys = $("bk-keys").checked, words = bkLock === "words";
+  $("bk-lock").hidden = !keys;
+  seg("seg-bklock", [{key: "words", name: "Recovery words"}, {key: "own", name: "My own passphrase"}], bkLock, k => {
+    bkLock = k; store.set("vd.bklock", k); bkPassRow(); if(k === "words" && !bkPhrase.length) bkNewWords(); });
+  $("bk-wbox").hidden = !words; $("bk-obox").hidden = words;
+  $("btn-bk-save").disabled = bkSaving || (keys && words && (!bkPhrase.length || !$("bk-wsaved").checked));
+  $("btn-bk-save").title = keys && words && !$("bk-wsaved").checked ? "Write the 12 words down first, then tick the box above" : "";
+}
+function bkShowWords(){
+  const ol = $("bk-words"); ol.innerHTML = "";
+  bkPhrase.forEach(w => ol.appendChild(el("li", null, w)));
+}
+async function bkNewWords(){
+  if(!inApp){ bkPhrase = []; bkShowWords(); return; }
+  try{ bkPhrase = (await inv("backup_words", {action: "new"})).words || []; }
+  catch(e){ bkPhrase = []; note("bk-msg", "Could not make recovery words: " + msg(e), "warn"); }
+  $("bk-wsaved").checked = false; bkShowWords(); bkPassRow();
+}
+// The restore's word boxes: one a word, numbered, with the word list as suggestions.
+// Pasting the whole phrase (or part of it) into a box fills it and the ones after;
+// a space moves on to the next box. Each box turns red for a word not in the list;
+// with all 12 filled, the program checks they belong together (the checksum).
+async function bkWordBoxes(){
+  const ol = $("bk-wordin"); ol.innerHTML = "";
+  if(!bkWordList && inApp){ try{ bkWordList = await inv("backup_words", {action: "list"}); }catch(e){ bkWordList = []; } }
+  const dl = $("bk-wl"); if(!dl.childNodes.length && bkWordList) bkWordList.forEach(w => { const o = document.createElement("option"); o.value = w; dl.appendChild(o); });
+  for(let n = 0; n < 12; n++){
+    const li = el("li"), inp = document.createElement("input");
+    inp.type = "text"; inp.autocomplete = "off"; inp.spellcheck = false; inp.setAttribute("autocapitalize", "none");
+    inp.setAttribute("list", "bk-wl"); inp.setAttribute("aria-label", "Word " + (n + 1));
+    inp.addEventListener("paste", e => {
+      const t = (e.clipboardData || window.clipboardData).getData("text") || "";
+      const parts = t.trim().split(/[\s,]+/).map(x => x.replace(/^\d+[.)]?/, "")).filter(Boolean);
+      if(parts.length < 2) return;
+      e.preventDefault(); bkFillFrom(n, parts);
+    });
+    inp.addEventListener("input", () => {
+      const v = inp.value;
+      if(/\s/.test(v)){ const parts = v.trim().split(/\s+/).filter(Boolean); bkFillFrom(n, parts.length ? parts : [""]); if(/\s$/.test(v)) bkFocus(n + Math.max(1, parts.length)); }
+      else bkWordCheck();
+    });
+    inp.addEventListener("keydown", e => { if(e.key === "Enter" && bkWordsIn().every(Boolean)) $("btn-bk-restore").click(); });
+    li.appendChild(inp); ol.appendChild(li);
+  }
+  $("bk-wcheck").textContent = "";
+}
+const bkInputs = () => [...$("bk-wordin").querySelectorAll("input")];
+const bkWordsIn = () => bkInputs().map(i => i.value.trim().toLowerCase());
+function bkFocus(n){ const b = bkInputs()[Math.min(11, n)]; if(b) b.focus(); }
+function bkFillFrom(n, parts){ const b = bkInputs(); parts.forEach((p, k) => { if(b[n + k]) b[n + k].value = p.toLowerCase(); }); bkWordCheck(); }
+// A word as the program reads it: itself, or the one word its first 4+ letters start.
+const bkKnown = w => !bkWordList || !bkWordList.length || bkWordList.includes(w) || (w.length >= 4 && bkWordList.filter(x => x.startsWith(w)).length === 1);
+let bkCheckSeq = 0;
+async function bkWordCheck(){
+  const ws = bkWordsIn(), lis = [...$("bk-wordin").children];
+  ws.forEach((w, k) => { lis[k].classList.toggle("bad", !!w && !bkKnown(w)); lis[k].classList.remove("good"); });
+  const filled = ws.filter(Boolean).length, seq = ++bkCheckSeq;
+  if(filled < 12){ note("bk-wcheck", filled ? filled + " of 12 words." : "Type or paste the 12 recovery words, or leave them empty to restore the settings only."); return; }
+  try{
+    const r = await inv("backup_words", {action: "check", text: ws.join(" ")});
+    if(seq !== bkCheckSeq) return;
+    if(r.ok){ lis.forEach(li => li.classList.add("good")); note("bk-wcheck", "The words check out.", ""); }
+    else{ (r.unknown || []).forEach(i => lis[i - 1] && lis[i - 1].classList.add("bad")); note("bk-wcheck", r.problem, "warn"); }
+  }catch(e){ note("bk-wcheck", msg(e), "warn"); }
 }
 async function bkList(){
   const box = $("bk-list"); box.textContent = "";
@@ -1746,19 +1813,23 @@ async function bkList(){
 async function bkSave(){
   if(!inApp){ toast("Backups are made inside the VastDeck app."); return; }
   if(bkSaving) return;
-  const pass = $("bk-pass").value;
-  if(pass && [...pass].length < 8){ note("bk-msg", "Use a passphrase of at least 8 characters, or none to leave the keys and tokens out.", "warn"); return; }
-  if(pass && $("bk-pass2").value !== pass){ note("bk-msg", "The two passphrases are not the same. Type it again in both fields.", "warn"); return; }
+  const keys = $("bk-keys").checked, words = keys && bkLock === "words";
+  const pass = !keys ? "" : words ? bkPhrase.join(" ") : $("bk-pass").value;
+  if(words && (!bkPhrase.length || !$("bk-wsaved").checked)){ note("bk-msg", "Write the 12 recovery words down first, then tick the box below them.", "warn"); return; }
+  if(keys && !words && [...pass].length < 8){ note("bk-msg", "Use a passphrase of at least 8 characters, or untick the keys to leave them out.", "warn"); return; }
+  if(keys && !words && $("bk-pass2").value !== pass){ note("bk-msg", "The two passphrases are not the same. Type it again in both fields.", "warn"); return; }
   bkSaving = true; $("btn-bk-save").disabled = true; note("bk-msg", pass ? "Locking the keys and saving…" : "Saving…");
   try{
     savePick(); store.set("vd.conn", conn);
-    const r = await inv("backup_save", {settings: pageSettings(), passphrase: pass});
-    $("bk-pass").value = ""; bkPassRow();
-    note("bk-msg", "Saved in your Downloads folder as " + r.name + (r.secrets ? ", with the keys and tokens locked with your passphrase." : ", settings only (no passphrase, so no keys or tokens)."), "");
+    const r = await inv("backup_save", {settings: pageSettings(), passphrase: pass, words});
+    $("bk-pass").value = ""; $("bk-pass2").value = "";
+    // The words stay shown for this backup; the next backup gets new ones.
+    if(words){ $("bk-wsaved").checked = false; bkNewWords(); }
+    note("bk-msg", "Saved in your Downloads folder as " + r.name + (r.secrets ? ", with the keys and tokens locked with your " + (words ? "recovery words." : "passphrase.") : ", settings only (no keys or tokens)."), "");
     act("Backup saved: " + r.path + (r.secrets ? " (with the keys and tokens, locked)" : " (settings only)"), "good");
     await bkList();
   }catch(e){ note("bk-msg", msg(e), "warn"); }
-  finally{ bkSaving = false; $("btn-bk-save").disabled = false; }
+  finally{ bkSaving = false; bkPassRow(); }
 }
 // A backup chosen by the file picker ({text}) or from the list ({path}).
 async function bkRead(src){
@@ -1768,11 +1839,15 @@ async function bkRead(src){
     const r = await inv("backup_read", src);
     bkChosen = r;
     const i = r.info;
+    const words = i.lock === "words";
     $("bk-info").textContent = "Chosen: the backup " + bkMade(i) + ". " +
-      (i.secrets ? "It holds the settings and the keys and tokens, locked. Give its passphrase to restore them too, or leave the field empty for the settings only."
+      (i.secrets ? "It holds the settings and the keys and tokens, locked. " + (words ? "Type its 12 recovery words to restore them too (the first 4 letters of each are enough), or leave them empty for the settings only."
+                                                                                     : "Give its passphrase to restore them too, or leave the field empty for the settings only.")
                  : "It holds the settings only.") +
       (billing() ? " The instance followed now (#" + conn.id + ") keeps running and billing after a restore; it stays on your Vast account." : "");
-    $("bk-open").hidden = !i.secrets; $("bk-open").value = "";
+    $("bk-open").hidden = !i.secrets || words; $("bk-open").value = "";
+    $("bk-win").hidden = !(i.secrets && words);
+    if(i.secrets && words){ await bkWordBoxes(); bkWordCheck(); }
     $("bk-chosen").hidden = false; note("bk-msg", "");
   }catch(e){ note("bk-msg", msg(e), "warn"); }
 }
@@ -1788,12 +1863,13 @@ async function bkFile(){
 async function bkRestore(){
   if(!bkChosen) return;
   if(tunnelUp || conn.wantTunnel){ note("bk-msg", "Close the tunnel first (card 5): a restore changes the instance VastDeck follows.", "warn"); return; }
-  const chosen = bkChosen, pass = chosen.info.secrets ? $("bk-open").value : "";
+  const chosen = bkChosen, words = chosen.info.lock === "words";
+  const pass = !chosen.info.secrets ? "" : words ? bkWordsIn().filter(Boolean).join(" ") : $("bk-open").value;
   await guarded("Restore", async () => {
     let r;
     try{ r = await inv("backup_restore", {text: chosen.text, passphrase: pass}); }
     catch(e){ note("bk-msg", msg(e), "warn"); throw e; }
-    $("bk-open").value = "";
+    $("bk-open").value = ""; bkInputs().forEach(b => { b.value = ""; });
     restoring = true;
     const settings = r.settings && typeof r.settings === "object" ? r.settings : {};
     for(const k of BK_KEYS){
@@ -3522,8 +3598,13 @@ function wire(){
   $("btn-gpu-clear").onclick = () => { gpuChosen.clear(); syncGpuTree(); };
 
   $("btn-pc-check").onclick = refreshPc;
-  $("bk").addEventListener("toggle", () => { if($("bk").open){ note("bk-msg", inApp ? "" : "Backup and restore work inside the VastDeck app."); bkList(); } });
-  $("bk-pass").addEventListener("input", bkPassRow);
+  $("bk").addEventListener("toggle", () => { if($("bk").open){ note("bk-msg", inApp ? "" : "Backup and restore work inside the VastDeck app."); bkList();
+    if(bkLock === "words" && !bkPhrase.length) bkNewWords(); } });
+  $("bk-keys").onchange = bkPassRow; $("bk-wsaved").onchange = bkPassRow;
+  $("btn-bk-wnew").onclick = bkNewWords;
+  $("btn-bk-wcopy").onclick = () => { if(!bkPhrase.length) return; copy(bkPhrase.join(" "));
+    toast("The 12 words are copied. Paste them into a password manager or a safe note, then clear your clipboard."); };
+  bkPassRow();
   $("btn-bk-save").onclick = bkSave;
   $("btn-bk-file").onclick = () => $("bk-file").click();
   $("bk-file").onchange = bkFile;

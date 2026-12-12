@@ -30,6 +30,101 @@ const AAD: &[u8] = b"vastdeck-backup-1";
 const MAX_SIZE: usize = 64 << 10;
 const MIN_PASSPHRASE: usize = 8;
 
+// ---------- recovery words (like a wallet's or Brave's sync code) ----------
+// VastDeck makes the passphrase itself: 12 words from the BIP39 English list (2048
+// words, the list wallets use: each word is told apart by its first 4 letters).
+// 128 random bits plus a 4-bit checksum from SHA-256, as BIP39 makes them, so a
+// mistyped or swapped word is caught before anything is tried. The words, joined
+// by single spaces, are the passphrase for the same AES-256-GCM lock as before.
+const WORDLIST: &str = include_str!("../words/bip39-english.txt");
+pub(crate) const PHRASE_WORDS: usize = 12;
+
+fn words() -> &'static [&'static str] {
+    static W: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    W.get_or_init(|| WORDLIST.lines().map(str::trim).filter(|w| !w.is_empty()).collect())
+}
+
+/// The phrase for 16 bytes of entropy: 12 words, the last one holding the checksum.
+pub fn phrase_from(entropy: &[u8; 16]) -> Vec<&'static str> {
+    use sha2::Digest;
+    let check = sha2::Sha256::digest(entropy)[0] >> 4;
+    let mut bits: u128 = u128::from_be_bytes(*entropy);
+    let list = words();
+    let mut out = vec![""; PHRASE_WORDS];
+    // 132 bits: the 128 of entropy then 4 of checksum, 11 bits a word.
+    let mut idx = [0usize; PHRASE_WORDS];
+    let last = ((bits & 0x7f) as usize) << 4 | check as usize;
+    bits >>= 7;
+    idx[PHRASE_WORDS - 1] = last;
+    for i in (0..PHRASE_WORDS - 1).rev() {
+        idx[i] = (bits & 0x7ff) as usize;
+        bits >>= 11;
+    }
+    for (o, i) in out.iter_mut().zip(idx) {
+        *o = list[i];
+    }
+    out
+}
+
+/// A new phrase from the system's random numbers.
+pub fn new_phrase() -> Result<Vec<&'static str>, String> {
+    let mut e = [0u8; 16];
+    getrandom::fill(&mut e).map_err(|e| format!("No random numbers: {e}"))?;
+    Ok(phrase_from(&e))
+}
+
+/// Reads typed words: any case and spacing, a word given by its first 4 letters (or
+/// more) taken as the whole word. Ok(the words) when there are 12 known words whose
+/// checksum holds; else Err((the positions of unknown words, 1-based; whether the
+/// count is right)) with an empty list when only the checksum fails.
+pub fn read_phrase(text: &str) -> Result<Vec<&'static str>, (Vec<usize>, bool)> {
+    let list = words();
+    let typed: Vec<String> = text.split(|c: char| c.is_whitespace() || c == ',' || c == '.' || c == '-').filter(|w| !w.is_empty())
+        .map(|w| w.trim_start_matches(|c: char| c.is_ascii_digit()).to_lowercase()).filter(|w| !w.is_empty()).collect();
+    let mut found = Vec::new();
+    let mut unknown = Vec::new();
+    for (n, w) in typed.iter().enumerate() {
+        let hit = list.iter().find(|x| **x == w.as_str()).or_else(|| {
+            let m: Vec<_> = list.iter().filter(|x| w.chars().count() >= 4 && x.starts_with(w.as_str())).collect();
+            if m.len() == 1 { Some(m[0]) } else { None }
+        });
+        match hit {
+            Some(x) => found.push(*x),
+            None => unknown.push(n + 1),
+        }
+    }
+    let count_ok = typed.len() == PHRASE_WORDS;
+    if !unknown.is_empty() || !count_ok {
+        return Err((unknown, count_ok));
+    }
+    // The checksum: rebuild the entropy from the first 128 bits and compare.
+    let pos = |w: &str| list.iter().position(|x| *x == w).unwrap_or(0) as u128;
+    let mut bits: u128 = 0;
+    for w in &found[..PHRASE_WORDS - 1] {
+        bits = (bits << 11) | pos(w);
+    }
+    let last = pos(found[PHRASE_WORDS - 1]);
+    bits = (bits << 7) | (last >> 4);
+    let entropy = bits.to_be_bytes();
+    if phrase_from(&entropy) == found {
+        Ok(found)
+    } else {
+        Err((Vec::new(), true))
+    }
+}
+
+/// What the page says when words do not check out.
+fn phrase_problem(unknown: &[usize], count_ok: bool, n: usize) -> String {
+    if !unknown.is_empty() {
+        let list: Vec<String> = unknown.iter().map(|i| i.to_string()).collect();
+        format!("Word{} {} {} not in the word list. Check the spelling (the first 4 letters are enough).", if unknown.len() > 1 { "s" } else { "" }, list.join(", "), if unknown.len() > 1 { "are" } else { "is" })
+    } else if !count_ok {
+        format!("The recovery phrase has {PHRASE_WORDS} words; {n} were given.")
+    } else {
+        "These words do not belong together: one of them is wrong, or two are swapped.".into()
+    }
+}
+
 #[cfg(feature = "desktop")]
 const EDITION: &str = if cfg!(feature = "full") { "Full" } else { "Lite" };
 #[cfg(not(feature = "desktop"))]
@@ -146,7 +241,7 @@ pub(crate) fn gather_secrets(app: &AppHandle) -> Value {
 
 /// A backup of this device: the page's settings, and with a passphrase its keys
 /// and tokens, encrypted.
-pub fn make(app: &AppHandle, settings: &Value, pass: &str, rounds: u32) -> Result<Value, String> {
+pub fn make(app: &AppHandle, settings: &Value, pass: &str, rounds: u32, words_lock: bool) -> Result<Value, String> {
     let (made, _) = stamp();
     let mut doc = json!({
         "format": FORMAT,
@@ -156,7 +251,14 @@ pub fn make(app: &AppHandle, settings: &Value, pass: &str, rounds: u32) -> Resul
         "from": { "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "edition": EDITION },
         "settings": page_settings(settings),
     });
-    if !pass.is_empty() {
+    if !pass.is_empty() && words_lock {
+        // Locked with recovery words: only a phrase that checks out, kept as its
+        // full words; the file says so (not the words), for the restore's word boxes.
+        let w = read_phrase(pass).map_err(|(u, c)| phrase_problem(&u, c, pass.split_whitespace().count()))?;
+        let plain = serde_json::to_vec(&gather_secrets(app)).map_err(|e| e.to_string())?;
+        doc["secrets"] = seal(&plain, &w.join(" "), rounds)?;
+        doc["lock"] = json!({ "kind": "words", "count": PHRASE_WORDS });
+    } else if !pass.is_empty() {
         if pass.chars().count() < MIN_PASSPHRASE {
             return Err(format!("Use a passphrase of at least {MIN_PASSPHRASE} characters, or none to leave the keys and tokens out."));
         }
@@ -190,6 +292,7 @@ pub fn info(v: &Value) -> Value {
         "app": v["app"],
         "from": v["from"],
         "secrets": v["secrets"].is_object(),
+        "lock": if v["secrets"].is_object() { if v["lock"]["kind"] == "words" { "words" } else { "passphrase" } } else { "none" },
         "settings": v["settings"].as_object().map(|o| o.len()).unwrap_or(0),
     })
 }
@@ -323,9 +426,9 @@ fn find_backups(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 
 /// Saves a backup in the Downloads folder: { path, name, secrets }.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn backup_save(app: AppHandle, settings: Value, passphrase: String) -> Result<Value, String> {
+pub async fn backup_save(app: AppHandle, settings: Value, passphrase: String, words: Option<bool>) -> Result<Value, String> {
     blocking(move || {
-        let doc = make(&app, &settings, &passphrase, ROUNDS)?;
+        let doc = make(&app, &settings, &passphrase, ROUNDS, words.unwrap_or(false))?;
         let dir = crate::downloads_dir(&app)?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
         // Named after the moment it was made; never over an earlier backup (two in
@@ -348,6 +451,24 @@ pub async fn backup_save(app: AppHandle, settings: Value, passphrase: String) ->
         Ok(json!({ "path": path.to_string_lossy(), "name": name, "secrets": secrets }))
     })
     .await
+}
+
+/// Recovery words: "new" gives a fresh phrase { words }, "list" the whole word list
+/// (for the restore's suggestions), "check" reads typed words { ok, words, problem }.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn backup_words(action: String, text: Option<String>) -> Result<Value, String> {
+    match action.as_str() {
+        "new" => Ok(json!({ "words": new_phrase()? })),
+        "list" => Ok(json!(words())),
+        "check" => {
+            let t = text.unwrap_or_default();
+            Ok(match read_phrase(&t) {
+                Ok(w) => json!({ "ok": true, "words": w }),
+                Err((u, c)) => json!({ "ok": false, "unknown": u, "problem": phrase_problem(&u, c, t.split_whitespace().count()) }),
+            })
+        }
+        _ => Err("Unknown action.".into()),
+    }
 }
 
 /// The backups found in the Downloads folder: [{ name, path, info }], newest first.
@@ -397,7 +518,14 @@ pub async fn backup_restore(app: AppHandle, text: String, passphrase: String) ->
         let mut restored = vec!["settings"];
         let keys_left = doc["secrets"].is_object() && passphrase.is_empty();
         if doc["secrets"].is_object() && !passphrase.is_empty() {
-            let plain = open(&doc["secrets"], &passphrase)?;
+            // Recovery words are read as typed (any case, first 4 letters) and checked
+            // first, so a typo is named instead of "does not open".
+            let pass = if doc["lock"]["kind"] == "words" {
+                read_phrase(&passphrase).map_err(|(u, c)| phrase_problem(&u, c, passphrase.split_whitespace().count()))?.join(" ")
+            } else {
+                passphrase.clone()
+            };
+            let plain = open(&doc["secrets"], &pass)?;
             let secrets: Value = serde_json::from_slice(&plain).map_err(|_| "The keys and tokens in this backup are damaged.")?;
             restored.extend(apply_secrets(&app, &secrets)?);
         }
@@ -421,6 +549,30 @@ pub async fn backup_restore(app: AppHandle, text: String, passphrase: String) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_words_follow_bip39() {
+        // The official BIP39 test vectors (English, 128 bits).
+        assert_eq!(phrase_from(&[0u8; 16]).join(" "), "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about");
+        assert_eq!(phrase_from(&[0x7f; 16]).join(" "), "legal winner thank year wave sausage worth useful legal winner thank yellow");
+        assert_eq!(phrase_from(&[0x80; 16]).join(" "), "letter advice cage absurd amount doctor acoustic avoid letter advice cage above");
+        assert_eq!(phrase_from(&[0xff; 16]).join(" "), "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong");
+        assert_eq!(words().len(), 2048);
+        // Typed loosely: capitals, numbers, commas, first 4 letters.
+        let w = read_phrase("1. LEGAL 2. winn, thank year wave saus worth useful legal winner thank yell").unwrap();
+        assert_eq!(w.join(" "), "legal winner thank year wave sausage worth useful legal winner thank yellow");
+        // Unknown words are named; a short phrase is counted; a swap fails the checksum.
+        assert_eq!(read_phrase("legal winner thank year wave sausage worth useful legal winner thank yellowx").unwrap_err(), (vec![12], true));
+        assert_eq!(read_phrase("legal winner thank").unwrap_err(), (vec![], false));
+        assert_eq!(read_phrase("winner legal thank year wave sausage worth useful legal winner thank yellow").unwrap_err(), (vec![], true));
+        assert!(phrase_problem(&[], true, 12).contains("do not belong together"));
+        assert!(phrase_problem(&[3, 5], true, 12).starts_with("Words 3, 5 are not in the word list"));
+        // "abo" is too short to stand for one word; two new phrases differ.
+        assert_eq!(read_phrase("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abo").unwrap_err(), (vec![12], true));
+        assert_ne!(new_phrase().unwrap(), new_phrase().unwrap());
+        let p = new_phrase().unwrap();
+        assert_eq!(read_phrase(&p.join(" ")).unwrap(), p);
+    }
 
     #[test]
     fn keys_open_only_with_their_passphrase() {

@@ -545,7 +545,7 @@ pub async fn cloud_push(app: AppHandle, settings: Value, base: String, force: bo
         // A backup document: with "Sync keys too", the keys locked with the sync code.
         let mut st = load(&app);
         let code = if st["keys"] == json!(true) { text(&st["code"]).unwrap_or("").to_string() } else { String::new() };
-        let mut doc = backup::make(&app, &settings, &code, if code.is_empty() { 1 } else { backup::ROUNDS })?;
+        let mut doc = backup::make(&app, &settings, &code, if code.is_empty() { 1 } else { backup::ROUNDS }, false)?;
         let token = access_token(&app)?;
         let found = find_file(&token)?;
         let id = match &found {
