@@ -39,7 +39,14 @@ drives are credited in [CREDITS.md](CREDITS.md).
    read a model file, VastDeck updates Ollama once and tries again. Files of a type
    Ollama cannot read at all (a fork's own, such as the 1-bit PTQ1_0 or PQ2_0) are
    greyed out in the list of sizes, and their load error says so instead of blaming the
-   GPU's memory.
+   GPU's memory. **Show drafts, side files and unfinished uploads** (unticked as it
+   comes) lists what is otherwise hidden: repositories and files named as drafts, tests
+   or revisions, side files, types Ollama cannot read, and repositories added in the
+   last 3 hours, which may still be uploading (they show by themselves once older).
+   **Gated models** (a page that asks you to accept terms) work with a Hugging Face
+   read token under Keys for the chat: VastDeck lists their files with it and
+   downloads the file on the instance itself, then hands it to Ollama; the token is
+   never saved there.
    An **alarm** rings when an instance starts running (after loading, or when a stopped one starts again), so you can do
    something else while an on-demand rental pulls its image. Choose the sound (alarm
    clock, siren, digital beeps, klaxon, phone ring or chime) and the volume in card 5,
@@ -231,6 +238,14 @@ it up. Templates other than Open WebUI and Ollama were checked only against Vast
 list, not rented.
 
 <img src="docs/img/templates.png" alt="Select template: Vast's own list, filtered to Ollama" width="640">
+
+**Include possibly modified GPUs** (Options, unticked as it comes): cards that report
+more memory than they are sold with (a CMP 170HX with 64 GB, an RTX 2080 Ti with 22 GB)
+are modified or unlocked. Unticked they are left out of the offers, the GPU lists, the
+recommendation and Fits on; ticked they come back, marked *Possibly modified* with the
+memory they were sold with, and for mining cards (CMP) their trade-off: a PCIe x4 link,
+so models load slowly and several cards together work poorly, while one card chats at
+its memory's speed.
 
 **Helper model** (Options) puts a small second model on the instance (Llama 3.2 3B,
 Gemma 3 1B or Qwen2.5 3B) for chat titles, tags and follow-up suggestions (Open WebUI's
