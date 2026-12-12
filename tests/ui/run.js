@@ -392,7 +392,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const hits = [
       {id: "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", downloads: 4601973, likes: 2751, created: "2026-08-16", uncensored: true},
       {id: "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF", downloads: 2935089, likes: 657, created: "2026-12-04", uncensored: true, pullable: "no"},
-      {id: "unsloth/Qwen3.8-27B-GGUF", downloads: 9000000, likes: 4000, created: "2026-08-10", uncensored: false}];
+      {id: "unsloth/Qwen3.8-27B-GGUF", downloads: 9000000, likes: 4000, created: "2026-08-10", uncensored: false},
+      {id: "me/Qwen3-8B-abliterated-draft-GGUF", downloads: 10, likes: 0, created: "2026-12-01", uncensored: true, draft: true},
+      {id: "me/Qwen3-14B-abliterated-GGUF", downloads: 2, likes: 0, created: "2026-12-12", createdAt: new Date(Date.now() - 20 * 60000).toISOString(), uncensored: true}];
     const files = {"huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF": {repo: "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", ctx: 262144, files: [
       {file: "Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", quant: "Q4_K_M", tag: "Huihui-Qwen3.8-27B-abliterated-Q4_K_M.gguf", size_gb: 16.6},
       {file: "Huihui-Qwen3.8-27B-abliterated-IQ2.gguf", quant: "IQ2", tag: "Huihui-Qwen3.8-27B-abliterated-IQ2.gguf", size_gb: 7.9},
@@ -412,12 +414,20 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(rows.length === 3 && rows[0].includes('Ollama library') && rows[1] === hits[0].id, 'abliterated results (plus the typed-name row): ' + rows.join(' | '));
     const off = t.page.locator('#model-results .offer.off');
     ok((await off.count()) === 1 && /cannot pull/.test(await off.innerText()) && (await off.locator('button').count()) === 0, 'an upload split over several files is listed but cannot be chosen');
-    ok(/1 abliterated model\(s\).*that Ollama can pull.*1 more cannot be pulled/.test(await t.text('txt-model')), 'the count says how many are usable: ' + await t.text('txt-model'));
+    ok(/1 abliterated model\(s\).*that Ollama can pull.*1 more cannot be pulled.* 2 more are drafts or unfinished uploads, hidden/.test(await t.text('txt-model')), 'the count says how many are usable, and how many are hidden: ' + await t.text('txt-model'));
+    // Show drafts…: listed, with the reason; a new repository may still be uploading.
+    await t.page.check('#opt-showdraft');
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer')].some(r => /may still be uploading/.test(r.textContent)));
+    const extra = await t.page.locator('#model-results .offer').allInnerTexts();
+    ok(extra.some(x => /draft-GGUF/.test(x) && /named as a draft, test or revision/.test(x)) && extra.some(x => /14B/.test(x) && /added 2\d minutes ago: it may still be uploading/.test(x)),
+       'shown when asked, each with its reason');
+    await t.page.fill('#in-model', 'qwen'); await t.page.click('#btn-model-search');
+    await t.page.waitForSelector('#model-results .offer');
     ok((await t.fake()).searches[0].abliterated === true && (await t.fake()).searches[0].query === 'qwen', 'search sent with the abliterated filter');
     await t.page.locator('#seg-kind button', {hasText: 'Regular'}).click();
-    await t.page.waitForFunction(() => window.__FAKE.searches.length === 2);
+    await t.page.waitForFunction(() => window.__FAKE.searches.length === 4);
     await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('unsloth/')));
-    ok((await t.fake()).searches[1].abliterated === false, 'toggle re-runs the search as Regular');
+    ok((await t.fake()).searches[3].abliterated === false, 'toggle re-runs the search as Regular');
     await t.page.locator('#seg-kind button', {hasText: 'Abliterated'}).click();
     await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('huihui-ai/')));
     await t.page.locator('#model-results .offer', {hasText: 'huihui-ai/'}).locator('button').click();
@@ -3208,7 +3218,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(/^GLM-4\.6-Derestricted-v3-i1 was taken out of the model list: it is a side file of the model \(0\.7 GB\), not the model itself\..* Weird was taken out/.test(await t.text('txt-model')) &&
        await t.page.evaluate(() => document.getElementById('txt-model').classList.contains('warn')), 'and says so: ' + await t.text('txt-model'));
     // A name with no size in it: the base model's weights tell the side file apart.
-    await t.page.evaluate(() => showModelFiles('u/NoSize-GGUF'));
+    await t.page.evaluate(() => { document.getElementById('opt-showdraft').checked = true; return showModelFiles('u/NoSize-GGUF'); });
     await t.page.waitForFunction(() => document.querySelectorAll('#model-results .offer').length === 3);
     const r = await t.page.evaluate(() => [...document.querySelectorAll('#model-results .offer')].map(x => [x.querySelector('b').textContent, x.classList.contains('side'), x.querySelector('small').textContent]));
     ok(r[2][0] === 'NoSize.extra.gguf · 0.8 GB' && r[2][1] && !r[1][1] && /; it has 120\.5 billion weights\.$/.test(r[0][2]), 'a 0.8 GB file of a 120.5B model is a side file: ' + JSON.stringify(r));

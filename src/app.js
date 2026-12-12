@@ -706,6 +706,7 @@ function resultRow(title, small, btnText, onClick){
   return row;
 }
 async function searchModels(){
+  lastFiles = "";
   const input = $("in-model"), box = $("model-results");
   if(tookSecret(input, "txt-model")) return;
   const q = input.value.trim();
@@ -723,16 +724,23 @@ async function searchModels(){
     // Hugging Face itself says which uploads Ollama can pull. The ones it cannot
     // (models split over several files) stay in the list, marked, so it is clear
     // why a well-known upload is not offered.
-    let usable = 0, rated = 0;
+    let usable = 0, rated = 0, hidden = 0;
+    const all = $("opt-showdraft").checked;
     const sg = curGpu(), sn = Math.max(1, parseInt(opt.count, 10) || 1), sVram = (sg.vram || 0) * sn, sGpu = sn + "× " + sg.name + " (" + sVram + " GB)", big = [];
     list.forEach(h => {
       // A community score, where the UGI Leaderboard has tested the model this upload was made from.
       const has = typeof h.ugi === "number"; if(has) rated++;
       const score = has ? "score " + h.ugi.toFixed(1) + " uncensored, " + Number(h.natint || 0).toFixed(1) + " intelligence" : (sort === "score" ? "not rated" : "");
-      const stats = [score, fmtCount(h.downloads) + " downloads", fmtCount(h.likes) + " likes", h.created ? "added " + h.created : ""].filter(Boolean).join(" · ");
+      let stats = [score, fmtCount(h.downloads) + " downloads", fmtCount(h.likes) + " likes", h.created ? "added " + h.created : ""].filter(Boolean).join(" · ");
       // The GPU guards the search: a model whose name says it is too big for the chosen
       // GPU even at its smallest size (about 0.35 GB for a billion weights) goes last, greyed out.
       const named = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(h.id.split("/").pop()) || [])[1]);
+      // Drafts, tests and revisions by their names, and repositories made in the last
+      // hours (they may still be uploading): hidden unless asked; a new one shows by
+      // itself once it is no longer new.
+      const fresh = unfinishedAge(h.createdAt), why = h.draft ? "named as a draft, test or revision" : fresh ? "added " + fresh + ": it may still be uploading" : "";
+      if(why && !all){ hidden++; return; }
+      if(why) stats += " · " + why;
       if(h.pullable === "no"){ const r = resultRow(h.id, stats + " · split over several files, which Ollama cannot pull"); r.classList.add("off"); box.appendChild(r); }
       else if(sVram > 0 && named > 0 && named * 0.35 + 1.5 > sVram){ big.push(resultRow(h.id, stats + " · a " + named + "B model: too big for " + sGpu, "Sizes", () => showModelFiles(h.id))); }
       else { usable++; box.appendChild(resultRow(h.id, stats, "Choose size", () => showModelFiles(h.id))); }
@@ -744,14 +752,25 @@ async function searchModels(){
       score: rated ? "best " + (abl ? "uncensored" : "intelligence") + " score first" : "in download order, because none of them has a score"}[sort];
     note("txt-model", list.length
       ? usable + " " + kind + " model(s) on Hugging Face" + (q ? " for “" + q + "”" : "") + " that Ollama can pull, " + order + "." +
-        (list.length - usable - big.length > 0 ? " " + (list.length - usable - big.length) + " more cannot be pulled." : "") +
+        (list.length - usable - big.length - hidden > 0 ? " " + (list.length - usable - big.length - hidden) + " more cannot be pulled." : "") +
         (big.length ? " " + big.length + " more " + (big.length === 1 ? "is" : "are") + " too big for " + sGpu + " and listed last." : "") +
+        (hidden ? " " + hidden + " more " + (hidden === 1 ? "is a draft or an unfinished upload" : "are drafts or unfinished uploads") + ", hidden (tick Show drafts… to list them)." : "") +
         (sort === "score" || rated ? " " + rated + " of " + list.length + " have a community score (UGI Leaderboard, 0 to 100, higher is better); it only rates models someone sent in, so new ones are often missing." : "")
       : "No " + kind + " models found" + (q ? " for “" + q + "”" : "") + ". Try other words, or switch between Abliterated and Regular.", list.length ? "" : "warn");
   }catch(e){ note("txt-model", msg(e), "warn"); }
   finally{ searching = false; }
 }
+// "12 minutes ago" when `iso` is within the last 3 hours (a repository that new, or
+// changed that lately, may still be uploading), else "".
+const UNFINISHED_H = 3;
+function unfinishedAge(iso){
+  const t = Date.parse(iso || ""); if(!isFinite(t)) return "";
+  const min = Math.round((Date.now() - t) / 60000);
+  return min >= 0 && min < UNFINISHED_H * 60 ? (min < 60 ? min + " minute" + (min === 1 ? "" : "s") : Math.round(min / 6) / 10 + " hours") + " ago" : "";
+}
+let lastFiles = "";
 async function showModelFiles(repo){
+  lastFiles = repo;
   const box = $("model-results"); note("txt-model", "Reading the files of " + repo + "…");
   try{
     const r = await inv("model_files", {repo});
@@ -768,13 +787,17 @@ async function showModelFiles(repo){
     // or named so (mtp-, mmproj-). It cannot be chosen.
     const named0 = r.params > 0 ? r.params : parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short0) || [])[1]);
     const side = f => /^(mtp|mmproj|draft)[-_.]/i.test(f.file || "") || (named0 > 0 && f.size_gb < named0 * 0.15);
-    const files = (r.files || []).map(f => ({f, c: room(f), side: side(f), bad: badQuant(f.quant + " " + f.file)}));
+    const all = $("opt-showdraft").checked;
+    const files0 = (r.files || []).map(f => ({f, c: room(f), side: side(f), bad: badQuant(f.quant + " " + f.file), draft: !!f.draft}));
+    // Side files, types Ollama cannot read and draft files: hidden unless asked.
+    const files = all ? files0 : files0.filter(x => !x.side && !x.bad && !x.draft), nHidden = files0.length - files.length;
     files.filter(x => x.c === 0 && !x.side).forEach(x => { x.off = true; });
     const mFor = f => ({name: short0, custom: true, maxCtx: r.ctx || 0, defaultCtx: Math.min(r.ctx || 32768, 65536), params: r.params || 0});
     const bFor = f => ({id: r.repo + ":" + (f.tag || f.quant || ""), label: f.quant || "", size: f.size_gb});
     const rank = x => x.side ? 3 : x.bad ? 2 : x.off ? 1 : 0;
-    files.sort((a, b) => rank(a) - rank(b)).forEach(({f, c, off, side: sd, bad}) => {
+    files.sort((a, b) => rank(a) - rank(b)).forEach(({f, c, off, side: sd, bad, draft}) => {
       const title = (f.quant || f.file) + " · " + f.size_gb + " GB";
+      if(draft && !bad && !sd){ const row = resultRow(title, [f.file, "named as a draft, test or revision"].join(" · "), "Use", btn => useFile(r, f, btn)); row.classList.add("side"); box.appendChild(row); return; }
       if(bad){ const row = resultRow(title, [f.quant ? f.file : "", "its type " + bad + " is not one Ollama can read (it would fail to load)"].filter(Boolean).join(" · ")); row.classList.add("off", "side"); box.appendChild(row); return; }
       if(sd){ const row = resultRow(title, [f.file, "a side file (draft or vision part), not the model itself"].join(" · ")); row.classList.add("off", "side"); box.appendChild(row); return; }
       const fits = !vram ? "" : off ? "too big for " + gName : "fits " + gName + " with up to " + kOf(Math.min(c, r.ctx || c)) + " context";
@@ -791,7 +814,9 @@ async function showModelFiles(repo){
     box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + "." + (nOff ? " " + (nOff === nReal ? "None of them fits " : nOff + " cannot be held by ") + gName +
       (nOff === nReal ? ": Fits on… shows the GPUs that hold each one." : "; Fits on… shows the GPUs that hold them.") : "") +
       (nBad ? " " + nBad + (nBad === 1 ? " is of a type" : " are of types") + " Ollama cannot read (listed near the end)." : "") +
-      (nSide ? " " + nSide + (nSide === 1 ? " is a side file" : " are side files") + " (listed last), not the model." : ""), nOff && nOff === nReal ? "warn" : "");
+      (nSide ? " " + nSide + (nSide === 1 ? " is a side file" : " are side files") + " (listed last), not the model." : "") +
+      (nHidden ? " " + nHidden + " more (side files, drafts or types Ollama cannot read) hidden: tick Show drafts… to list them." : "") +
+      (unfinishedAge(r.changed) ? " The repository changed " + unfinishedAge(r.changed) + ": it may still be uploading, and more sizes can come (search again later)." : ""), nOff && nOff === nReal ? "warn" : "");
   }catch(e){ note("txt-model", msg(e), "warn"); }
 }
 // Adds size `f` of the model in `r` after asking Hugging Face what Ollama would really
@@ -4017,6 +4042,9 @@ function wire(){
     guarded("Provision & launch", provision);
   };
   $("btn-cancel").onclick = () => { if(busy){ act("Cancelling…", "dim"); cancelJob(); } };
+  // Show drafts…: kept on this device; the list in view is shown again with it.
+  $("opt-showdraft").checked = !!store.get("vd.showdraft", false);
+  $("opt-showdraft").onchange = () => { store.set("vd.showdraft", $("opt-showdraft").checked); if(!$("model-results").hidden){ if(lastFiles) showModelFiles(lastFiles); else searchModels(); } };
   $("btn-model-search").onclick = searchModels;
   const ms = $("sel-model-sort"); MODEL_SORTS.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; ms.appendChild(o); }); ms.value = pick.sort;
   ms.onchange = () => { pick.sort = ms.value; store.set("vd.pick", pick); if(!$("model-results").hidden || $("in-model").value.trim()) searchModels(); };

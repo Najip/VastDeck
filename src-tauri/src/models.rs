@@ -289,7 +289,7 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
             return Err("Ollama cannot pull this repository: its owner or name is not in a form Ollama accepts (for example, a name longer than 80 characters).".into());
         }
         // Context length and whether the model needs a login. Best effort.
-        let info_q = [("expand[]", "gguf".to_string()), ("expand[]", "gated".to_string()), ("expand[]", "cardData".to_string())];
+        let info_q = [("expand[]", "gguf".to_string()), ("expand[]", "gated".to_string()), ("expand[]", "cardData".to_string()), ("expand[]", "lastModified".to_string())];
         let info = get_json(&app, "Hugging Face", &format!("{HF}/api/models/{repo}"), &info_q, None).map(|(_, v)| v).unwrap_or(Value::Null);
         let gated = &info["gated"];
         if gated.as_bool().unwrap_or(false) || gated.as_str().map(|s| s != "false").unwrap_or(false) {
@@ -321,7 +321,8 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
             get_json(&app, "Hugging Face", &format!("{HF}/api/models/{b}"), &q, None).ok().filter(|(c, _)| *c == 200).and_then(|(_, v)| params_b(&v))
         });
         log(&app, false, format!("model files for {repo}: {} choice(s)", files.len()));
-        Ok(json!({ "repo": repo, "ctx": info["gguf"]["context_length"].as_u64(), "params": params, "files": files }))
+        Ok(json!({ "repo": repo, "ctx": info["gguf"]["context_length"].as_u64(), "params": params, "files": files,
+                   "changed": info["lastModified"].as_str().unwrap_or("") }))
     })
     .await
 }

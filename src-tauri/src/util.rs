@@ -387,11 +387,26 @@ pub fn search_summary(v: &Value) -> Option<Value> {
         "downloads": num(&v["downloads"]).unwrap_or(0),
         "likes": num(&v["likes"]).unwrap_or(0),
         "created": v["createdAt"].as_str().map(|s| s.chars().take(10).collect::<String>()).unwrap_or_default(),
+        // The whole time, for "added in the last hours: may still be uploading".
+        "createdAt": v["createdAt"].as_str().unwrap_or(""),
+        "draft": draft_name(id),
         "uncensored": is_uncensored(id, &v["tags"]),
         "trending": v["trendingScore"].as_f64().unwrap_or(0.0),
         // The models this upload says it was made from (used to find its score).
         "bases": base_models(&v["tags"]),
     }))
+}
+
+/// A repository or file whose name says it is not finished: a draft, a work in
+/// progress, a test, a temporary or broken upload, or a numbered revision (rev2).
+/// The page hides those unless asked (Show drafts and unfinished uploads).
+pub fn draft_name(name: &str) -> bool {
+    let l = name.to_lowercase();
+    l.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).any(|w| {
+        matches!(w, "draft" | "drafts" | "wip" | "test" | "testing" | "tmp" | "temp" | "scratch" | "broken" | "experimental"
+                    | "experiment" | "revision" | "unfinished" | "incomplete" | "untested" | "donotuse" | "deprecated" | "old")
+            || (w.len() > 3 && w.starts_with("rev") && w[3..].chars().all(|c| c.is_ascii_digit()))
+    }) || l.contains("do-not-use") || l.contains("work-in-progress")
 }
 
 /// The repositories named in a model's "base_model:..." tags, lower case, each once.
@@ -683,6 +698,7 @@ pub fn gguf_choices(tree: &Value) -> Vec<Value> {
         };
         out.push(json!({
             "file": path,
+            "draft": draft_name(path),
             "quant": label.clone().unwrap_or_default(),
             "tag": tag,
             "size_gb": (*size as f64 / 1e9 * 10.0).round() / 10.0,
@@ -1704,7 +1720,7 @@ mod tests {
         let hit = json!({ "id": "a/b-GGUF", "downloads": 4601973, "likes": 2751, "private": false,
                           "pipeline_tag": "image-text-to-text", "createdAt": "2026-08-16T13:18:55.000Z", "tags": ["gguf"] });
         let s = search_summary(&hit).unwrap();
-        assert_eq!(s, json!({ "id": "a/b-GGUF", "downloads": 4601973u64, "likes": 2751, "created": "2026-08-16", "uncensored": false, "trending": 0.0, "bases": [] }));
+        assert_eq!(s, json!({ "id": "a/b-GGUF", "downloads": 4601973u64, "likes": 2751, "created": "2026-08-16", "createdAt": "2026-08-16T13:18:55.000Z", "draft": false, "uncensored": false, "trending": 0.0, "bases": [] }));
         assert!(search_summary(&json!({ "id": "a/embed-GGUF", "pipeline_tag": "sentence-similarity" })).is_none());
         assert!(search_summary(&json!({ "id": "a/secret", "private": true })).is_none());
         assert!(search_summary(&json!({ "id": "a/untagged-GGUF" })).is_some());
@@ -1794,7 +1810,7 @@ mod tests {
         ]);
         let c = gguf_choices(&tree);
         assert_eq!(c.len(), 2);
-        assert_eq!(c[0], json!({ "file": "Llama-3.2-1B-Instruct-IQ3_M.gguf", "quant": "IQ3_M", "tag": "Llama-3.2-1B-Instruct-IQ3_M.gguf", "size_gb": 0.7 }));
+        assert_eq!(c[0], json!({ "file": "Llama-3.2-1B-Instruct-IQ3_M.gguf", "draft": false, "quant": "IQ3_M", "tag": "Llama-3.2-1B-Instruct-IQ3_M.gguf", "size_gb": 0.7 }));
         assert_eq!(c[1]["quant"], "Q4_K_M");
         assert_eq!(c[1]["size_gb"], 0.8);
         assert!(!only_split_files(&tree));
@@ -1878,6 +1894,16 @@ mod tests {
         assert_eq!(create_body("x", 50, "vastdeck", &env, "", Some(0.25), None, None)["price"], 0.25);
         let t = create_body("", 50, "vastdeck", &env, "entrypoint.sh", None, Some("1ead0b0e0d216936a5e8781d2f45288c"), None);
         assert!(t.get("runtype").is_none() && t.get("image").is_none() && t["template_hash_id"] == "1ead0b0e0d216936a5e8781d2f45288c");
+    }
+
+    #[test]
+    fn unfinished_names() {
+        for n in ["me/Qwen3-8B-draft-GGUF", "me/llama-WIP", "me/model-test-GGUF", "me/x-rev2-GGUF", "a-do-not-use.gguf", "x_old.Q4_K_M.gguf", "me/Experimental-7B"] {
+            assert!(draft_name(n), "{n}");
+        }
+        for n in ["huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF", "me/Latest-7B", "me/Revisionist-7B", "me/protest-8B", "bartowski/Qwen3-8B-GGUF"] {
+            assert!(!draft_name(n), "{n}");
+        }
     }
 
     #[test]
