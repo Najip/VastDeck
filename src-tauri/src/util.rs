@@ -1136,6 +1136,15 @@ pub fn create_body(image: &str, disk: u32, label: &str, env: &Value, onstart: &s
 
 /// The body of Vast's "update instance" request (PUT /instances/update_template/{id}/):
 /// Vast recreates the instance with it, and refuses it without the image.
+/// open-webui's own image, VastDeck's old default: Vast's SSH setup cannot install SSH
+/// on it any more. Repair SSH moves such an instance to VastDeck's build of it
+/// (docker/Dockerfile), which has SSH. Any other image is kept.
+pub const OLD_IMAGE: &str = "ghcr.io/open-webui/open-webui:ollama";
+pub const VASTDECK_IMAGE: &str = "ghcr.io/najip/vastdeck:ollama";
+pub fn repair_image(cur: &str) -> &str {
+    if cur.trim() == OLD_IMAGE { VASTDECK_IMAGE } else { cur }
+}
+
 pub fn update_body(id: u64, image: &str, onstart: &str) -> Value {
     json!({ "id": id, "image": image, "onstart": onstart })
 }
@@ -1767,6 +1776,8 @@ mod tests {
 
     #[test]
     fn the_update_request_names_the_image() {
+        assert_eq!(repair_image("ghcr.io/open-webui/open-webui:ollama"), VASTDECK_IMAGE);
+        assert_eq!(repair_image("vastai/openwebui:latest"), "vastai/openwebui:latest");
         let b = update_body(65390435, "ghcr.io/open-webui/open-webui:ollama", "echo hi");
         assert_eq!(b, json!({"id": 65390435u64, "image": "ghcr.io/open-webui/open-webui:ollama", "onstart": "echo hi"}));
     }

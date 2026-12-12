@@ -256,7 +256,11 @@ function gpuTuned(g){
   return t ? Object.assign({}, g, {opt: Object.assign({}, g.opt, t), tuned: true}) : g;
 }
 const rentalNow = () => psUsed("rental");
-const rentalImage = () => rentalNow().image || CAT.image;
+// open-webui's own image, the old default, gets no SSH on Vast any more (see
+// docker/Dockerfile): a preset that still names it rents VastDeck's build instead.
+const OLD_IMAGE = "ghcr.io/open-webui/open-webui:ollama";
+const fixImage = i => (i || "").trim() === OLD_IMAGE ? CAT.image : i;
+const rentalImage = () => fixImage(rentalNow().image) || CAT.image;
 // What the model server on the instance is started with. Open WebUI is named
 // VastDeck: it shows itself as "VastDeck (Open WebUI)", keeping its own name and logo
 // beside ours. A template's own WEBUI_NAME wins.

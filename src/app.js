@@ -30,7 +30,9 @@ const CAT = {
   ],
   stacks:[{key:"ollama",name:"Ollama"},{key:"vllm",name:"vLLM"}],
   // Image used for automatic rentals: Ollama and the Open WebUI chat in one container.
-  image:"ghcr.io/open-webui/open-webui:ollama",
+  // VastDeck's own build of open-webui:ollama with SSH added (docker/Dockerfile):
+  // Vast's SSH setup cannot install SSH on open-webui's own image any more.
+  image:"ghcr.io/najip/vastdeck:ollama",
   // Label put on instances VastDeck rents, so it can find them again later.
   label:"vastdeck",
   // Built-in presets (presets.js). A person's changes are kept apart from these, so
@@ -50,7 +52,7 @@ const CAT = {
     admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
     github:[{id:"read", name:"Read only (recommended)", on:true, readonly:true, toolsets:["context", "repos", "issues", "pull_requests", "actions"]}],
     memories:[{id:"none", name:"No memories", text:""}],
-    rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/open-webui/open-webui:ollama", keep:"-1", flash:true, env:"", deck:null}]
+    rental:[{id:"default", name:"VastDeck default", image:"ghcr.io/najip/vastdeck:ollama", keep:"-1", flash:true, env:"", deck:null}]
   },
   // VastDeck's GitHub App, for signing in with a code (ghapp.rs). Its client ID is
   // public; VastDeck holds no secret of it.
@@ -2898,7 +2900,8 @@ async function repairSsh(id){
   id = id || conn.id;
   if(!id) throw "Follow an instance first.";
   conn.wantTunnel = false; try{ await inv("tunnel_stop"); }catch(e){}
-  act("Repairing SSH on instance #" + id + ": Vast makes it again on the same machine, with a start-up that installs and starts an SSH server when the image has none…", "step");
+  act("Repairing SSH on instance #" + id + ": Vast makes it again on the same machine, with a start-up that installs and starts an SSH server when the image has none" +
+      " (an instance on open-webui's own image moves to VastDeck's build of it, which has SSH)…", "step");
   await inv("vast_update_onstart", {id, onstart: onstartScript(conn.id === id ? conn.tpl : null)});
   conn.status = "recycling"; conn.sshOk = ""; saveConn(); pollTunnel();
   act("Instance #" + id + " is being made again with the SSH repair. VastDeck reconnects when it runs.", "good");

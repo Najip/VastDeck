@@ -163,7 +163,7 @@
       { "id": "none", "name": "No memories", "text": "" }
     ],
     "rental": [
-      { "id": "default", "name": "VastDeck default", "image": "ghcr.io/open-webui/open-webui:ollama", "keep": "-1", "flash": true, "env": "", "deck": null }
+      { "id": "default", "name": "VastDeck default", "image": "ghcr.io/najip/vastdeck:ollama", "keep": "-1", "flash": true, "env": "", "deck": null }
     ]
   },
   "toolGuides": {
