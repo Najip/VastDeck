@@ -1134,6 +1134,12 @@ pub fn create_body(image: &str, disk: u32, label: &str, env: &Value, onstart: &s
     body
 }
 
+/// The body of Vast's "update instance" request (PUT /instances/update_template/{id}/):
+/// Vast recreates the instance with it, and refuses it without the image.
+pub fn update_body(id: u64, image: &str, onstart: &str) -> Value {
+    json!({ "id": id, "image": image, "onstart": onstart })
+}
+
 /// True for a Vast template's hash: 32 hexadecimal characters.
 pub fn template_hash_ok(h: &str) -> bool {
     h.len() == 32 && h.chars().all(|c| c.is_ascii_hexdigit())
@@ -1757,6 +1763,12 @@ mod tests {
         assert_eq!(files, vec!["Q4_K_M", "Q8_0", "Qwen4-35B-A3B-Uncensored"]);
         // A repository of one unlabelled file keeps it.
         assert_eq!(gguf_choices(&json!([{ "type": "file", "size": 900000000u64, "path": "tiny.gguf" }])).len(), 1);
+    }
+
+    #[test]
+    fn the_update_request_names_the_image() {
+        let b = update_body(65390435, "ghcr.io/open-webui/open-webui:ollama", "echo hi");
+        assert_eq!(b, json!({"id": 65390435u64, "image": "ghcr.io/open-webui/open-webui:ollama", "onstart": "echo hi"}));
     }
 
     #[test]

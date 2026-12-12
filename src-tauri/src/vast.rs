@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok, create_body};
+use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok, create_body, update_body};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -555,7 +555,11 @@ pub async fn vast_update_onstart(app: AppHandle, id: u64, onstart: String) -> Re
         if onstart.trim().is_empty() || onstart.len() > 16_000 {
             return Err("The start-up script is empty or too long.".into());
         }
-        let v = call(&app, "PUT", &format!("/instances/update_template/{id}/"), &[], Some(json!({ "id": id, "onstart": onstart })), false)?;
+        // Vast wants the image with it ("image must be a str"): the one the instance runs.
+        let cur = call(&app, "GET", &format!("/instances/{id}/"), &[("owner", "me".to_string())], None, true)?;
+        let image = cur["instances"]["image_uuid"].as_str().map(str::trim).filter(|i| !i.is_empty())
+            .ok_or("Vast.ai did not say which image the instance runs, so it cannot be made again.")?.to_string();
+        let v = call(&app, "PUT", &format!("/instances/update_template/{id}/"), &[], Some(update_body(id, &image, &onstart)), false)?;
         if v["success"] == json!(false) {
             return Err(format!("Vast.ai did not take the new start-up script: {}", v["msg"].as_str().unwrap_or("no reason given")));
         }
