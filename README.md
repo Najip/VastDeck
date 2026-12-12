@@ -60,6 +60,8 @@ rental asks; an instance that worked before reports its failures as usual. Untic
 **When a new rental cannot be reached, ask me…** to get the old behaviour (the error,
 and the instance left as it is).
 
+<img src="docs/img/keep-or-destroy.png" alt="Asked whether to keep or destroy a new instance that cannot be reached" width="520">
+
 **The idle guard** (card 5, off as it comes) acts for you when you forget an instance:
 tick **When a running instance sits idle, act for me**, choose **Stop it** or **Destroy
 it** and a time (10 minutes to 4 hours, or any number of minutes from 5 to 1440). An
@@ -152,6 +154,8 @@ single card holds it, or when they cost much less. **Use this** switches the GPU
 number of cards and the size together. Pressing a greyed-out model in the list, or
 **GPUs that hold it** under a model that does not fit, shows the same.
 
+<img src="docs/img/fits-on.png" alt="Fits on… under a size the GPU cannot hold: GPU setups that can, one card first" width="760">
+
 **Template** (step 4 of the Deck, above Find offers) says what the rented machine
 starts with. As it comes it is VastDeck's own setup (the rental template on the
 Presets tab: Open WebUI and Ollama, reached only through the SSH tunnel).
@@ -176,6 +180,8 @@ through its tunnel:
 A virtual machine, or a template without direct SSH, is greyed out: VastDeck cannot set
 it up. Templates other than Open WebUI and Ollama were checked only against Vast's
 list, not rented.
+
+<img src="docs/img/templates.png" alt="Select template: Vast's own list, filtered to Ollama" width="640">
 
 **Disk** is Auto by default and says what it is made of: the image (Open WebUI and
 Ollama, about 10 GB), the model, 5 GB spare, and at least 40 GB. **Models kept** adds
@@ -243,12 +249,16 @@ words, so each is told apart by its first 4 letters, and the last word carries a
 checksum. **My own passphrase** (8 characters or more, typed twice) is still there for
 those who prefer it. Keep the words safe: nobody can unlock the keys without them.
 
+<img src="docs/img/backup-words.png" alt="Twelve recovery words to write down" width="520">
+
 To restore a backup locked with words, VastDeck shows 12 numbered boxes with
 suggestions from the list: type the words (a space moves to the next box), or paste
 all of them into the first box. The first 4 letters of each word are enough, capitals
 do not matter, and a word not in the list is marked and named. With all 12 in, VastDeck
 says whether they belong together, so a mistyped or swapped word is caught before the
 restore. Left empty, only the settings come back.
+
+<img src="docs/img/restore-words.png" alt="Twelve numbered word boxes, filled with the first 4 letters of each word" width="520">
 
 The file restores in VastDeck on any system and processor (Windows, macOS, Linux or
 Android; x64 or arm64) from the same card: **Choose a backup file**, or press **Use** on

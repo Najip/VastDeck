@@ -32,6 +32,8 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   up to the model's own limit; the plan and the recommended GPU follow it.
 - **Idle guard** — stops or destroys a running instance whose GPU sat idle for a time
   you choose, after a warning you can answer.
+- **A new rental that cannot be reached** — asks (with the alarm) whether to keep trying,
+  keep it or destroy it; unanswered, destroys it after the time set, or waits.
 - **Alarm** — rings when an instance starts running (sound, volume, how long it rings and on/off in card 5),
   with careful status checks so on-demand waiting needs no watching.
 - **Reserved rentals** — rent on demand, interruptible or reserved (prepaid for a
@@ -71,8 +73,9 @@ chat backend. VastDeck **orchestrates**; it does no inference itself.
   own hidden folder there; OneDrive, Dropbox and WebDAV are coming). Keys go too only if
   you turn it on, locked with a sync code that you type or scan on the other device.
 - **Backup and restore** — one file that moves VastDeck to another device, whatever
-  its system or processor; the keys and tokens go along only locked with a
-  passphrase.
+  its system or processor; the keys and tokens go along only locked, with 12
+  recovery words VastDeck makes (typed back into word boxes, 4 letters each) or a
+  passphrase of your own.
 - **On the web** — the chat on an address of your own domain, or on a quick link
   for listed email addresses, through a Cloudflare Tunnel run on this device.
 - **Sharing** — an optional switch lets other devices on the local network open the
