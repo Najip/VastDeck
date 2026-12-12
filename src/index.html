@@ -302,6 +302,10 @@
             <label for="sel-askfail">If I do not answer</label>
             <select id="sel-askfail"></select>
           </div>
+          <div class="alarm-row" id="onquit-row">
+            <label for="sel-onquit">When I close VastDeck while instances run</label>
+            <select id="sel-onquit"></select>
+          </div>
           <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance starts running</label>
           <div class="alarm-row" id="alarm-row">
             <select id="sel-alarm" aria-label="Alarm sound"></select>
@@ -569,6 +573,7 @@
     <h2>Before you go</h2>
     <p id="quit-txt"></p>
     <div class="btns">
+      <label class="chk" style="flex-basis:100%"><input type="checkbox" id="quit-remember" /> Remember my choice: next time do it without asking (change it in card 5)</label>
       <button class="btn sm danger" id="quit-destroy">Destroy it and quit</button>
       <button class="btn sm" id="quit-stop">Stop it and quit</button>
       <button class="btn sm" id="quit-leave">Quit, leave it running</button>

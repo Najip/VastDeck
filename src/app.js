@@ -3601,9 +3601,17 @@ async function drawingSet(){
 }
 
 // ---------------------------------------------------------------- closing the window
+// What closing does while VastDeck's instances run: ask (as it comes), or what was
+// remembered from the question ("Remember my choice"), changed back in card 5.
+const ONQUIT = [["ask", "Ask me"], ["destroy", "Destroy them"], ["stop", "Stop them"], ["leave", "Leave them running"]];
+let onQuit = (v => ONQUIT.some(o => o[0] === v) ? v : "ask")(store.get("vd.onquit", "ask"));
+function setOnQuit(v){ onQuit = v; store.set("vd.onquit", v); if($("sel-onquit")) $("sel-onquit").value = v; }
 function showQuit(){
   const list = ownBilling();
   if(!list.length){ inv("app_quit").catch(() => {}); return; }
+  // The remembered choice, without asking; a reserved instance is still asked about
+  // before it is destroyed (destroying early costs the discount back and a fee).
+  const auto = onQuit !== "ask" && !(onQuit === "destroy" && list.some(i => reservedOf(i.id)));
   const one = list.length === 1, rate = list.reduce((t, i) => t + (Number(i.dph) || 0), 0);
   $("quit-txt").textContent = one
     ? "Instance #" + list[0].id + " is still running" + (rate ? " and costs $" + rate.toFixed(3) + " an hour" : "") + ". It keeps billing after VastDeck closes. What should happen to it?"
@@ -3614,8 +3622,12 @@ function showQuit(){
   $("quit-destroy").textContent = one ? "Destroy it and quit" : "Destroy them and quit";
   $("quit-stop").textContent = one ? "Stop it and quit" : "Stop them and quit";
   $("quit-leave").textContent = one ? "Quit, leave it running" : "Quit, leave them running";
-  $("quit-err").textContent = ""; $("quit").hidden = false;
+  $("quit-err").textContent = ""; $("quit-remember").checked = false; $("quit-remember").dispatchEvent(new Event("change")); $("quit").hidden = false;
+  if(auto){
+    quitRun(onQuit === "leave" ? null : () => endOwn(onQuit), "Doing what you chose to be remembered: " + ONQUIT.find(o => o[0] === onQuit)[1].toLowerCase() + "… (card 5 changes it)");
+  }
 }
+let quitRun = () => {};
 // Stops or destroys every instance the close question named.
 async function endOwn(how){
   for(const i of ownBilling()){
@@ -3624,14 +3636,30 @@ async function endOwn(how){
   }
 }
 function wireQuit(){
-  const run = async (fn) => {
-    $("quit-err").textContent = "Working…";
+  const run = quitRun = async (fn, say) => {
+    $("quit-err").textContent = say || "Working…";
     try{ if(fn){ await cancelJob(); await fn(); } await inv("app_quit"); }
     catch(e){ $("quit-err").textContent = "That did not work: " + msg(e) + " — try again, or close the window once more to quit anyway."; }
   };
-  $("quit-destroy").onclick = () => run(() => endOwn("destroy"));
-  $("quit-stop").onclick = () => run(() => endOwn("stop"));
-  $("quit-leave").onclick = () => run(null);
+  const keep = how => { if($("quit-remember").checked) setOnQuit(how); };
+  // Destroying every time from now on is asked once more: the first click with the
+  // tick on only arms the button.
+  let armed = false;
+  const disarm = () => { armed = false; $("quit-destroy").textContent = ownBilling().length > 1 ? "Destroy them and quit" : "Destroy it and quit"; };
+  $("quit-remember").onchange = disarm;
+  $("quit-destroy").onclick = () => {
+    if($("quit-remember").checked && !armed){
+      armed = true; $("quit-destroy").textContent = "Sure? Destroy now and every time";
+      $("quit-err").textContent = "With the tick on, VastDeck destroys running instances every time you close it, without asking. Click again to confirm, or untick to destroy only this time.";
+      return;
+    }
+    keep("destroy"); run(() => endOwn("destroy"));
+  };
+  $("quit-stop").onclick = () => { keep("stop"); run(() => endOwn("stop")); };
+  $("quit-leave").onclick = () => { keep("leave"); run(null); };
+  const sel = $("sel-onquit"); sel.innerHTML = "";
+  ONQUIT.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sel.appendChild(o); });
+  sel.value = onQuit; sel.onchange = () => setOnQuit(sel.value);
   // Sent again, so the next close asks again too.
   $("quit-stay").onclick = () => { $("quit").hidden = true; guardOn = null; updateGuard(); };
 }

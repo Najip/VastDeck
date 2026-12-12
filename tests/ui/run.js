@@ -199,6 +199,53 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('E2. closing: remember the choice (destroy asked twice), card 5 changes it, a reserved one is still asked about');
+  {
+    const inst = id => ({id, label: "vastdeck", status: "running", intended: "running", msg: "", gpu: "RTX 5090", dph: 0.6, start: 1765000000, addrs: [addrs[1]]});
+    const cn = id => ({'vd.conn': {id, host: "ssh4.vast.ai", port: 12345, addrs: [addrs[1]], status: "running", sshOk: "ssh4.vast.ai:12345", dph: 0.6, ollamaPort: 11434, chatPort: 8080, localChat: 8080}});
+    let t = await open(browser, {instances: [inst(92)]}, cn(92));
+    await t.page.waitForTimeout(150);
+    ok(await t.page.inputValue('#sel-onquit') === 'ask', 'card 5: closing asks, as it comes');
+    await t.page.evaluate(() => window.__FAKE.emit('vd-close-asked', null));
+    await t.page.check('#quit-remember');
+    await t.page.click('#quit-destroy');
+    ok(await t.text('quit-destroy') === 'Sure? Destroy now and every time' && /every time you close it/.test(await t.text('quit-err')) && (await t.fake()).quit === 0 &&
+       (await t.fake()).instances.length === 1, 'Destroy with the tick on asks once more, nothing done yet');
+    await t.page.uncheck('#quit-remember');
+    ok(await t.text('quit-destroy') === 'Destroy it and quit', 'untick: back to a plain Destroy');
+    await t.page.check('#quit-remember');
+    await t.page.click('#quit-stop');
+    await t.page.waitForFunction(() => window.__FAKE.quit === 1, null, {timeout: 5000});
+    ok(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.onquit'))) === 'stop', 'Stop with the tick on: remembered at once (nothing is lost by stopping)');
+    await t.ctx.close();
+    // Next start: the remembered choice is done without asking; card 5 shows it.
+    t = await open(browser, {instances: [inst(93)]}, Object.assign(cn(93), {'vd.onquit': 'stop'}));
+    await t.page.waitForTimeout(150);
+    ok(await t.page.inputValue('#sel-onquit') === 'stop', 'card 5 shows the remembered choice');
+    await t.page.evaluate(() => window.__FAKE.emit('vd-close-asked', null));
+    await t.page.waitForFunction(() => window.__FAKE.quit === 1, null, {timeout: 5000});
+    ok(calls(await t.fake(), 'vast_set_state').some(c => c[1].id === 93 && c[1].state === 'stopped') && /Doing what you chose to be remembered: stop them/.test(await t.text('quit-err')),
+       'closing again: stopped and quit without asking');
+    await t.page.selectOption('#sel-onquit', 'ask');
+    ok(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.onquit'))) === 'ask', 'card 5 sets it back to asking');
+    await t.ctx.close();
+    // Destroy remembered, after the second confirmation; a reserved instance is still asked about.
+    t = await open(browser, {instances: [inst(94)]}, cn(94));
+    await t.page.waitForTimeout(150);
+    await t.page.evaluate(() => window.__FAKE.emit('vd-close-asked', null));
+    await t.page.check('#quit-remember'); await t.page.click('#quit-destroy'); await t.page.click('#quit-destroy');
+    await t.page.waitForFunction(() => window.__FAKE.quit === 1, null, {timeout: 5000});
+    ok(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.onquit'))) === 'destroy' && (await t.fake()).instances.length === 0, 'confirmed: destroyed, and remembered');
+    await t.ctx.close();
+    t = await open(browser, {instances: [inst(95)]}, Object.assign(cn(95), {'vd.onquit': 'destroy'}));
+    await t.page.waitForTimeout(150);
+    await t.page.evaluate(() => { reservedSet(95, {months: 1, until: Date.now() / 1000 + 86400 * 20}); window.__FAKE.emit('vd-close-asked', null); });
+    await t.page.waitForTimeout(300);
+    ok((await t.fake()).quit === 0 && (await t.fake()).instances.length === 1 && /reserved/.test(await t.text('quit-txt')), 'a reserved instance: asked, not destroyed by the remembered choice');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('F. pasted SSH line; SSH line parser');
   {
     const inst = {id: 91, label: "", status: "running", intended: "running", msg: "", gpu: "H200", dph: 3.4, start: 1765000000, addrs: [{host: "ssh7.vast.ai", port: 30022, kind: "relay"}]};

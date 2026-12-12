@@ -48,7 +48,11 @@ drives are credited in [CREDITS.md](CREDITS.md).
    minutes, in one request for all your instances). When Vast answers "too many
    requests" it waits longer, so the checks never look like spam.
 5. When you finish, click **Destroy instance** so billing stops. VastDeck also asks
-   about it when you close the window while an instance is still running.
+   about it when you close the window while an instance is still running: destroy,
+   stop, or leave it running. Tick **Remember my choice** to have it done without asking
+   next time (choosing Destroy that way asks once more to be sure); **When I close
+   VastDeck while instances run** in card 5 shows the choice and sets it back to **Ask
+   me**. A reserved instance is still asked about before a remembered Destroy.
 
 **A new rental that cannot be reached** (card 5, on as it comes). While a new rental
 starts, **The machine, as Vast sees it** (under Activity) shows what Vast's logs say,
