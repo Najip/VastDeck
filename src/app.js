@@ -741,19 +741,20 @@ async function showModelFiles(repo){
     const short0 = String(r.repo.split("/")[1] || r.repo);
     // The GPU guards the sizes: a file it cannot hold (with room for the smallest
     // context) cannot be chosen, and goes last; the others say how much context fits.
-    const room = f => !vram ? -1 : ctxFit({name: short0, custom: true, params: r.params || 0}, {id: r.repo, label: f.quant || "", size: f.size_gb}, g, gn);
+    const room = f => !vram ? -1 : ctxFit({name: short0, custom: true, params: r.params || 0}, {id: r.repo + ":" + (f.file || ""), label: f.quant || "", size: f.size_gb}, g, gn);
     // A file far too small for the size in the model's name is not the model but a side
     // file (a draft head for faster answers, a vision part): under 1.2 bits per weight,
     // or named so (mtp-, mmproj-). It cannot be chosen.
     const named0 = r.params > 0 ? r.params : parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short0) || [])[1]);
     const side = f => /^(mtp|mmproj|draft)[-_.]/i.test(f.file || "") || (named0 > 0 && f.size_gb < named0 * 0.15);
-    const files = (r.files || []).map(f => ({f, c: room(f), side: side(f)}));
+    const files = (r.files || []).map(f => ({f, c: room(f), side: side(f), bad: badQuant(f.quant + " " + f.file)}));
     files.filter(x => x.c === 0 && !x.side).forEach(x => { x.off = true; });
     const mFor = f => ({name: short0, custom: true, maxCtx: r.ctx || 0, defaultCtx: Math.min(r.ctx || 32768, 65536), params: r.params || 0});
     const bFor = f => ({id: r.repo + ":" + (f.tag || f.quant || ""), label: f.quant || "", size: f.size_gb});
-    const rank = x => x.side ? 2 : x.off ? 1 : 0;
-    files.sort((a, b) => rank(a) - rank(b)).forEach(({f, c, off, side: sd}) => {
+    const rank = x => x.side ? 3 : x.bad ? 2 : x.off ? 1 : 0;
+    files.sort((a, b) => rank(a) - rank(b)).forEach(({f, c, off, side: sd, bad}) => {
       const title = (f.quant || f.file) + " · " + f.size_gb + " GB";
+      if(bad){ const row = resultRow(title, [f.quant ? f.file : "", "its type " + bad + " is not one Ollama can read (it would fail to load)"].filter(Boolean).join(" · ")); row.classList.add("off", "side"); box.appendChild(row); return; }
       if(sd){ const row = resultRow(title, [f.file, "a side file (draft or vision part), not the model itself"].join(" · ")); row.classList.add("off", "side"); box.appendChild(row); return; }
       const fits = !vram ? "" : off ? "too big for " + gName : "fits " + gName + " with up to " + kOf(Math.min(c, r.ctx || c)) + " context";
       if(off){
@@ -765,9 +766,10 @@ async function showModelFiles(repo){
       }
       box.appendChild(resultRow(title, [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Use", btn => useFile(r, f, btn)));
     });
-    const nOff = files.filter(x => x.off).length, nSide = files.filter(x => x.side).length, nReal = files.length - nSide;
+    const nOff = files.filter(x => x.off && !x.bad).length, nBad = files.filter(x => x.bad && !x.side).length, nSide = files.filter(x => x.side).length, nReal = files.length - nSide - nBad;
     box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + "." + (nOff ? " " + (nOff === nReal ? "None of them fits " : nOff + " cannot be held by ") + gName +
       (nOff === nReal ? ": Fits on… shows the GPUs that hold each one." : "; Fits on… shows the GPUs that hold them.") : "") +
+      (nBad ? " " + nBad + (nBad === 1 ? " is of a type" : " are of types") + " Ollama cannot read (listed near the end)." : "") +
       (nSide ? " " + nSide + (nSide === 1 ? " is a side file" : " are side files") + " (listed last), not the model." : ""), nOff && nOff === nReal ? "warn" : "");
   }catch(e){ note("txt-model", msg(e), "warn"); }
 }
@@ -917,7 +919,23 @@ const RANK_BY = [
 // how much of that speed llama.cpp (which Ollama runs) gets: about 80% on gaming
 // cards, less on the fastest datacenter cards. The context's memory per token is
 // guessed from the model's size.
-const QBITS = {Q2: 2.9, Q3: 3.9, Q4: 4.8, Q5: 5.7, Q6: 6.6, Q8: 8.5, F16: 16, BF16: 16};
+// Bits per weight of a GGUF file's type, from its build label or file name (the first
+// type named there). The 1- and 2-bit types (IQ1, TQ1, ternary builds such as
+// PTQ1_0) matter most: guessed as 4.8 bits, a 27B model in a 7.5 GB file passed for
+// a 12B one, and its context was counted far too small.
+const QBITS = {PTQ1: 1.6, PQ1: 1.6, TQ1: 1.7, IQ1: 1.75, Q1: 1.6, PQ2: 2.1, TQ2: 2.1, IQ2: 2.4, Q2: 2.9, IQ3: 3.4, Q3: 3.9, IQ4: 4.4, MXFP4: 4.25,
+               Q4: 4.8, Q5: 5.7, Q6: 6.6, Q8: 8.5, F16: 16, BF16: 16, F32: 32};
+const QTYPE_RE = /(?:^|[^A-Za-z0-9])(PTQ\d|PQ\d|TQ\d|IQ\d|MXFP4|BF16|F16|F32|Q\d)(?=[_\-.\s]|$)/i;
+const qBits = text => { const t = QTYPE_RE.exec(String(text || "")); return t ? QBITS[t[1].toUpperCase()] || 0 : 0; };
+// GGUF types Ollama (llama.cpp's ggml) can read. A file whose name says another type
+// (a fork's own, such as PTQ1_0 or PQ2_0) fails to load with "unsupported tensor".
+const QFULL_RE = /(?:^|[^A-Za-z0-9])((?:PTQ|PQ|TQ|IQ|Q)\d(?:_[A-Z0-9]+)*|MXFP4|BF16|F16|F32)(?=[\-.\s]|$)/i;
+const OLLAMA_TYPE_RE = /^(F32|F16|BF16|MXFP4|Q[4-8]_[01]|Q8_0|Q[2-6]_K(_(S|M|L|XL|XXL))?|IQ1_(S|M)|IQ2_(XXS|XS|S|M)|IQ3_(XXS|XS|S|M)|IQ4_(NL|XS)|TQ[12]_0)$/i;
+// The type named in a file name that Ollama cannot read, or "".
+function badQuant(name){
+  const t = QFULL_RE.exec(String(name || ""));
+  return t && !OLLAMA_TYPE_RE.test(t[1]) && /^(PTQ|PQ|TQ|IQ|Q)\d/i.test(t[1]) && !/^(Q\d|IQ\d|TQ\d)$/i.test(t[1]) ? t[1].toUpperCase() : "";
+}
 const KVF = {q4_0: 0.28, q8_0: 0.53, f16: 1};
 // Up to 10M (10,485,760 tokens, the most any model was made for so far); sizes past
 // 1M are shown only for a model whose own limit goes past 1M.
@@ -926,7 +944,7 @@ const CTX_STEPS = [10485760, 8388608, 4194304, 2097152, 1048576, 524288, 262144,
 const kOf = c => c >= 1048576 && c % 1048576 === 0 ? (c / 1048576) + "M" : Math.round(c / 1024) + "K";
 function modelShape(p){
   const name = (p.m.name || "") + " " + (p.id || "");
-  const bits = QBITS[((/^(Q\d|BF16|F16)/i.exec(p.build || "") || ["Q4"])[0]).toUpperCase()] || 4.8, fromSize = p.need * 8 / bits;
+  const bits = qBits(p.build) || qBits(p.id) || 4.8, fromSize = p.need * 8 / bits;
   const moe = /(\d+(?:\.\d+)?)B-A(\d+(?:\.\d+)?)B/i.exec(name), named = parseFloat(moe ? moe[1] : (/(\d+(?:\.\d+)?)B\b/i.exec(name) || [])[1]);
   // A size in the name that does not match the file (8x7B, say) is not used.
   const near = x => x > 0 && Math.abs(Math.log(x / fromSize)) < Math.log(2);
@@ -3090,6 +3108,9 @@ function prepScript(p){
     'R=$(curl -sS -m 900 "http://127.0.0.1:$P/api/generate" -d "{\\"model\\":\\"$MODEL\\",\\"keep_alive\\":-1}" 2>&1)',
     'case "$R" in *\\"done\\":true*) ;; *) echo "The model did not load: $(printf %s "$R" | head -c 300)"',
     // A model file this Ollama cannot read (a type it does not know yet): code 8.
+    // A tensor type it does not know (a fork's own 1-bit type, say): also code 8, as "type:<what>".
+    '  case "$R" in *"unsupported tensor"*|*"size overflows"*|*"invalid ggml type"*|*"unknown ggml type"*|*"unknown type"*)',
+    '    echo "VASTDECK_ARCH=type"; exit 8;; esac',
     '  case "$R" in *"key not found in model"*|*"unknown model architecture"*|*"unsupported model"*)',
     '    A=$(printf %s "$R" | grep -o "key not found in model: [A-Za-z0-9_]*" | head -1 | sed "s/.*: //")',
     '    echo "VASTDECK_ARCH=${A:-unknown}"; exit 8;; esac',
@@ -3114,7 +3135,7 @@ const PREP_FAIL = {
   3: "Ollama is not running on the instance. An instance rented by hand needs an image that includes Ollama.",
   4: "The model download failed.",
   5: "The model does not fit on the instance's disk. Delete models you no longer use (Models and disk on the instance, below the instance buttons), or rent with a bigger disk.",
-  6: "The model could not be loaded on this GPU (it may be too large for its memory).",
+  6: "The model did not load on the GPU: Ollama's answer is above (often too large for the GPU's memory with this context).",
   255: "The SSH connection to the instance was lost."
 };
 async function prepare(p){
@@ -3127,9 +3148,15 @@ async function prepare(p){
   // Ollama could not read the model file: a newer Ollama may know its type. One
   // update (as Update Ollama does) and one more try.
   if(code === 8){
-    act("Ollama on the instance" + (ollamaVer ? " (version " + ollamaVer + ")" : "") + " cannot read this model" + (modelArch && modelArch !== "unknown" ? ": its type “" + modelArch + "” is new to it" : "") + ". Updating Ollama and trying again…", "step");
+    // A file type Ollama does not know (a fork's own, as badQuant names it): this
+    // file cannot run; an update is tried once all the same.
+    const typ = modelArch === "type", q = badQuant(p.id);
+    if(typ) act("Ollama cannot read this file's number type" + (q ? " (" + q + ")" : "") + ": it is not a GPU memory problem. Trying the newest Ollama once…", "err");
+    else act("Ollama on the instance" + (ollamaVer ? " (version " + ollamaVer + ")" : "") + " cannot read this model" + (modelArch && modelArch !== "unknown" ? ": its type “" + modelArch + "” is new to it" : "") + ". Updating Ollama and trying again…", "step");
     const u = await runRemote("update", updateScript());
     if(u === 0){ modelArch = ""; code = await runRemote("prep", prepScript(p)); }
+    if(code === 8 && (typ || modelArch === "type")) throw "Ollama cannot read " + p.id + ": its number type" + (q ? " " + q : "") + " is not one Ollama runs (a build made for another program)." +
+      " Choose a regular size of the model in 1 · Model and GPU (Q4_K_M, IQ4_XS, Q2_K and the like).";
     if(code === 8) throw "Even the newest Ollama cannot read " + p.id + (modelArch && modelArch !== "unknown" ? " (its type “" + modelArch + "” is unknown to it)" : "") +
       ". This model file does not run in Ollama yet: choose another model in 1 · Model and GPU, or use one already on the instance (Models and disk on the instance).";
   }
