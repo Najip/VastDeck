@@ -306,12 +306,16 @@
             <label for="sel-onquit">When I close VastDeck while instances run</label>
             <select id="sel-onquit"></select>
           </div>
-          <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance starts running</label>
+          <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance is ready</label>
           <div class="alarm-row" id="alarm-row">
             <select id="sel-alarm" aria-label="Alarm sound"></select>
             <input type="range" id="rng-alarm" min="5" max="100" step="5" aria-label="Alarm volume" />
             <span class="alarm-vol" id="txt-alarm-vol"></span>
             <button class="btn sm" id="btn-alarm-test">Test</button>
+          </div>
+          <div class="alarm-row" id="alarm-when-row">
+            <label for="sel-alarm-when">Ring when</label>
+            <select id="sel-alarm-when"></select>
           </div>
           <div class="alarm-row" id="alarm-len-row">
             <label for="sel-alarm-len">It stops by itself after</label>

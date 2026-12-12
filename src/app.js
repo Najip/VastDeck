@@ -2179,7 +2179,12 @@ function wireGuard(){
 // Audio (nothing to download), and a whole ring is scheduled at once on the audio
 // clock, so a hidden window's slower timers cannot cut it short. The window also asks
 // for attention (a flashing taskbar button, a bouncing Dock icon).
-const ALARM0 = {on: true, volume: 80, sound: "clock", ring: 60};
+// `when`: ring when the instance can be reached over SSH ("reach", as it comes: truly
+// ready), when Vast says it runs ("run"; it can still be unreachable then), or both.
+// An instance VastDeck does not follow is never connected to, so it rings when it runs.
+const ALARM0 = {on: true, volume: 80, sound: "clock", ring: 60, when: "reach"};
+const ALARM_WHEN = [["reach", "it can be reached (SSH works)"], ["run", "Vast says it runs"], ["both", "both"]];
+const reachPending = {};   // instance id: started running, not reached over SSH yet
 const ALARM_SOUNDS = [["clock", "Alarm clock"], ["siren", "Siren"], ["digital", "Digital beeps"], ["klaxon", "Klaxon"], ["phone", "Phone ring"], ["chime", "Chime"]];
 const ALARM_RING_S = 60, ALARM_TEST_S = 4;
 const STARTING = ["created", "loading", "scheduling", "starting"];
@@ -2195,7 +2200,11 @@ function noteStatus(id, status){
   if(status === "starting" && was === "running" && !knownStart[id]){ knownStart[id] = 1; return; }
   knownStart[id] = 0; lastStatus[id] = status;
   // From any other state: loading (a new rental), scheduling or stopped (started again), offline (back).
-  if(status === "running" && was && was !== "running" && alarm.on) ringAlarm("Instance #" + id + " is running: it was " + was + ".");
+  if(status === "running" && was && was !== "running"){
+    const followed = id === conn.id;
+    if(followed) reachPending[id] = true;
+    if(alarm.on && (alarm.when !== "reach" || !followed)) ringAlarm("Instance #" + id + " is running: it was " + was + "." + (followed && alarm.when === "both" ? " It rings again when it can be reached." : ""));
+  }
   if(STARTING.includes(status)) watchNext();
 }
 // While the alarm is on and an instance is starting, VastDeck reads the instance list
@@ -2315,6 +2324,7 @@ function renderAlarm(){
   $("sel-alarm").value = alarm.sound; $("rng-alarm").value = String(alarm.volume);
   $("txt-alarm-vol").textContent = alarm.volume + "%";
   $("alarm-len-row").hidden = !alarm.on; $("sel-alarm-len").value = String(alarm.ring);
+  $("alarm-when-row").hidden = !alarm.on; $("sel-alarm-when").value = alarm.when;
 }
 function wireAlarm(){
   const sel = $("sel-alarm");
@@ -2330,6 +2340,9 @@ function wireAlarm(){
   $("btn-alarm-test").onclick = () => { if(ring) stopAlarm(); else ringAlarm("Alarm test: this is how an instance that is ready sounds.", ALARM_TEST_S); };
   if(![15, 60, 300, 900, 0].includes(alarm.ring)) alarm.ring = ALARM0.ring;
   $("sel-alarm-len").onchange = () => { alarm.ring = Number($("sel-alarm-len").value); keep(); };
+  const sw = $("sel-alarm-when"); ALARM_WHEN.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sw.appendChild(o); });
+  if(!ALARM_WHEN.some(w => w[0] === alarm.when)) alarm.when = ALARM0.when;
+  sw.onchange = () => { alarm.when = sw.value; keep(); };
   $("btn-alarm-stop").onclick = stopAlarm;
   wireGuard();
   // Sound starts only once the person has used the page, so the first click or key
@@ -2971,6 +2984,8 @@ async function waitSsh(){
       const out = await inv("ssh_test", {host: a.host, port: a.port});
       conn.host = a.host; conn.port = a.port; conn.sshOk = a.host + ":" + a.port; saveConn();
       act("SSH works" + (a.kind === "direct" ? " (direct connection)" : a.kind === "relay" ? " (through Vast's relay)" : "") + (out ? ": " + String(out).split("\n").pop() : "") + ".", "good");
+      // The first time a started instance answers: ring, when the alarm says so.
+      if(conn.id && reachPending[conn.id]){ delete reachPending[conn.id]; if(alarm.on && alarm.when !== "run") ringAlarm("Instance #" + conn.id + " can be reached: SSH works."); }
       return;
     }catch(e){
       err = msg(e); checkCancel(); hintFor(err);

@@ -2333,7 +2333,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await t.page.waitForFunction(() => document.getElementById('alarm-bar').hidden, null, {timeout: 3000}).then(() => true, () => false), 'and stops by itself');
     await t.page.selectOption('#sel-alarm', 'siren');
     await t.page.fill('#rng-alarm', '35'); await t.page.dispatchEvent('#rng-alarm', 'input');
-    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren","ring":60}', 'sound and volume kept');
+    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren","ring":60,"when":"reach"}', 'sound and volume kept');
     await t.page.click('#btn-alarm-test');
     ok((await rings()).pop().sound === 'siren' && (await rings()).pop().volume === 35, 'the test uses them');
     await t.page.keyboard.press('Escape');
@@ -2353,13 +2353,26 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await dbl(t.page, '#offers .offer button');
     await t.page.waitForFunction(() => alarmRings.length > 0, null, {timeout: 8000}).catch(() => {});
     let r = await rings();
-    ok(r.length === 1 && r[0].text === 'Instance #9001 is running: it was loading.' && r[0].secs === 60, 'rented: rings once when it runs: ' + JSON.stringify(r));
-    ok(await t.text('txt-alarm-bar') === 'Instance #9001 is running: it was loading.', 'the bar says which');
+    ok(r.length === 1 && r[0].text === 'Instance #9001 can be reached: SSH works.' && r[0].secs === 60, 'rented: rings once, when it can be reached (as it comes): ' + JSON.stringify(r));
+    ok(await t.text('txt-alarm-bar') === 'Instance #9001 can be reached: SSH works.', 'the bar says which');
+    ok(await t.page.inputValue('#sel-alarm-when') === 'reach', 'Ring when: it can be reached, as it comes');
     await t.page.evaluate(() => { document.getElementById('alarm-bar').hidden = false; });   // it may have run its course already
     await t.page.click('#btn-alarm-stop');
     ok(await t.page.locator('#alarm-bar').isHidden(), 'Stop alarm stops it');
     await t.idle(15000).catch(() => {});
-    ok((await rings()).length === 1, 'never twice for the same start');
+    ok((await rings()).length === 1, 'and once only: health checks and later connections do not ring again');
+    // Ring when: both. A rental rings when it runs and again when it can be reached.
+    await t.ctx.close();
+    t = await open(browser, { offersStrict: [offer], statusSeq: {9001: [{status: "loading", msg: "pulling image"}, {status: "running", msg: "ok", addrs}]},
+      tunnelPorts: {local_api: 11434, local_chat: 8081}, httpReadyAfter: 2 }, {'vd.alarm': {on: true, volume: 80, sound: "clock", ring: 60, when: "both"}});
+    await t.page.click('#btn-launch'); await t.page.waitForSelector('#offers .offer'); await t.idle();
+    await dbl(t.page, '#offers .offer button');
+    await t.page.waitForFunction(() => alarmRings.length > 1, null, {timeout: 8000}).catch(() => {});
+    r = await rings();
+    ok(r.length === 2 && /^Instance #9001 is running: it was loading\. It rings again when it can be reached\.$/.test(r[0].text) && r[1].text === 'Instance #9001 can be reached: SSH works.',
+       'Ring when both: when it runs, and again when it can be reached: ' + JSON.stringify(r.map(x => x.text)));
+    await t.idle(15000).catch(() => {});
+    ok((await rings()).length === 2, 'never more for the same start');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
 
