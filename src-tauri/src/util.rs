@@ -611,8 +611,35 @@ pub fn quant_label(file: &str) -> Option<String> {
 }
 
 fn is_split_part(lower: &str) -> bool {
-    // "...-00001-of-00003.gguf": one model cut into several files, which Ollama cannot pull.
-    lower.find("-of-").map(|i| lower[..i].ends_with(|c: char| c.is_ascii_digit()) && lower[i + 4..].starts_with(|c: char| c.is_ascii_digit())).unwrap_or(false)
+    // "...-00001-of-00003.gguf" or "....gguf.part1of4": one model cut into several
+    // files, which Ollama cannot pull.
+    let numbered = lower.find("-of-").map(|i| lower[..i].ends_with(|c: char| c.is_ascii_digit()) && lower[i + 4..].starts_with(|c: char| c.is_ascii_digit())).unwrap_or(false);
+    let parts = lower.rsplit_once(".gguf.part").map(|(_, t)| t.split_once("of").map(|(a, b)| !a.is_empty() && !b.is_empty() && a.chars().chain(b.chars()).all(|c| c.is_ascii_digit())).unwrap_or(false)).unwrap_or(false);
+    numbered || parts
+}
+
+/// True for a file that goes with a model but is not one: a draft head for
+/// multi-token prediction ("mtp-…"), which is small and answers nothing on its own.
+fn is_draft_head(lower: &str) -> bool {
+    // Only as the start of the name: a whole model may carry "MTP" in its name.
+    lower.starts_with("mtp-") || lower.starts_with("mtp_") || lower.starts_with("mtp.")
+}
+
+/// The repository a quantized upload was made from, from its model card
+/// (`base_model`, a name or a list of names), when it is a name Hugging Face uses.
+pub fn base_model_of(info: &Value) -> Option<String> {
+    let b = &info["cardData"]["base_model"];
+    let name = b.as_str().or_else(|| b.as_array().and_then(|a| a.first()).and_then(|x| x.as_str()))?.trim();
+    let ok = name.split_once('/').map(|(o, r)| !o.is_empty() && !r.is_empty() && !r.contains('/')).unwrap_or(false)
+        && name.len() <= 160 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !name.contains("..");
+    ok.then(|| name.to_string())
+}
+
+/// A model's weights in billions from its safetensors listing (Hugging Face counts
+/// them), to one decimal; None when it does not say.
+pub fn params_b(info: &Value) -> Option<f64> {
+    let n = num(&info["safetensors"]["total"])?;
+    (n > 0).then(|| (n as f64 / 1e8).round() / 10.0)
 }
 
 /// The model files of a Hugging Face repository that Ollama can pull, smallest
@@ -633,7 +660,7 @@ pub fn gguf_choices(tree: &Value) -> Vec<Value> {
         if e["type"].as_str() != Some("file") || !lower.ends_with(".gguf") || path.contains('/') {
             continue;
         }
-        if lower.contains("mmproj") || lower.contains("imatrix") || lower.contains("projector") || is_split_part(&lower) {
+        if lower.contains("mmproj") || lower.contains("imatrix") || lower.contains("projector") || is_draft_head(&lower) || is_split_part(&lower) {
             continue;
         }
         let size = num(&e["size"]).or_else(|| num(&e["lfs"]["size"])).unwrap_or(0);
@@ -1605,6 +1632,40 @@ mod tests {
         assert_eq!(files, vec!["Q4_K_M", "Q8_0", "Qwen4-35B-A3B-Uncensored"]);
         // A repository of one unlabelled file keeps it.
         assert_eq!(gguf_choices(&json!([{ "type": "file", "size": 900000000u64, "path": "tiny.gguf" }])).len(), 1);
+    }
+
+    #[test]
+    fn draft_heads_and_part_files_are_not_the_model() {
+        // Shaped like mradermacher/GLM-4.6-Derestricted-v3-i1-GGUF: every size in parts,
+        // and an importance matrix that Hugging Face itself hands out as "latest".
+        let tree = json!([
+            { "type": "file", "size": 687547680u64, "path": "GLM-4.6-Derestricted-v3.imatrix.gguf" },
+            { "type": "file", "size": 39730000000u64, "path": "GLM-4.6-Derestricted-v3.i1-IQ3_M.gguf.part1of4" },
+            { "type": "file", "size": 36920000000u64, "path": "GLM-4.6-Derestricted-v3.i1-IQ3_M.gguf.part4of4" }
+        ]);
+        assert!(gguf_choices(&tree).is_empty());
+        assert!(only_split_files(&tree));
+        // A draft head beside the model (OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF).
+        let tree = json!([
+            { "type": "file", "size": 1300000000u64, "path": "mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf" },
+            { "type": "file", "size": 21200000000u64, "path": "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf" }
+        ]);
+        let c = gguf_choices(&tree);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0]["file"], "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf");
+        assert!(!is_split_part("model.gguf.partial") && !is_split_part("model-q4.gguf"));
+        assert!(is_draft_head("mtp-x-q4_k_m.gguf") && !is_draft_head("glm-4.5-air-mtp-q4_k_m.gguf"));
+    }
+
+    #[test]
+    fn the_base_model_and_its_size() {
+        assert_eq!(base_model_of(&json!({"cardData": {"base_model": "ArliAI/GLM-4.6-Derestricted-v3"}})).as_deref(), Some("ArliAI/GLM-4.6-Derestricted-v3"));
+        assert_eq!(base_model_of(&json!({"cardData": {"base_model": ["Qwen/Qwen4-35B-A3B", "x/y"]}})).as_deref(), Some("Qwen/Qwen4-35B-A3B"));
+        for bad in [json!({}), json!({"cardData": {"base_model": "no-owner"}}), json!({"cardData": {"base_model": "a/b/c"}}), json!({"cardData": {"base_model": "a/../b"}}), json!({"cardData": {"base_model": "a/b?x=1"}})] {
+            assert_eq!(base_model_of(&bad), None);
+        }
+        assert_eq!(params_b(&json!({"safetensors": {"total": 356785898816u64}})), Some(356.8));
+        assert_eq!(params_b(&json!({"safetensors": {}})), None);
     }
 
     #[test]

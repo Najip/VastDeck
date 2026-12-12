@@ -181,6 +181,15 @@ type from Vast with `useGpus`) and count; a size goes through `useFile`, which c
 it with Hugging Face first. Greyed-out model chips stay pressable (`aria-disabled`,
 `seg`'s `onOff`) and open the same list.
 
+**Side files** (`util.rs`, `gguf_choices`; `app.js`): importance matrices, vision
+projectors, `mtp-` draft heads and split parts (`-00001-of-00003`, `.gguf.part1of4`)
+are not offered. `model_files` also returns `params`, the weights of the upload's
+`base_model` from its safetensors listing (one more request, best effort), which the
+page uses where the name has no size: a file under 0.15 GB per billion weights is a
+side file. `useFile` refuses a size when Hugging Face's manifest for its tag is under
+85% of the listed size. Saved models that are side files (`SIDE_RE` on the tag, or too
+small for their `params`) are dropped at start-up (`startNotes`).
+
 **Disk** (`diskPlan`): the image (10 GB), the model, `opt.keep - 1` more models of
 its size, `opt.files`, 5 GB spare; rounded up to 10, at least 40.
 

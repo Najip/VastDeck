@@ -126,8 +126,13 @@ reason when you hover. In **Find another model**, a model too big by its name go
 last, greyed out, and among a model's sizes the files the GPU cannot hold cannot be
 chosen; the others say how much context fits beside them. Choose more GPUs or a bigger
 one first, and they open up. Files that are not the model itself (a draft head such as
-`mtp-…`, a vision part, anything far too small for the size in the model's name) are
-listed last, struck through, and cannot be chosen.
+`mtp-…`, an importance matrix, a vision part, anything far too small for the model's
+weights) are left out or listed last, struck through, and cannot be chosen. The weights
+come from the size in the name, or from the model the upload was made from on Hugging
+Face when the name has none (GLM-4.6 says nothing). A size is also refused when Hugging
+Face would hand Ollama a much smaller file than the one listed. A model saved by an
+older VastDeck that turns out to be such a side file is taken out of the list when the
+app starts, and the app says so.
 
 **Fits on…** shows what would hold a greyed-out one before anything changes. Next to a
 size the GPU cannot hold, it lists GPU setups that can, with the context that fits,

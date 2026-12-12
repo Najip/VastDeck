@@ -2983,6 +2983,42 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await ph.ctx.close();
   }
 
+  console.log('AO. side files are not models: saved ones taken out, sizes told by the weights, the file Hugging Face would hand out');
+  {
+    // Saved by an older VastDeck: GLM-4.6's importance matrix as if it were the model, and chosen.
+    const glm = {key: "h:hf.co/mradermacher/GLM-4.6-Derestricted-v3-i1-GGUF:GLM-4.6-Derestricted-v3.imatrix.gguf", name: "GLM-4.6-Derestricted-v3-i1", custom: true, kind: "abl",
+                 ollama: "hf.co/mradermacher/GLM-4.6-Derestricted-v3-i1-GGUF:GLM-4.6-Derestricted-v3.imatrix.gguf", vllm: null, sizeGB: {fp4: 0.7}, quant: "", defaultCtx: 32768, maxCtx: 0};
+    const real = {key: "h:hf.co/u/Fine-8B-GGUF:Fine-8B-Q4_K_M.gguf", name: "Fine-8B · Q4_K_M", custom: true, kind: "abl", ollama: "hf.co/u/Fine-8B-GGUF:Fine-8B-Q4_K_M.gguf", vllm: null, sizeGB: {fp4: 4.9}, quant: "Q4_K_M", defaultCtx: 32768, maxCtx: 0};
+    const tiny = {key: "h:hf.co/u/Weird-GGUF:Weird.gguf", name: "Weird", custom: true, kind: "abl", ollama: "hf.co/u/Weird-GGUF:Weird.gguf", vllm: null, sizeGB: {fp4: 0.5}, quant: "", defaultCtx: 32768, maxCtx: 0, params: 70};
+    let t = await open(browser, {modelFiles: {"u/NoSize-GGUF": {repo: "u/NoSize-GGUF", ctx: 131072, params: 120.5, files: [
+        {file: "NoSize.extra.gguf", quant: "", tag: "NoSize.extra.gguf", size_gb: 0.8}, {file: "NoSize-Q4_K_M.gguf", quant: "Q4_K_M", tag: "NoSize-Q4_K_M.gguf", size_gb: 70.1}],},
+      "u/Swap-GGUF": {repo: "u/Swap-GGUF", ctx: 32768, files: [{file: "Swap-Q8_0.gguf", quant: "Q8_0", tag: "Swap-Q8_0.gguf", size_gb: 8.5}]}},
+      modelChecks: {"u/Swap-GGUF:Swap-Q8_0.gguf": {ollama: "hf.co/u/Swap-GGUF:Swap-Q8_0.gguf", size_gb: 0.7}}},
+      {"vd.models": [glm, real, tiny], "vd.pick": {model: glm.key, gpu: "h100", kind: "abl", sort: "downloads"}});
+    const keys = await t.page.evaluate(() => custom.models.map(m => m.key));
+    ok(JSON.stringify(keys) === JSON.stringify([real.key]) && await t.page.evaluate(() => pick.model) === 'q38' &&
+       JSON.parse(await t.page.evaluate(() => localStorage.getItem('vd.models'))).length === 1, 'saved side files are taken out (by name, and by the weights), the choice goes back to the first model: ' + JSON.stringify(keys));
+    ok(/^GLM-4\.6-Derestricted-v3-i1 was taken out of the model list: it is a side file of the model \(0\.7 GB\), not the model itself\..* Weird was taken out/.test(await t.text('txt-model')) &&
+       await t.page.evaluate(() => document.getElementById('txt-model').classList.contains('warn')), 'and says so: ' + await t.text('txt-model'));
+    // A name with no size in it: the base model's weights tell the side file apart.
+    await t.page.evaluate(() => showModelFiles('u/NoSize-GGUF'));
+    await t.page.waitForFunction(() => document.querySelectorAll('#model-results .offer').length === 3);
+    const r = await t.page.evaluate(() => [...document.querySelectorAll('#model-results .offer')].map(x => [x.querySelector('b').textContent, x.classList.contains('side'), x.querySelector('small').textContent]));
+    ok(r[2][0] === 'NoSize.extra.gguf · 0.8 GB' && r[2][1] && !r[1][1] && /; it has 120\.5 billion weights\.$/.test(r[0][2]), 'a 0.8 GB file of a 120.5B model is a side file: ' + JSON.stringify(r));
+    // The file Hugging Face would hand Ollama is much smaller than the one listed: refused.
+    await t.page.evaluate(() => showModelFiles('u/Swap-GGUF'));
+    await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer b')].some(b => b.textContent.startsWith('Q8_0')));
+    await t.page.locator('#model-results .offer', {hasText: 'Q8_0'}).locator('button').click();
+    await t.page.waitForFunction(() => /not the same file/.test(document.getElementById('txt-model').textContent));
+    ok(await t.text('txt-model') === 'Hugging Face would hand Ollama 0.7 GB for Swap-Q8_0.gguf, which the listing gives as 8.5 GB: not the same file. Pick another size.' &&
+       await t.page.evaluate(() => custom.models.length) === 1, 'a file that is not the one listed is refused, nothing added');
+    // The weights are kept with the model and used for its estimates.
+    ok(await t.page.evaluate(() => modelShape({m: {name: 'Odd', params: 30}, id: 'x', build: 'Q4_K_M', need: 18}).total === 30 &&
+       modelShape({m: {name: 'Odd', params: 300}, id: 'x', build: 'Q4_K_M', need: 18}).total !== 300), 'the counted weights are used when they match the file');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   await browser.close();
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
   process.exit(failed ? 1 : 0);

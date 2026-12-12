@@ -10,7 +10,7 @@
 //! The Vast API key is never sent to any of them.
 
 use crate::util::{
-    gguf_choices, hf_repo_ok, is_uncensored, leaderboard_rows, manifest_size_gb, ollama_name_parts, ollama_tag_ok, only_split_files, rated_repo,
+    base_model_of, gguf_choices, hf_repo_ok, is_uncensored, leaderboard_rows, manifest_size_gb, ollama_name_parts, ollama_tag_ok, only_split_files, params_b, rated_repo,
     search_summary, Rated, UNCENSORED_SEARCH,
 };
 use crate::{blocking, log};
@@ -289,7 +289,7 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
             return Err("Ollama cannot pull this repository: its owner or name is not in a form Ollama accepts (for example, a name longer than 80 characters).".into());
         }
         // Context length and whether the model needs a login. Best effort.
-        let info_q = [("expand[]", "gguf".to_string()), ("expand[]", "gated".to_string())];
+        let info_q = [("expand[]", "gguf".to_string()), ("expand[]", "gated".to_string()), ("expand[]", "cardData".to_string())];
         let info = get_json(&app, "Hugging Face", &format!("{HF}/api/models/{repo}"), &info_q, None).map(|(_, v)| v).unwrap_or(Value::Null);
         let gated = &info["gated"];
         if gated.as_bool().unwrap_or(false) || gated.as_str().map(|s| s != "false").unwrap_or(false) {
@@ -313,8 +313,15 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
         for f in files.iter_mut() {
             f["ollama"] = json!(format!("hf.co/{repo}:{}", f["tag"].as_str().unwrap_or("")));
         }
+        // How many weights the model has, from the repository it was made from (best
+        // effort): the page uses it to tell a side file from the model when the name
+        // gives no size (GLM-4.6 says nothing; its importance matrix is 0.7 GB).
+        let params = base_model_of(&info).and_then(|b| {
+            let q = [("expand[]", "safetensors".to_string())];
+            get_json(&app, "Hugging Face", &format!("{HF}/api/models/{b}"), &q, None).ok().filter(|(c, _)| *c == 200).and_then(|(_, v)| params_b(&v))
+        });
         log(&app, false, format!("model files for {repo}: {} choice(s)", files.len()));
-        Ok(json!({ "repo": repo, "ctx": info["gguf"]["context_length"].as_u64(), "files": files }))
+        Ok(json!({ "repo": repo, "ctx": info["gguf"]["context_length"].as_u64(), "params": params, "files": files }))
     })
     .await
 }

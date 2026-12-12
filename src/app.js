@@ -342,8 +342,19 @@ function renderRanges(){
 }
 // Models and GPUs added through the searches, kept between runs.
 const modelCtx = (o => o && typeof o === "object" ? o : {})(store.get("vd.modelctx", {}));
+// A saved model that is really a side file (an importance matrix, a vision part, a
+// draft head), kept by an older VastDeck that did not tell them apart, or one far too
+// small for the weights its model has (under 1.2 bits each), is taken out when the
+// app starts; startNotes says so.
+const SIDE_RE = /(^|[\/:._-])(imatrix|mmproj|projector)([._-]|$)|^mtp[-_.]/i;
+const sideModel = m => SIDE_RE.test(String(m.ollama || "").split(":").slice(1).join(":")) || (m.params > 0 && m.sizeGB && m.sizeGB.fp4 > 0 && m.sizeGB.fp4 < m.params * 0.15);
+const startNotes = [];
 const custom = {
-  models: store.get("vd.models", []).filter(m => m && m.key && m.name && m.ollama && m.sizeGB),
+  models: store.get("vd.models", []).filter(m => m && m.key && m.name && m.ollama && m.sizeGB).filter(m => {
+    if(!sideModel(m)) return true;
+    startNotes.push(m.name + " was taken out of the model list: it is a side file of the model (" + m.sizeGB.fp4 + " GB), not the model itself. Find the model again and pick a size.");
+    return false;
+  }),
   gpus: store.get("vd.gpus", []).filter(g => g && g.key && g.name && Array.isArray(g.vast) && g.opt)
 };
 const allModels = () => CAT.models.concat(custom.models);
@@ -716,20 +727,21 @@ async function showModelFiles(repo){
   try{
     const r = await inv("model_files", {repo});
     box.innerHTML = "";
-    box.appendChild(resultRow(r.repo, "Pick a size. Bigger files answer better but need more GPU memory" + (r.ctx ? "; the model's own context limit is " + r.ctx.toLocaleString() : "") + ".", "Back", () => searchModels()));
+    box.appendChild(resultRow(r.repo, "Pick a size. Bigger files answer better but need more GPU memory" + (r.ctx ? "; the model's own context limit is " + r.ctx.toLocaleString() : "") +
+      (r.params > 0 ? "; it has " + r.params + " billion weights" : "") + ".", "Back", () => searchModels()));
     const g = curGpu(), gn = Math.max(1, parseInt(opt.count, 10) || 1), vram = (g.vram || 0) * gn, gName = gn + "× " + g.name + " (" + vram + " GB)";
     const short0 = String(r.repo.split("/")[1] || r.repo);
     // The GPU guards the sizes: a file it cannot hold (with room for the smallest
     // context) cannot be chosen, and goes last; the others say how much context fits.
-    const room = f => !vram ? -1 : ctxFit({name: short0, custom: true}, {id: r.repo, label: f.quant || "", size: f.size_gb}, g, gn);
+    const room = f => !vram ? -1 : ctxFit({name: short0, custom: true, params: r.params || 0}, {id: r.repo, label: f.quant || "", size: f.size_gb}, g, gn);
     // A file far too small for the size in the model's name is not the model but a side
     // file (a draft head for faster answers, a vision part): under 1.2 bits per weight,
     // or named so (mtp-, mmproj-). It cannot be chosen.
-    const named0 = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short0) || [])[1]);
+    const named0 = r.params > 0 ? r.params : parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short0) || [])[1]);
     const side = f => /^(mtp|mmproj|draft)[-_.]/i.test(f.file || "") || (named0 > 0 && f.size_gb < named0 * 0.15);
     const files = (r.files || []).map(f => ({f, c: room(f), side: side(f)}));
     files.filter(x => x.c === 0 && !x.side).forEach(x => { x.off = true; });
-    const mFor = f => ({name: short0, custom: true, maxCtx: r.ctx || 0, defaultCtx: Math.min(r.ctx || 32768, 65536)});
+    const mFor = f => ({name: short0, custom: true, maxCtx: r.ctx || 0, defaultCtx: Math.min(r.ctx || 32768, 65536), params: r.params || 0});
     const bFor = f => ({id: r.repo + ":" + (f.tag || f.quant || ""), label: f.quant || "", size: f.size_gb});
     const rank = x => x.side ? 2 : x.off ? 1 : 0;
     files.sort((a, b) => rank(a) - rank(b)).forEach(({f, c, off, side: sd}) => {
@@ -761,12 +773,15 @@ async function useFile(r, f, btn, fit){
     const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
     // A file far too small for the size in the model's name is not the model (a
     // side file such as a vision part): under 1.2 bits per weight.
-    const named = parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short) || [])[1]);
+    const named = r.params > 0 ? r.params : parseFloat((/(\d+(?:\.\d+)?)B\b/i.exec(short) || [])[1]);
     if(named > 0 && c.size_gb < named * 0.15) throw f.file + " is " + c.size_gb + " GB, too small to be a " + named + "B model: it is a side file, not the model. Pick another size.";
+    // Hugging Face hands Ollama what the tag names; a download much smaller than the
+    // file listed means it would get another file.
+    if(f.size_gb > 0 && c.size_gb < f.size_gb * 0.85) throw "Hugging Face would hand Ollama " + c.size_gb + " GB for " + f.file + ", which the listing gives as " + f.size_gb + " GB: not the same file. Pick another size.";
     if(fit && !(await useFit(fit))){ note("txt-model", "Could not switch to " + fit.name + ". Pick the GPU yourself, then the size.", "warn"); if(btn) btn.disabled = false; return; }
     addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
               custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
-              defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0});
+              defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0, params: r.params || 0});
     if(fit) note("txt-model", "Selected " + short + (f.quant ? " · " + f.quant : "") + " (" + c.size_gb + " GB) on " + fit.n + "× " + fit.name + ".");
   }catch(e){ note("txt-model", msg(e), "warn"); if(btn) btn.disabled = false; }
 }
@@ -906,7 +921,10 @@ function modelShape(p){
   const bits = QBITS[((/^(Q\d|BF16|F16)/i.exec(p.build || "") || ["Q4"])[0]).toUpperCase()] || 4.8, fromSize = p.need * 8 / bits;
   const moe = /(\d+(?:\.\d+)?)B-A(\d+(?:\.\d+)?)B/i.exec(name), named = parseFloat(moe ? moe[1] : (/(\d+(?:\.\d+)?)B\b/i.exec(name) || [])[1]);
   // A size in the name that does not match the file (8x7B, say) is not used.
-  const total = named && Math.abs(Math.log(named / fromSize)) < Math.log(2) ? named : fromSize;
+  const near = x => x > 0 && Math.abs(Math.log(x / fromSize)) < Math.log(2);
+  // The weights Hugging Face counted (p.m.params), else the size in the name, when it
+  // matches the file; else what the file's size says.
+  const total = near(p.m.params) ? p.m.params : near(named) ? named : fromSize;
   return {total, active: moe ? Math.min(total, parseFloat(moe[2])) : total, moe: !!moe};
 }
 // The largest context (a step of CTX_STEPS) that fits beside model build `b` on `n`
@@ -3231,6 +3249,7 @@ function wireQuit(){
 function wireOptions(){
   const fillSel = (id, items) => { const s = $(id); s.innerHTML = ""; items.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); }); };
   fillSel("o-count", [1, 2, 4, 8].map(n => [String(n), String(n)]));
+  if(startNotes.length){ store.set("vd.models", custom.models); if(!allModels().some(m => m.key === pick.model)){ pick.model = CAT.models[0].key; savePick(); } note("txt-model", startNotes.join(" "), "warn"); }
   fillSel("o-keep", [["1", "This model"], ["2", "2 models"], ["3", "3 models"]]);
   fillSel("o-files", [["0", "None"], ["10", "10 GB"], ["50", "50 GB"], ["100", "100 GB"], ["250", "250 GB"]]);
   fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 10240].map(k => [String(k * 1024), kOf(k * 1024)])));
