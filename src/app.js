@@ -2222,7 +2222,10 @@ function wireGuard(){
 // `when`: ring when the instance can be reached over SSH ("reach", as it comes: truly
 // ready), when Vast says it runs ("run"; it can still be unreachable then), or both.
 // An instance VastDeck does not follow is never connected to, so it rings when it runs.
-const ALARM0 = {on: true, volume: 80, sound: "clock", ring: 60, when: "reach"};
+// `chat`: also a short ring when the chat is ready, the model downloaded and loaded
+// (the end of launchChain): the moment to come back, so it is brief (CHAT_RING_S).
+const ALARM0 = {on: true, volume: 80, sound: "clock", ring: 60, when: "reach", chat: true};
+const CHAT_RING_S = 10;
 const ALARM_WHEN = [["reach", "it can be reached (SSH works)"], ["run", "Vast says it runs"], ["both", "both"]];
 const reachPending = {};   // instance id: started running, not reached over SSH yet
 const ALARM_SOUNDS = [["clock", "Alarm clock"], ["siren", "Siren"], ["digital", "Digital beeps"], ["klaxon", "Klaxon"], ["phone", "Phone ring"], ["chime", "Chime"]];
@@ -2365,6 +2368,7 @@ function renderAlarm(){
   $("txt-alarm-vol").textContent = alarm.volume + "%";
   $("alarm-len-row").hidden = !alarm.on; $("sel-alarm-len").value = String(alarm.ring);
   $("alarm-when-row").hidden = !alarm.on; $("sel-alarm-when").value = alarm.when;
+  $("alarm-chat-row").hidden = !alarm.on; $("opt-alarm-chat").checked = alarm.chat !== false;
 }
 function wireAlarm(){
   const sel = $("sel-alarm");
@@ -2383,6 +2387,7 @@ function wireAlarm(){
   const sw = $("sel-alarm-when"); ALARM_WHEN.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sw.appendChild(o); });
   if(!ALARM_WHEN.some(w => w[0] === alarm.when)) alarm.when = ALARM0.when;
   sw.onchange = () => { alarm.when = sw.value; keep(); };
+  $("opt-alarm-chat").onchange = () => { alarm.chat = $("opt-alarm-chat").checked; keep(); };
   $("btn-alarm-stop").onclick = stopAlarm;
   wireGuard();
   // Sound starts only once the person has used the page, so the first click or key
@@ -3307,6 +3312,7 @@ async function launchChain(p, o){
   if(local){ await inv("open_url", {url: local}); act("Done. The chat on this PC is open in your browser (" + local + "); your chats stay here." + end, "good"); }
   else if($("opt-autochat").checked){ await openChat(); act("Done. The chat is open in your browser (" + chatUrl() + ")." + end, "good"); }
   else act("Done. The chat is ready at " + chatUrl() + " — press Open chat." + end, "good");
+  if(alarm.on && alarm.chat !== false) ringAlarm("The chat is ready: " + p.m.name + " is loaded" + (local ? " and the chat on this PC is open." : "."), CHAT_RING_S);
 }
 // Continues with the instance that is being followed: starts it when stopped,
 // waits when it is still starting, then runs the launch steps.

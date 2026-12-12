@@ -2461,7 +2461,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await t.page.waitForFunction(() => document.getElementById('alarm-bar').hidden, null, {timeout: 3000}).then(() => true, () => false), 'and stops by itself');
     await t.page.selectOption('#sel-alarm', 'siren');
     await t.page.fill('#rng-alarm', '35'); await t.page.dispatchEvent('#rng-alarm', 'input');
-    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren","ring":60,"when":"reach"}', 'sound and volume kept');
+    ok(await t.text('txt-alarm-vol') === '35%' && JSON.stringify(await t.page.evaluate(() => JSON.parse(localStorage.getItem('vd.alarm')))) === '{"on":true,"volume":35,"sound":"siren","ring":60,"when":"reach","chat":true}', 'sound and volume kept');
     await t.page.click('#btn-alarm-test');
     ok((await rings()).pop().sound === 'siren' && (await rings()).pop().volume === 35, 'the test uses them');
     await t.page.keyboard.press('Escape');
@@ -2488,7 +2488,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-alarm-stop');
     ok(await t.page.locator('#alarm-bar').isHidden(), 'Stop alarm stops it');
     await t.idle(15000).catch(() => {});
-    ok((await rings()).length === 1, 'and once only: health checks and later connections do not ring again');
+    const chatRing = (await rings()).filter(x => /^The chat is ready: /.test(x.text));
+    ok((await rings()).filter(x => !/^The chat is ready: /.test(x.text)).length === 1, 'and once only: health checks and later connections do not ring again');
+    ok(chatRing.length === 1 && chatRing[0].secs === 10, 'the chat being ready rings once more, briefly: ' + JSON.stringify(chatRing));
     // Ring when: both. A rental rings when it runs and again when it can be reached.
     await t.ctx.close();
     t = await open(browser, { offersStrict: [offer], statusSeq: {9001: [{status: "loading", msg: "pulling image"}, {status: "running", msg: "ok", addrs}]},
@@ -2500,7 +2502,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(r.length === 2 && /^Instance #9001 is running: it was loading\. It rings again when it can be reached\.$/.test(r[0].text) && r[1].text === 'Instance #9001 can be reached: SSH works.',
        'Ring when both: when it runs, and again when it can be reached: ' + JSON.stringify(r.map(x => x.text)));
     await t.idle(15000).catch(() => {});
-    ok((await rings()).length === 2, 'never more for the same start');
+    ok((await rings()).filter(x => !/^The chat is ready: /.test(x.text)).length === 2, 'never more for the same start');
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
 
