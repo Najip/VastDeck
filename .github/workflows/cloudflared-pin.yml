@@ -1,0 +1,41 @@
+name: cloudflared pin
+
+# VastDeck downloads cloudflared on first use and keeps it only when it matches the
+# pin in src-tauri/cloudflared.json. This checks the pin against the real files and
+# against GitHub's and Cloudflare's own checksums whenever it changes, and once a
+# week says whether Cloudflare has released a newer version.
+
+on:
+  push:
+    paths:
+      - 'src-tauri/cloudflared.json'
+      - 'tools/cloudflared_pin.py'
+      - '.github/workflows/cloudflared-pin.yml'
+  pull_request:
+    paths:
+      - 'src-tauri/cloudflared.json'
+      - 'tools/cloudflared_pin.py'
+      - '.github/workflows/cloudflared-pin.yml'
+  schedule:
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the pinned files
+        if: github.event_name != 'schedule'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/cloudflared_pin.py check
+
+      - name: Is there a newer cloudflared?
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/cloudflared_pin.py latest

@@ -1,0 +1,2 @@
+obj-m := vastdeck.o
+ccflags-y += -DVD_KMI=\"$(VD_KMI)\"

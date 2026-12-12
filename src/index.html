@@ -13,51 +13,203 @@
     <div><h1>VastDeck</h1></div>
     <nav class="tabs" role="tablist">
       <button role="tab" data-tab="deck" aria-selected="true">Deck</button>
-      <button role="tab" data-tab="connect" aria-selected="false">Connect</button>
+      <button role="tab" data-tab="presets" aria-selected="false">Presets</button>
       <button role="tab" data-tab="log" aria-selected="false">Log</button>
     </nav>
     <div class="edtag" id="edtag"></div>
   </header>
-  <div class="tag">Rent a GPU, run your own Qwen chat — point, click, connect.</div>
+  <div class="tag">Rent a GPU, run your own chat model — point, click, connect.</div>
   <div id="advisory-slot"></div>
+  <div class="banner alarmbar" id="alarm-bar" hidden><span class="grow" id="txt-alarm-bar"></span><button class="btn sm" id="btn-guard-keep" hidden>Keep it running</button><button class="btn sm" id="btn-alarm-stop">Stop alarm</button></div>
 
-  <!-- Deck: choose model, GPU and stack -->
+  <!-- Deck: automatic mode. Choose a model and a GPU; VastDeck does the rest. -->
   <section id="tab-deck">
-    <div class="grid">
-      <section class="card">
-        <h2>Choose</h2>
-        <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
-        <div class="field"><label>GPU</label><div class="seg" id="seg-gpu"></div></div>
-        <div class="field" style="margin-bottom:0"><label>Stack</label><div class="seg" id="seg-stack"></div></div>
-      </section>
-      <section class="card plan">
-        <h2>Your plan</h2>
-        <div id="plan"></div>
-        <div class="cmd" id="cmd"></div>
-        <div class="foot">
-          <button class="btn primary" id="btn-launch">Provision &amp; launch</button>
-          <button class="btn" id="btn-save">Save as default</button>
+    <section class="card choose">
+      <h2>1 · Model and GPU</h2>
+      <div class="field"><label>Model</label><div class="seg" id="seg-model"></div></div>
+      <div class="field">
+        <label for="in-model">Find another model</label>
+        <div class="inrow wrapok">
+          <input type="text" id="in-model" placeholder="Search Hugging Face, or type an Ollama name such as llama3.3:70b" autocomplete="off" spellcheck="false" />
+          <div class="seg nowrap" id="seg-kind"></div>
+          <select id="sel-model-sort" title="Order of the search results"></select>
+          <button class="btn sm" id="btn-model-search">Search</button>
         </div>
-      </section>
-    </div>
-  </section>
+        <p class="hint" id="txt-model"></p>
+        <label class="chk" title="Repositories or files named as drafts, tests, works in progress or revisions, side files (draft heads, vision parts), types Ollama cannot read, and uploads added or changed in the last hours (they may still be uploading). Hidden as they come; they show by themselves once they are no longer new."><input type="checkbox" id="opt-showdraft" /> Show drafts, side files and unfinished uploads</label>
+        <div class="results" id="model-results" hidden></div>
+      </div>
+      <div class="field">
+        <label>GPU</label>
+        <div class="seg" id="seg-gpu"></div>
+        <p class="hint gnote rec-line" id="txt-gpurec" hidden></p>
+        <div class="results gpick" id="gpu-results" hidden>
+          <input type="text" id="in-gpu-filter" placeholder="Search GPUs, for example 4090 or H100" autocomplete="off" spellcheck="false" />
+          <div class="gview"><div class="seg nowrap" id="seg-gview"></div><div class="seg" id="seg-grank" hidden></div></div>
+          <p class="hint gnote" id="txt-grank" hidden></p>
+          <div class="gtree" id="gpu-tree"></div>
+          <div class="gbar"><span class="grow" id="txt-gpu-sel"></span>
+            <button class="btn sm" id="btn-gpu-clear">Clear</button>
+            <button class="btn sm" id="btn-gpu-use">Use these</button></div>
+        </div>
+        <p class="hint" id="txt-gpu"></p>
+      </div>
+      <div class="field">
+        <!-- Folds to one line that says what is set. -->
+        <details class="obox" id="o-box" open>
+        <summary><span class="olab">Options</span> <a class="link" id="btn-opt-reset">reset</a> <span class="osum" id="o-sum"></span></summary>
+        <div class="opts">
+          <div><label for="o-count">GPUs</label><select id="o-count"></select></div>
+          <div><label for="o-ctx">Context</label><select id="o-ctx"></select></div>
+          <div><label for="o-build">Model build</label><select id="o-build"></select></div>
+          <div><label for="o-region">Region</label><select id="o-region"></select></div>
+          <div><label for="o-sort">Show first</label><select id="o-sort"></select></div>
+          <div><label for="o-keep" title="Room on the disk for more models of this size, so switching between them needs no new download">Models kept</label><select id="o-keep"></select></div>
+          <div><label for="o-files" title="Room on the disk for files you put on the instance yourself">Your files</label><select id="o-files"></select></div>
+          <div><label for="o-helper" title="A small second model that writes chat titles, tags and follow-up suggestions, and can sum up long chats, so the big model is not busy with them. Set in the chat by Apply presets.">Helper model</label><select id="o-helper"></select></div>
+          <div><label for="o-rent">Rental</label><select id="o-rent"></select></div>
+          <div id="o-bid-w" hidden><label for="o-bid">Bid</label><select id="o-bid"></select></div>
+          <div id="o-term-w" hidden><label for="o-term">Reserve for</label><select id="o-term"></select></div>
+        </div>
+        <p class="hint" id="txt-rent" hidden></p>
+        <p class="hint" id="txt-disk"></p>
+        <!-- With Rental on Reserved: what a reservation costs, and how long it lasts. -->
+        <details class="more" id="calc-opt" hidden>
+          <summary>Work out a reservation</summary>
+          <div id="calc-opt-body"></div>
+        </details>
+        <div class="ranges" id="o-ranges"></div>
+        <label class="chk"><input type="checkbox" id="o-dc" /> Secure Cloud only (datacenter hosts)</label>
+        <label class="chk" title="Cards that report more memory than the model was sold with (a CMP 170HX with 64 GB, an RTX 2080 Ti with 22 GB): modified or unlocked. Often a good deal, but less tested, and mining cards such as the CMP series sit on a slow PCIe x4 link (slow model loading, poor over several cards). Unticked, they are left out of the offers, the GPU lists and the recommendation."><input type="checkbox" id="o-modded" /> Include possibly modified GPUs</label>
+        <details class="more" id="o-more">
+          <summary>More filters <span class="moren" id="o-more-n"></span></summary>
+          <div id="o-more-body"></div>
+        </details>
+        <p class="hint">Slide, or type the exact value in the box. A slider at its far end, or an empty box, means any. Leave Disk and Context on Auto to use the recommended value. Both are fixed when the instance is rented: a disk cannot be enlarged later, and a new context needs a new instance.</p>
+        </details>
+      </div>
+      <div class="sum" id="sum"></div>
+      <p class="hint warn" id="txt-fit" hidden></p>
+      <div class="foot">
+        <button class="btn primary" id="btn-launch">Provision &amp; launch</button>
+        <button class="btn" id="btn-save">Save as default</button>
+      </div>
+    </section>
 
-  <!-- Connect: the guided workflow -->
-  <section id="tab-connect" hidden>
     <div class="cols">
       <div class="col">
         <section class="card">
-          <h2>1 · This PC</h2>
+          <h2>2 · This PC</h2>
           <div class="line"><span class="dot" id="dot-ssh"></span><span class="grow" id="txt-ssh">OpenSSH: not checked yet</span>
             <button class="btn sm" id="btn-ssh-install" hidden>Install OpenSSH</button></div>
           <div class="line"><span class="dot" id="dot-key"></span><span class="grow" id="txt-key">SSH key: not checked yet</span>
             <button class="btn sm" id="btn-key-make" hidden>Create key</button>
             <button class="btn sm" id="btn-key-copy" hidden>Copy public key</button></div>
+          <div class="line" id="draw-line" hidden><span class="dot" id="dot-draw"></span><span class="grow" id="txt-draw"></span></div>
+          <div class="draw-pick" id="draw-pick" hidden><select id="sel-draw" aria-label="How VastDeck's window is drawn"></select></div>
+          <p class="hint" id="draw-note"></p>
           <div class="btns"><button class="btn sm" id="btn-pc-check">Check again</button></div>
+          <details class="more" id="bk">
+            <summary>Backup and restore</summary>
+            <div class="mgrp">Back up this PC</div>
+            <label class="chk"><input type="checkbox" id="bk-keys" checked /> Take the keys along (the Vast API key, VastDeck's SSH key, the Cloudflare settings), locked</label>
+            <div id="bk-lock">
+              <div class="seg" id="seg-bklock" role="group" aria-label="How the keys are locked"></div>
+              <!-- Recovery words that VastDeck makes, like a wallet's or Brave's sync code -->
+              <div id="bk-wbox">
+                <p class="hint">Your recovery words. Write them down in this order, or keep them in a password manager: the backup's keys open only with them.</p>
+                <ol class="words" id="bk-words"></ol>
+                <div class="btns" style="margin-top:6px"><button class="btn sm" id="btn-bk-wcopy">Copy the words</button><button class="btn sm" id="btn-bk-wnew">New words</button></div>
+                <label class="chk"><input type="checkbox" id="bk-wsaved" /> I wrote these 12 words down, or keep them somewhere safe</label>
+              </div>
+              <div id="bk-obox" hidden>
+                <input type="password" id="bk-pass" placeholder="Your passphrase (8 characters or more)" autocomplete="new-password" spellcheck="false" />
+                <input type="password" id="bk-pass2" placeholder="The passphrase again" autocomplete="new-password" spellcheck="false" style="margin-top:8px" />
+              </div>
+            </div>
+            <div class="btns"><button class="btn sm" id="btn-bk-save">Back up</button></div>
+            <p class="hint">One file in your Downloads folder, for VastDeck on any system: Windows, macOS, Linux or Android, x64 or arm64. It holds your choices, options, guide and the instance you follow. With the keys ticked, it also holds the Vast API key, VastDeck's SSH key and the Cloudflare settings, locked with your recovery words (or a passphrase of your own); without, they stay out of the file. Nobody can unlock them without the words, so keep them somewhere safe.</p>
+            <div class="mgrp">Restore</div>
+            <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-bk-file">Choose a backup file</button>
+              <input type="file" id="bk-file" accept=".json,application/json" hidden /></div>
+            <div id="bk-list"></div>
+            <div id="bk-chosen" hidden>
+              <p class="bkinfo" id="bk-info"></p>
+              <!-- A backup locked with recovery words: one box a word, with suggestions -->
+              <div id="bk-win" hidden>
+                <ol class="words in" id="bk-wordin"></ol>
+                <datalist id="bk-wl"></datalist>
+                <p class="hint" id="bk-wcheck"></p>
+              </div>
+              <div class="inrow">
+                <input type="password" id="bk-open" placeholder="The backup's passphrase" autocomplete="off" spellcheck="false" />
+                <button class="btn sm" id="btn-bk-restore">Restore</button>
+              </div>
+            </div>
+            <p class="hint" id="bk-msg"></p>
+          </details>
+          <!-- Sync with the cloud (sync.js, cloud.rs) -->
+          <details class="more" id="sync">
+            <summary>Sync with the cloud</summary>
+            <div class="seg" role="group" aria-label="Cloud" style="margin-top:8px">
+              <button type="button" aria-pressed="true">Google Drive</button>
+              <button type="button" disabled title="Coming soon">OneDrive · Coming soon</button>
+              <button type="button" disabled title="Coming soon">Dropbox · Coming soon</button>
+              <button type="button" disabled title="Coming soon">WebDAV / Nextcloud · Coming soon</button>
+            </div>
+            <div id="sync-setup">
+              <p class="hint">Google Drive needs a sign-in client of your own, made once (free) in Google Cloud. Paste its client ID and secret, then connect: your browser asks you to allow access.</p>
+              <input type="text" id="sync-cid" placeholder="Client ID (….apps.googleusercontent.com)" autocomplete="off" spellcheck="false" />
+              <div class="inrow" style="margin-top:8px">
+                <input type="password" id="sync-csec" placeholder="Client secret" autocomplete="off" spellcheck="false" />
+                <button class="btn sm" id="btn-sync-connect">Connect Google Drive</button>
+              </div>
+              <details class="more" id="sync-guide">
+                <summary>How to make the client (5 steps)</summary>
+                <ol class="hint">
+                  <li>Open <b>Google Cloud</b> (button below) and make a project, for example <i>VastDeck</i>.</li>
+                  <li><b>APIs &amp; Services → Library</b>: find <b>Google Drive API</b> and press <b>Enable</b>.</li>
+                  <li><b>Google Auth Platform → Get started</b>: app name <i>VastDeck</i>, your email, audience <b>External</b>. Then <b>Audience → Publish app</b>, so the sign-in does not end after 7 days. Google needs no review for what VastDeck asks.</li>
+                  <li><b>Data Access → Add or remove scopes</b>: tick <code>…/auth/drive.appdata</code> (its own configuration data in your Drive), then <b>Update</b> and <b>Save</b>.</li>
+                  <li><b>Clients → Create client</b>, type <b>Desktop app</b>, then <b>Create</b>. Copy its <b>Client ID</b> and <b>Client secret</b> into the fields above.</li>
+                </ol>
+                <div class="btns"><button class="btn sm" data-url="https://console.cloud.google.com/auth/overview">Open Google Cloud</button></div>
+              </details>
+            </div>
+            <div id="sync-on" hidden>
+              <div class="line" style="margin-top:8px"><span class="dot" id="dot-sync"></span><span class="grow" id="txt-sync"></span></div>
+              <label class="chk"><input type="checkbox" id="sync-auto" checked /> Sync by itself (at start, and after changes)</label>
+              <label class="chk"><input type="checkbox" id="sync-keys" /> Sync keys too, locked with a sync code (Vast API key, SSH key, Cloudflare, GitHub token)</label>
+              <div id="sync-code" hidden>
+                <div class="inrow" style="margin-top:6px"><span class="grow mono" id="sync-code-txt">•••••-•••••-•••••-•••••-•••••</span>
+                  <button class="btn sm" id="btn-sync-code-show">Show</button><button class="btn sm" id="btn-sync-code-copy">Copy</button><button class="btn sm" id="btn-sync-code-new">New code</button></div>
+                <div class="qrbox" id="sync-qr" hidden></div>
+                <p class="hint">On your other device, turn on Sync keys too and type this code. Or, on a phone, press Scan there and point its camera at this QR code.</p>
+              </div>
+              <div id="sync-code-in" hidden>
+                <p class="hint" id="sync-code-why">The cloud holds keys locked with a sync code. Type the code from your other device (Show there).</p>
+                <div class="inrow"><input type="text" id="in-sync-code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" />
+                  <button class="btn sm" id="btn-sync-code-use">Use this code</button></div>
+                <div class="btns"><button class="btn sm" id="btn-sync-scan" hidden>Scan with this phone</button>
+                  <button class="btn sm" id="btn-sync-code-lost">Lost the code? Make a new one</button></div>
+              </div>
+              <div class="btns">
+                <button class="btn sm" id="btn-sync-now">Sync now</button>
+                <button class="btn sm" id="btn-sync-take" hidden>Use the cloud's settings</button>
+                <button class="btn sm" id="btn-sync-off">Disconnect</button>
+              </div>
+              <div id="sync-conflict" hidden>
+                <p class="hint warn" id="sync-conflict-txt"></p>
+                <div class="btns"><button class="btn sm" id="btn-sync-mine">Keep this PC's</button><button class="btn sm" id="btn-sync-theirs">Use the cloud's</button></div>
+              </div>
+            </div>
+            <p class="hint" id="sync-msg"></p>
+            <p class="hint">What syncs: the settings a backup holds (your choices, options, presets, the guide and the instance you follow), kept in VastDeck's own hidden folder in your Drive. Keys go too only with Sync keys too, locked with the sync code on this device before they leave it; the code itself never goes to the cloud.</p>
+          </details>
         </section>
 
         <section class="card">
-          <h2>2 · Vast account</h2>
+          <h2>3 · Vast account</h2>
           <div class="line"><span class="dot" id="dot-api"></span><span class="grow" id="txt-api">API key: not saved</span></div>
           <div class="inrow">
             <input type="password" id="in-api" placeholder="Paste your Vast API key" autocomplete="off" spellcheck="false" />
@@ -72,8 +224,14 @@
         </section>
 
         <section class="card">
-          <h2>3 · Get a GPU</h2>
+          <h2>4 · Get a GPU</h2>
           <div class="line"><span class="grow" id="txt-want"></span></div>
+          <!-- What the rented machine starts with: VastDeck's own setup, or a Vast template. -->
+          <div class="tplrow">
+            <div class="grow"><small>Template</small><b id="tpl-name"></b><span id="tpl-pills"></span></div>
+            <button class="btn sm" id="btn-tpl">Change template</button>
+          </div>
+          <p class="hint" id="txt-tpl"></p>
           <div class="btns" style="margin-top:0"><button class="btn sm" id="btn-offers">Find offers</button></div>
           <div id="offers"></div>
           <p class="hint warn" id="txt-offers" hidden></p>
@@ -81,16 +239,95 @@
           <input type="text" id="in-line" placeholder="ssh -p 12345 root@ssh4.vast.ai -L 8080:localhost:8080" autocomplete="off" spellcheck="false" />
           <p class="hint" id="txt-line"></p>
         </section>
+
+        <!-- The chat on this PC, its steps in the order they are used: get it running,
+             open it, send the presets there, back it up (presets.js). -->
+        <section class="card" id="ps-apply">
+          <h2>6 · Chat on this PC</h2>
+          <p class="hint top">Open WebUI on this PC: your chats, account and settings stay here, and the rented machine only runs the model. The presets (Presets tab) go here, never to the rented machine.</p>
+          <div class="tpltags" id="lw-place-w" hidden><small>Runs in:</small><span class="seg" id="seg-lwplace"></span>
+            <button class="btn sm" id="btn-lw-move" hidden>Move it</button></div>
+          <p class="hint" id="lw-status">Not checked yet.</p>
+          <div class="btns">
+            <button class="btn sm primary" id="btn-lw-chat">Open chat on this PC</button>
+            <button class="btn sm" id="btn-lw-setup">Set it up on this PC</button>
+            <button class="btn sm" id="btn-lw-import" hidden>Bring over my chats from WSL2</button>
+            <button class="btn sm" id="btn-lw-start" hidden>Start it</button>
+            <button class="btn sm" id="btn-lw-stop" hidden>Stop it</button>
+          </div>
+          <label class="chk" id="lw-lan-w" title="Other devices on your home network (a phone, a laptop) can open it at this PC's address, with Open WebUI's own login. Never the internet: Windows' firewall lets in only your local network, on this one port."><input type="checkbox" id="lw-lan" /> Share on my local network</label>
+          <div class="out ps-out" id="lw-out"></div>
+          <h3>Send the presets there</h3>
+          <p class="hint warn" id="ps-reapply" hidden></p>
+          <div class="psgrid three">
+            <div class="psf"><label class="lbl" for="ps-ow-port">Open WebUI port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="3000" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
+          </div>
+          <label class="chk" title="Kept in VastDeck's settings file on this PC, readable by your Windows account only, like your keys. Anyone using this account could read it."><input type="checkbox" id="ps-ow-save" /> Save password (not recommended)</label>
+          <p class="hint" id="txt-ow-found" hidden></p>
+          <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button>
+            <button class="btn sm" id="btn-ps-backup" title="Saves every chat of this Open WebUI into your Downloads folder, as Open WebUI's own export (Settings > Chats > Import takes it back). Uses the email and password above.">Back up my chats</button></div>
+          <div class="out ps-out" id="ps-ow-out"></div>
+          <p class="hint" id="ps-ow-note">Apply presets sends the chat model, chat settings, GitHub tools, the terminal and memories in use. The password is used once to sign in and is not saved, unless you tick Save password. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
+          <details class="more" id="ps-owui-how"><summary>Install Open WebUI by hand instead</summary>
+            <p class="hint">Set it up on this PC does this for you (with uv: no Docker, no WSL). By hand: run each block in a terminal; the last one keeps running while you chat.</p>
+            <div id="ps-owui-steps"></div>
+          </details>
+        </section>
+
+        <section class="card" id="web-card">
+          <h2>7 · The chat on the web</h2>
+          <p class="hint top">Open the chat from anywhere through Cloudflare while the tunnel is open: on an address of your own domain, or on a quick link that needs no account. Only the chat goes on the web, behind its own login; the model API stays on this PC.</p>
+          <div class="seg" id="seg-web"></div>
+          <div id="web-own">
+            <div class="line"><span class="dot" id="dot-cf"></span><span class="grow" id="txt-cf">Cloudflare: no API token saved</span>
+              <button class="btn sm" id="btn-cf-forget" hidden>Remove saved token</button></div>
+            <div id="cf-token">
+              <div class="inrow">
+                <input type="password" id="in-cf" placeholder="Paste a Cloudflare API token" autocomplete="off" spellcheck="false" />
+                <button class="btn sm" id="btn-cf-save">Save</button>
+              </div>
+              <p class="hint">Create token opens Cloudflare with Zone · DNS · Edit and Zone · Zone · Read filled in. Add one more permission there: Account · Cloudflare Tunnel · Edit. The token stays on this PC and is never written to the log.</p>
+            </div>
+            <div class="btns" id="cf-make-row">
+              <button class="btn sm" id="btn-cf-make">Create token</button>
+            </div>
+            <div id="cf-pick" hidden>
+              <label class="lbl" for="in-cf-name">Web address</label>
+              <div class="inrow wrapok">
+                <input type="text" id="in-cf-name" class="short" value="chat" autocomplete="off" spellcheck="false" />
+                <span class="dotsep">.</span>
+                <select id="sel-cf-zone"></select>
+                <button class="btn sm primary" id="btn-cf-setup">Set up</button>
+              </div>
+              <p class="hint" id="txt-cf-pick"></p>
+            </div>
+            <div class="line" id="cf-addr" hidden><span class="grow" id="txt-cf-addr"></span><button class="btn sm danger" id="btn-cf-remove">Remove address</button></div>
+          </div>
+          <div id="web-quick" hidden>
+            <label class="lbl" for="in-cf-mail">Only these people may open it (optional)</label>
+            <input type="text" id="in-cf-mail" placeholder="you@example.com, friend@example.com" autocomplete="off" spellcheck="false" />
+            <p class="hint" id="txt-cf-mail">They type their email address and a code Cloudflare sends them; nobody needs a Cloudflare account. The address is random, changes each time, and is meant for trying things out.</p>
+          </div>
+          <label class="chk"><input type="checkbox" id="opt-web" /> Put the chat on the web while the tunnel is open</label>
+          <div class="line webline" id="web-live" hidden><span class="dot" id="dot-web"></span><span class="grow" id="txt-web"></span>
+            <button class="btn sm" id="btn-web-copy">Copy</button><button class="btn sm" id="btn-web-open">Open</button></div>
+          <p class="hint warn" id="txt-web-warn" hidden></p>
+          <p class="hint" id="txt-web-note" hidden></p>
+        </section>
       </div>
 
       <div class="col">
         <section class="card">
-          <h2>4 · Instance</h2>
+          <h2>5 · Instance</h2>
           <div class="kv">
             <div class="row"><span class="k">Instance</span><span class="v" id="i-id">none yet</span></div>
             <div class="row"><span class="k">Status</span><span class="v" id="i-status">—</span></div>
             <div class="row"><span class="k">SSH address</span><span class="v" id="i-addr">—</span></div>
             <div class="row"><span class="k">Cost</span><span class="v" id="i-cost">—</span></div>
+            <div class="row" id="i-rsv-row" hidden><span class="k">Reserved</span><span class="v" id="i-rsv">—</span></div>
+            <div class="row"><span class="k">Vast credit</span><span class="v" id="i-credit">—</span></div>
             <div class="row"><span class="k">Tunnel</span><span class="v" id="i-tunnel">closed</span></div>
           </div>
           <div class="ports">
@@ -98,27 +335,241 @@
             <div><label>Chat port (instance)</label><input type="number" id="p-chat" min="1" max="65535" /></div>
             <div><label>Chat port (this PC)</label><input type="number" id="p-local" min="1" max="65535" /></div>
           </div>
+          <label class="chk"><input type="checkbox" id="opt-autochat" checked /> Open the chat in my browser when it is ready</label>
+          <label class="chk"><input type="checkbox" id="opt-askfail" checked /> When a new rental cannot be reached, ask me whether to keep or destroy it</label>
+          <div class="alarm-row" id="askfail-row">
+            <label for="sel-askfail">If I do not answer</label>
+            <select id="sel-askfail"></select>
+          </div>
+          <div class="alarm-row" id="onquit-row">
+            <label for="sel-onquit">When I close VastDeck while instances run</label>
+            <select id="sel-onquit"></select>
+          </div>
+          <label class="chk"><input type="checkbox" id="opt-alarm" checked /> Ring an alarm when an instance is ready</label>
+          <div class="alarm-row" id="alarm-row">
+            <select id="sel-alarm" aria-label="Alarm sound"></select>
+            <input type="range" id="rng-alarm" min="5" max="100" step="5" aria-label="Alarm volume" />
+            <span class="alarm-vol" id="txt-alarm-vol"></span>
+            <button class="btn sm" id="btn-alarm-test">Test</button>
+          </div>
+          <div class="alarm-row" id="alarm-when-row">
+            <label for="sel-alarm-when">Ring when</label>
+            <select id="sel-alarm-when"></select>
+          </div>
+          <label class="chk" id="alarm-chat-row" title="A short ring (10 seconds) with a note at the top, once the model is downloaded and loaded and the chat is open: the time to come back."><input type="checkbox" id="opt-alarm-chat" checked /> Also ring briefly when the chat is ready (the model downloaded)</label>
+          <div class="alarm-row" id="alarm-len-row">
+            <label for="sel-alarm-len">It stops by itself after</label>
+            <select id="sel-alarm-len"><option value="15">15 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="0">never (until I stop it)</option></select>
+          </div>
+          <p class="hint" id="txt-alarm-watch" hidden></p>
+          <label class="chk"><input type="checkbox" id="opt-guard" /> When a running instance sits idle, act for me</label>
+          <div class="alarm-row" id="guard-row">
+            <select id="sel-guard-act" aria-label="What to do with an idle instance"><option value="stop">Stop it</option><option value="destroy">Destroy it</option></select>
+            <label for="sel-guard-min">after</label>
+            <select id="sel-guard-min"><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="custom">Other…</option></select>
+            <input type="number" id="in-guard-min" min="5" max="1440" step="5" aria-label="Minutes idle" hidden />
+          </div>
+          <label class="chk" id="lbl-guard-remote"><input type="checkbox" id="opt-guard-remote" /> Also watch on the instance itself, so it works when this device is off</label>
+          <p class="hint" id="txt-guard"></p>
+          <p class="hint" id="txt-guard-remote" hidden></p>
+          <label class="chk"><input type="checkbox" id="opt-lan" /> Let other devices on my network open the chat</label>
+          <p class="hint" id="txt-lan" hidden></p>
           <div class="btns">
             <button class="btn sm" id="btn-i-refresh">Refresh</button>
             <button class="btn sm" id="btn-i-prep">Prepare (pull model)</button>
             <button class="btn sm" id="btn-i-tunnel">Open tunnel</button>
-            <button class="btn sm" id="btn-i-chat">Open chat</button>
+            <button class="btn sm" id="btn-i-local" title="Open WebUI on this PC: your chats stay here">Open chat on this PC</button>
+            <button class="btn sm" id="btn-i-chat" title="Open WebUI on the rented machine: its chats go when the instance is destroyed">Open chat on the instance</button>
+            <button class="btn sm" id="btn-i-health">Check health</button>
+            <button class="btn sm" id="btn-i-update">Update Ollama</button>
           </div>
           <div class="btns">
             <button class="btn sm" id="btn-i-stop">Stop instance</button>
             <button class="btn sm danger" id="btn-i-destroy">Destroy instance</button>
             <button class="btn sm" data-url="https://cloud.vast.ai/instances/">View in Vast console</button>
           </div>
-          <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk.</p>
+          <!-- A reserved (prepaid) rental: reserve the followed instance, or prepay more. -->
+          <details class="more" id="rsv" hidden>
+            <summary>Reserve: prepay for a discount <span class="moren" id="rsv-n"></span></summary>
+            <div class="rsv-row"><select id="sel-rsv" aria-label="How long to prepay for"></select><span class="grow" id="txt-rsv"></span>
+              <button class="btn sm" id="btn-rsv">Prepay</button></div>
+            <details class="sub calc" id="calc-rsv-w"><summary>Work it out</summary><div id="calc-rsv"></div></details>
+            <p class="hint">The prepaid credit stays with this instance and pays its hours at the host's discount. Destroying it early takes the discount back, plus a fee; stopping it frees its GPU for others. Prepay a whole term at once: a little added near the end can lower the discount.</p>
+          </details>
+          <!-- Fixing the followed instance on its machine, so a reservation is kept. -->
+          <details class="more" id="fix" hidden>
+            <summary>Fix it without renting again</summary>
+            <div class="btns" style="margin-top:6px">
+              <button class="btn sm" id="btn-fix-log">Read its log</button>
+              <button class="btn sm" id="btn-fix-ssh" title="Vast makes it again on the same machine with a start-up that installs and starts an SSH server when the image has none; what is on its disk is gone">Repair SSH</button>
+              <button class="btn sm" id="btn-fix-restart">Restart it</button>
+              <button class="btn sm danger" id="btn-fix-fresh">Start it fresh</button>
+            </div>
+            <pre class="logbox" id="fix-log" hidden></pre>
+            <p class="hint">Restart keeps everything on its disk. Start fresh makes it again from its image, so downloaded models are gone and come down again. Both keep the machine and its GPU, so a reserved instance stays reserved; VastDeck reconnects when it runs again.</p>
+          </details>
+          <details class="more" id="mdl">
+            <summary>Models and disk on the instance <span class="moren" id="mdl-n"></span></summary>
+            <div class="mdisk" id="mdl-disk"></div>
+            <div id="mdl-list"></div>
+            <div class="btns" style="margin-top:8px"><button class="btn sm" id="btn-mdl-check">Refresh</button></div>
+            <p class="hint" id="mdl-msg"></p>
+          </details>
+          <p class="hint">A running instance bills by the hour until you destroy it. A stopped one still bills a little for its disk. The chat app runs on the rented machine, so its owner could read what you send: keep tokens and passwords out of it.</p>
+          <div id="acct-wrap" hidden>
+            <div class="or">Also on your Vast account:</div>
+            <div id="acct"></div>
+          </div>
         </section>
 
         <section class="card">
-          <h2>Activity</h2>
+          <div class="cardhead"><h2>Activity</h2><span class="job" id="txt-job"></span><button class="btn sm" id="btn-cancel" hidden>Cancel</button></div>
           <div class="out" id="activity"></div>
+          <!-- While a new rental starts: what Vast's logs say the machine is doing (no SSH needed) -->
+          <details class="more" id="hostlog-w" open hidden>
+            <summary>The machine, as Vast sees it <span class="moren" id="hostlog-when"></span></summary>
+            <p class="hint" id="hostlog-why"></p>
+            <pre class="logbox" id="hostlog"></pre>
+          </details>
           <div class="inrow" style="margin-top:10px">
             <input type="text" id="in-cmd" placeholder="Run a command on the instance, e.g. nvidia-smi" autocomplete="off" spellcheck="false" />
             <button class="btn sm" id="btn-cmd">Run</button>
           </div>
+          <p class="hint" id="txt-cmd"></p>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- Manual: the same choice as a step-by-step guide with commands to run yourself -->
+  <!-- Presets: everything that can be changed, as presets (presets.js) -->
+  <section id="tab-presets" hidden>
+    <p class="hint top">Everything you might want to change, as presets you can edit, copy and reset. The rented machine only gets the model and its settings; the chat presets go to the chat on this PC (Deck, card 6: Apply presets), so your work stays here. Presets never hold keys or tokens.</p>
+    <div class="cols">
+      <div class="col">
+        <section class="card ps" id="ps-chat"></section>
+        <section class="card ps" id="ps-prompt"></section>
+        <section class="card ps" id="ps-admin"></section>
+        <section class="card ps" id="ps-github"></section>
+        <section class="card ps" id="ps-memories"></section>
+      </div>
+      <div class="col">
+        <section class="card" id="ps-keys">
+          <h2>Keys for the chat</h2>
+          <p class="hint top">Kept by VastDeck on this PC, never in presets and never on the rented machine. A GitHub sign-in or token goes only to GitHub: the chat reaches GitHub through VastDeck. A search key goes to Open WebUI on this PC, which does the searching. Keys go to the cloud only with Sync keys too, locked; a GitHub sign-in stays on this PC.</p>
+          <h3>GitHub</h3>
+          <p class="hint" id="txt-gh">Not signed in to GitHub.</p>
+          <div class="btns">
+            <button class="btn sm" id="btn-gh-signin">Sign in to GitHub</button>
+            <button class="btn sm" id="btn-gh-repos">Choose repositories</button>
+            <button class="btn sm" id="btn-gh-check" disabled>Check</button>
+            <button class="btn sm" id="btn-gh-renew" hidden>Renew now</button>
+            <button class="btn sm" id="btn-gh-signout" hidden>Sign out</button>
+          </div>
+          <div id="gh-code" hidden>
+            <p class="hint">Enter this code on GitHub's page, which opened in your browser, and press <b>Authorize</b> there:</p>
+            <div class="inrow"><span class="grow mono gh-code" id="gh-code-txt"></span>
+              <button class="btn sm" id="btn-gh-code-copy">Copy</button><button class="btn sm" id="btn-gh-code-open">Open the page</button><button class="btn sm" id="btn-gh-code-cancel">Cancel</button></div>
+            <p class="hint" id="gh-code-left"></p>
+          </div>
+          <div class="out ps-out" id="gh-out"></div>
+          <p class="hint" id="gh-note"></p>
+          <details class="more" id="gh-paste"><summary>Or paste a token instead</summary>
+            <p class="hint">For VastDeck on another device without signing in there, or to choose the permissions yourself. A sign-in comes first when both are there.</p>
+            <div class="inrow"><input type="password" id="in-gh-token" placeholder="github_pat_… or ghp_…" autocomplete="off" spellcheck="false" />
+              <button class="btn sm" id="btn-gh-save">Save</button></div>
+            <p class="hint" id="txt-gh-token">No token pasted.</p>
+            <div class="btns"><button class="btn sm" id="btn-gh-remove" disabled>Remove</button>
+              <!-- GitHub's new fine-grained token page, filled in by its URL parameters: name, description, 90 days, read-only Contents, Issues, Pull requests and Actions. -->
+              <button class="btn sm" id="btn-gh-make" data-url="https://github.com/settings/personal-access-tokens/new?name=VastDeck&amp;description=GitHub+tools+for+the+chat+on+this+PC+(VastDeck)&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read&amp;actions=read">Make a token on GitHub</button></div>
+            <ol class="hint" id="gh-guide">
+              <li><b>Make a token on GitHub</b> opens GitHub's new fine-grained token page in your browser, already filled in: the name <i>VastDeck</i>, 90 days, and <b>Contents</b>, <b>Issues</b>, <b>Pull requests</b> and <b>Actions</b> read-only.</li>
+              <li>Choose the repositories the chat may reach, and change the end date if you like. Read and write only if you turn Read only off in the GitHub tools preset.</li>
+              <li><b>Generate token</b>, copy it, paste it above and press <b>Save</b>, then <b>Check</b>.</li>
+            </ol>
+          </details>
+          <h3>Web search</h3>
+          <p class="hint">The key of the search engine chosen in Chat settings goes to Open WebUI on this PC when you apply: Open WebUI does the searching.</p>
+          <div class="psgrid"><div class="psf"><label class="lbl" for="sel-sk">Engine</label><select id="sel-sk"></select></div></div>
+          <div class="inrow"><input type="password" id="in-sk-key" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-sk-save">Save</button></div>
+          <p class="hint" id="txt-sk"></p>
+          <div class="btns"><button class="btn sm" id="btn-sk-check" disabled>Check</button><button class="btn sm" id="btn-sk-remove" disabled>Remove</button>
+            <button class="btn sm" id="btn-sk-get">Get a key</button></div>
+          <p class="hint" id="sk-note"></p>
+          <h3>Hugging Face</h3>
+          <p class="hint">For gated models (a model whose page asks you to accept its terms): a read token of your Hugging Face account. VastDeck lists the model's files with it and downloads the model on the instance itself, so the token is never saved there. Accept the model's terms on its page with the same account first.</p>
+          <div class="inrow"><input type="password" id="in-hf-token" placeholder="hf_…" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-hf-save">Save</button></div>
+          <p class="hint" id="txt-hf">No Hugging Face token saved.</p>
+          <div class="btns"><button class="btn sm" id="btn-hf-remove" disabled>Remove</button>
+            <button class="btn sm" id="btn-hf-get">Make a read token</button></div>
+        </section>
+        <section class="card" id="ps-term">
+          <h2>Terminal for the chat</h2>
+          <p class="hint top">Open WebUI's Open Terminal: the chat's model runs commands and works with files on this PC, as your user there, so it can change and delete what you can. VastDeck installs it, runs it for this PC only and keeps its key. Only Open WebUI's admin accounts can use it.</p>
+          <div class="psgrid">
+            <div class="psf" id="term-where-f"><label class="lbl" for="sel-term-where">Runs in</label>
+              <select id="sel-term-where"><option value="wsl">WSL2</option><option value="windows">Windows</option></select></div>
+            <div class="psf"><label class="lbl" for="in-term-dir">Start in</label><input type="text" id="in-term-dir" placeholder="~ (home)" autocomplete="off" spellcheck="false" /></div>
+          </div>
+          <p class="hint" id="term-how"></p>
+          <p class="hint" id="txt-term"></p>
+          <div class="btns"><button class="btn sm" id="btn-term-setup">Set up</button><button class="btn sm" id="btn-term-start" hidden>Start</button><button class="btn sm" id="btn-term-stop" hidden>Stop</button></div>
+          <label class="chk"><input type="checkbox" id="chk-term-chat" /> Give it to the chat when applying</label>
+          <label class="chk"><input type="checkbox" id="chk-term-auto" /> <span id="lbl-term-auto">Start it with VastDeck</span></label>
+          <div class="out ps-out" id="term-out"></div>
+          <p class="hint" id="term-note"></p>
+          <details class="more" id="term-tools">
+            <summary>Tools for programming and reverse engineering</summary>
+            <p class="hint" id="tools-how"></p>
+            <div id="tools-list"></div>
+            <div class="btns"><button class="btn sm" id="btn-tools-install">Install ticked</button><button class="btn sm" id="btn-tools-update">Update ticked</button><button class="btn sm" id="btn-tools-check">Check what is installed</button></div>
+            <div class="btns"><button class="btn sm" id="btn-tools-rec">Tick recommended</button><button class="btn sm" id="btn-tools-inst">Tick installed</button><button class="btn sm" id="btn-tools-none">Untick all</button></div>
+            <div class="out ps-out" id="tools-out"></div>
+            <div id="oc-box" hidden>
+              <div class="tools-g">OpenCode: your model and add-ons</div>
+              <p class="hint" id="oc-how"></p>
+              <div id="oc-plugins"></div>
+              <div class="btns"><button class="btn sm" id="btn-oc-apply">Point OpenCode at my model</button></div>
+              <p class="hint" id="oc-note"></p>
+            </div>
+          </details>
+        </section>
+        <section class="card" id="ps-addons">
+          <h2>Add-ons for the chat</h2>
+          <p class="hint top">Extras that Apply sets in Open WebUI on this PC, with an admin account. They make long tool work fit the model's context and let the model work in Ghidra.</p>
+          <label class="chk"><input type="checkbox" id="opt-ad-trim" /> Trim old tool output</label>
+          <p class="hint">A filter of VastDeck's own: before a chat goes to the model, the output of earlier tool calls is cut to its start and end. The newest results stay whole.</p>
+          <label class="chk"><input type="checkbox" id="opt-ad-auto" /> Size them for the chat's context</label>
+          <p class="hint" id="ad-auto-how"></p>
+          <div class="psgrid three" id="ad-nums">
+            <div class="psf"><label class="lbl" for="sel-ad-keep">Newest kept whole</label>
+              <select id="sel-ad-keep"><option value="1">1 result</option><option value="2">2 results (usual)</option><option value="4">4 results</option><option value="8">8 results</option></select></div>
+            <div class="psf"><label class="lbl" for="sel-ad-old">Older ones cut to</label>
+              <select id="sel-ad-old"><option value="500">500 characters</option><option value="1500">1,500 characters (usual)</option><option value="4000">4,000 characters</option><option value="10000">10,000 characters</option></select></div>
+            <div class="psf"><label class="lbl" for="sel-ad-limit">One tool result, at most</label>
+              <select id="sel-ad-limit"><option value="0">As Open WebUI has it</option><option value="8000">8,000 characters</option><option value="20000">20,000 characters (usual)</option><option value="50000">50,000 characters</option><option value="100000">100,000 (Open WebUI's own)</option></select></div>
+          </div>
+          <p class="hint" id="ad-limit-how"></p>
+          <label class="chk"><input type="checkbox" id="opt-ad-ghidra" /> Give Ghidra to the chat (ReVa)</label>
+          <p class="hint">The chat's model works in the Ghidra window open on this PC: it lists functions, reads decompiled code, renames and comments. It needs the Ghidra bridge (ReVa) from the terminal's tools, switched on in Ghidra: File &gt; Configure in the project window (ReVa Application Plugin) and in the Code Browser (ReVa Plugin).</p>
+          <div class="psgrid">
+            <div class="psf"><label class="lbl" for="in-ad-gport">ReVa's port in Ghidra</label><input type="number" id="in-ad-gport" min="1" max="65535" placeholder="8080" /></div>
+            <div class="psf"><span class="lbl">&nbsp;</span><div class="btns"><button class="btn sm" id="btn-ad-gcheck">Check Ghidra</button></div></div>
+          </div>
+          <p class="hint" id="ad-note"></p>
+        </section>
+        <section class="card ps" id="ps-gpu"></section>
+        <section class="card ps" id="ps-rental"></section>
+        <section class="card" id="ps-io">
+          <h2>Save and load presets</h2>
+          <div class="btns">
+            <button class="btn sm" id="btn-ps-export">Save presets to a file</button>
+            <button class="btn sm" id="btn-ps-import">Load presets from a file</button>
+            <input type="file" id="ps-file" accept=".json,application/json" hidden />
+          </div>
+          <p class="hint" id="ps-io-note">Saves your own presets and your changes to the built-in ones to Downloads. Backups include them too.</p>
         </section>
       </div>
     </div>
@@ -138,11 +589,115 @@
       <div class="out" id="log-out"></div>
       <p class="hint">Normal records each step and its result. Diagnostic also records every command, API call and line of output from the instance. Your API key and private SSH key are never logged. Saved logs go to your Downloads folder.</p>
     </section>
+    <section class="card">
+      <h2>Fixes for common errors</h2>
+      <input type="text" id="in-fix" placeholder="Type part of the error message" autocomplete="off" spellcheck="false" />
+      <div id="fixes"></div>
+    </section>
+    <section class="card">
+      <h2>Safety rules</h2>
+      <ol class="rules" id="rules"></ol>
+    </section>
   </section>
 
   <div class="note">Orchestration only — no bundled engine. Engines, frontends and models are credited to their owners.</div>
 </div>
+<!-- Shown when the window is closed while an instance is still billing -->
+<div class="modal" id="quit" hidden>
+  <div class="box">
+    <h2>Before you go</h2>
+    <p id="quit-txt"></p>
+    <div class="btns">
+      <label class="chk" style="flex-basis:100%"><input type="checkbox" id="quit-remember" /> Remember my choice: next time do it without asking (change it in card 5)</label>
+      <button class="btn sm danger" id="quit-destroy">Destroy it and quit</button>
+      <button class="btn sm" id="quit-stop">Stop it and quit</button>
+      <button class="btn sm" id="quit-leave">Quit, leave it running</button>
+      <button class="btn sm" id="quit-stay">Back to VastDeck</button>
+    </div>
+    <p class="hint" id="quit-err"></p>
+  </div>
+</div>
+<!-- Shown before a model is downloaded on an instance that has other models, or no room -->
+<!-- A new rental that could not be reached (first launch only): keep it or destroy it -->
+<div class="modal" id="askfail" hidden>
+  <div class="box">
+    <h2 id="askfail-title">The new instance cannot be reached</h2>
+    <p id="askfail-txt"></p>
+    <p class="hint" id="askfail-why"></p>
+    <pre class="logbox" id="askfail-log" hidden></pre>
+    <p class="hint" id="askfail-auto"></p>
+    <div class="btns">
+      <button class="btn sm" id="askfail-retry">Keep trying</button>
+      <button class="btn sm" id="askfail-repair" title="Vast makes it again on the same machine with a start-up that installs and starts an SSH server">Repair SSH and try again</button>
+      <button class="btn sm" id="askfail-keep">Keep it, stop trying</button>
+      <button class="btn sm danger" id="askfail-destroy">Destroy it</button>
+    </div>
+  </div>
+</div>
+<div class="modal" id="tpl" hidden>
+  <div class="box">
+    <div class="tplhead"><h2>Select template</h2><button class="btn sm" id="tpl-close">Close</button></div>
+    <input type="text" id="tpl-q" placeholder="Search by name, image or what it is for" autocomplete="off" spellcheck="false" />
+    <div class="seg" id="seg-tpl"></div>
+    <div class="tpltags"><small>Show only:</small><span class="seg" id="seg-tpltag"></span></div>
+    <p class="hint" id="tpl-note"></p>
+    <div id="tpl-list"></div>
+    <div class="inrow">
+      <input type="text" id="tpl-link" placeholder="Or paste a Vast template link or hash" autocomplete="off" spellcheck="false" />
+      <button class="btn sm" id="tpl-link-go">Look up</button>
+    </div>
+  </div>
+</div>
+<!-- The template editor (app.js, "templates made here"): VastDeck keeps them; one
+     button also saves one to the Vast account. -->
+<div class="modal" id="tpled" hidden>
+  <div class="box">
+    <div class="tplhead"><h2 id="tpled-title">New template</h2><button class="btn sm" id="tpled-close">Close</button></div>
+    <div class="psgrid two">
+      <div class="psf"><label class="lbl" for="te-name">Name</label><input type="text" id="te-name" maxlength="80" spellcheck="false" /></div>
+      <div class="psf"><label class="lbl" for="te-image">Image and tag</label><input type="text" id="te-image" spellcheck="false" placeholder="ghcr.io/najip/vastdeck:ollama" /></div>
+      <div class="psf"><label class="lbl" for="te-mode">Launch mode</label><select id="te-mode">
+        <option value="ssh">SSH (recommended)</option><option value="jupyter">Jupyter, with SSH</option><option value="args">The image's own entrypoint</option></select></div>
+      <div class="psf"><label class="lbl" for="te-disk">Disk (GB)</label><input type="number" id="te-disk" min="8" max="4000" value="40" /></div>
+      <div class="psf"><label class="lbl" for="te-ports">Ports to open</label><input type="text" id="te-ports" spellcheck="false" placeholder="8080, 7860" /></div>
+      <div class="psf"><label class="lbl" for="te-ollama">Ollama</label><select id="te-ollama">
+        <option value="11434">In the image, port 11434</option><option value="other">In the image, another port</option><option value="none">Not in the image: VastDeck installs it</option></select></div>
+      <div class="psf" id="te-oport-w" hidden><label class="lbl" for="te-oport">Ollama's port</label><input type="number" id="te-oport" min="1" max="65535" value="21434" /></div>
+      <div class="psf"><label class="lbl" for="te-chat">Chat app</label><select id="te-chat">
+        <option value="openwebui">Open WebUI in the image: start it</option><option value="none">None, or the image starts its own</option></select></div>
+    </div>
+    <div class="psf"><label class="lbl" for="te-env">Settings (one per line: NAME=value)</label><textarea id="te-env" rows="3" spellcheck="false" placeholder="OLLAMA_KEEP_ALIVE=-1"></textarea></div>
+    <div class="psf"><label class="lbl" for="te-onstart">On-start script (runs each time the machine starts)</label><textarea id="te-onstart" rows="4" spellcheck="false"></textarea></div>
+    <div class="psf"><label class="lbl" for="te-desc">Description</label><input type="text" id="te-desc" maxlength="300" /></div>
+    <label class="chk"><input type="checkbox" id="te-private" checked /> Private on Vast (only you can see it there)</label>
+    <p class="hint" id="te-note">VastDeck adds its own part at start (SSH made to work, its settings) and its model on top. Settings never hold keys or tokens.</p>
+    <div class="btns">
+      <button class="btn sm primary" id="te-save">Save</button>
+      <button class="btn sm" id="te-save-vast">Save, also to my Vast account</button>
+      <button class="btn sm" id="te-test" title="Rents the cheapest machine with open ports for a few minutes, checks that SSH answers, then destroys it (a few cents)">Test SSH on a cheap machine</button>
+    </div>
+    <div class="out ps-out" id="te-out"></div>
+  </div>
+</div>
+<div class="modal" id="mpick" hidden>
+  <div class="box">
+    <h2 id="mpick-title">Which model?</h2>
+    <p id="mpick-txt"></p>
+    <div id="mpick-list"></div>
+    <p class="mroom" id="mpick-room"></p>
+    <div class="btns">
+      <button class="btn sm" id="mpick-dl">Download it</button>
+      <button class="btn sm" id="mpick-disk" hidden>Use a bigger disk next time</button>
+      <button class="btn sm" id="mpick-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
+<script src="bridge-ksu.js"></script>
+<script src="help.js"></script>
+<script src="presets.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
