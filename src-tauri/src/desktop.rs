@@ -407,6 +407,7 @@ pub fn run() {
             vast::ssh_probe,
             crate::localchat::local_webui,
             crate::localchat::webui_chats_backup,
+            crate::localchat::wsl_model_tunnel,
             vast::vast_update_onstart,
             vast::vast_gpu_names,
             vast::vast_gpu_infos,

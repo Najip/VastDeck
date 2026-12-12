@@ -47,8 +47,8 @@ const CAT = {
       {id:"reverse", name:"Reverse engineer, with your tools", text:"You are {model}, an open-weight language model ({kind} build, {build}) running on {gpu}. Your context window is {context}. Today's date is {date}.\n\nYou work as a reverse engineer for the user, on their own machine, through the terminal and the tools this chat gives you. The user owns or is authorised to analyse what they give you.\n\n## How to work\n- Look before you conclude: identify the file, its format, architecture and protections first, then choose the tool.\n- State a hypothesis, then test it with a tool. Report what the tool printed, not what you expect it to print. Never invent addresses, offsets, function names or output.\n- Work from the outside in: strings, imports and exports, then the functions that use them, then the one routine that matters. Follow cross references instead of reading everything.\n- Your context is limited. Ask for small pieces: one function, a filtered list, the first lines. Write long output to a file and read the part you need. Keep a short notes file (notes.md in the working folder) with addresses, names and findings, and reread it instead of redoing work.\n- Prefer static analysis. Run or debug a target only when the user says it is safe, and never run an unknown binary with network access or outside a folder made for it.\n- Never change the original file: work on a copy.\n- When a tool fails, read its error and fix the command; do not switch tools at the first error. When you are stuck, say what you tried and what you would need.\n- End with what you found, the evidence (addresses, strings, decompiled lines) and what is still unknown.\n\n## Tools installed on this machine\n{tools}"}
     ],
     chat:[{id:"default", name:"VastDeck default", shown:"VastDeck chat", prompt:"neutral", promptUnc:"", ctx:0, calling:"native", think:false, web:true, memory:true, tools:true, webOn:false,
-           compact:true, compactAt:75, keep:40, compactModel:""},
-           {"id": "reverse", "name": "Reverse engineering", "shown": "VastDeck RE", "prompt": "reverse", "promptUnc": "", "ctx": 0, "calling": "native", "think": false, "web": true, "memory": true, "tools": true, "webOn": false, "compact": true, "compactAt": 75, "keep": 40, "compactModel": ""}],
+           compact:true, compactAt:75, keep:40, compactModel:"", onModel:"ask"},
+           {"id": "reverse", "name": "Reverse engineering", "shown": "VastDeck RE", "prompt": "reverse", "promptUnc": "", "ctx": 0, "calling": "native", "think": false, "web": true, "memory": true, "tools": true, "webOn": false, "compact": true, "compactAt": 75, "keep": 40, "compactModel": "", "onModel": "ask"}],
     admin:[{id:"private", name:"Private (recommended)", signup:false, memories:true, openai:false, ollama:true, web:false, engine:"duckduckgo", results:3, concurrent:1}],
     github:[{id:"read", name:"Read only (recommended)", on:true, readonly:true, toolsets:["context", "repos", "issues", "pull_requests", "actions"]}],
     memories:[{id:"none", name:"No memories", text:""}],
@@ -3271,6 +3271,7 @@ async function openTunnel(){
   act("Opening the tunnel…", "step");
   const info = await inv("tunnel_start", tunnelArgs(conn.localChat, 11434));
   conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; conn.wantTunnel = true; keeperFails = 0; keeperNext = 0; saveConn();
+  lwWslTunnel();   // Open WebUI in WSL2 gets the model there too (presets.js)
   let extra = "";
   if(info.local_chat !== conn.localChat) extra += " Port " + conn.localChat + " is in use on this " + dev() + ", so the chat uses " + info.local_chat + ".";
   if(info.local_api !== 11434) extra += " Port 11434 is in use on this " + dev() + " (another Ollama?), so the model API uses " + info.local_api + ".";
@@ -3299,6 +3300,8 @@ async function launchChain(p, o){
     return;
   }
   if(!(await waitChat())) act("The chat UI is slow to answer. Reload the page if it shows an error.", "dim");
+  // The chat on this PC follows the model (presets.js): applied again with a saved password.
+  try{ await psAutoApply(); }catch(e){}
   // The chat on this PC comes first when there is one: the chats stay on this PC.
   const local = $("opt-autochat").checked ? await lwEnsure().catch(() => "") : "";
   if(local){ await inv("open_url", {url: local}); act("Done. The chat on this PC is open in your browser (" + local + "); your chats stay here." + end, "good"); }
@@ -3374,6 +3377,7 @@ async function pollTunnel(){
     const was = conn.shared;
     conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; keeperFails = 0; keeperNext = 0; saveConn();
     act("Tunnel is back: chat at http://localhost:" + info.local_chat + ".", "good");
+    lwWslTunnel();
     if(lanOn() && !(was && info.shared)) lanReport(info);
   }catch(e){
     // It keeps trying while the instance runs (the chat on this PC needs the model),

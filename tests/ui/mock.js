@@ -243,13 +243,28 @@
     // VastDeck's Open WebUI on this PC (localchat.rs): st.lw, as status answers it.
     local_webui: a => {
       const L = st.lw = st.lw || {installed: false, running: false, version: null, port: 3000, data: "/home/me/open-webui", hasData: false, wsl: null};
+      L.place = L.place || "here"; L.windows = !!L.windows;
+      L.here = L.here || {installed: L.installed, hasData: L.hasData, data: L.data};
+      L.wslSide = L.windows ? (L.wslSide || {installed: false, hasData: false, data: "/home/me/open-webui (WSL2)"}) : null;
+      const cur = () => L.place === "wsl" ? L.wslSide : L.here;
+      // The top-level fields are the side in use, as localchat.rs gives them.
+      if(L.place === "here"){ L.here.installed = L.installed; L.here.hasData = L.hasData; }
       st.lwCalls = (st.lwCalls || []).concat([a.action]);
-      if(a.action === "install") L.installed = true;
-      else if(a.action === "import_wsl"){ if(!L.wsl) throw "No Open WebUI is running in WSL2 right now. Start it there, then try again."; L.hasData = true; }
-      else if(a.action === "start"){ if(!L.installed) throw "Open WebUI is not installed on this PC yet. Press Set it up first."; L.running = true; L.version = "0.14.0"; L.shared = !!a.lan; L.lanIp = a.lan ? "192.168.1.20" : null; }
+      if(a.action === "install"){ (a.target === "wsl" ? L.wslSide : a.target === "here" ? L.here : cur()).installed = true; }
+      else if(a.action === "import_wsl"){ if(!L.wsl) throw "No Open WebUI is running in WSL2 right now. Start it there, then try again."; cur().hasData = true; }
+      else if(a.action === "start"){ if(!cur().installed) throw "Open WebUI is not installed on this PC yet. Press Set it up first."; L.running = true; L.version = "0.14.0"; L.shared = !!a.lan; L.lanIp = a.lan ? "192.168.1.20" : null; }
       else if(a.action === "stop"){ L.running = false; L.version = null; }
+      else if(a.action === "place_wsl" || a.action === "place_windows") L.place = a.action === "place_wsl" ? "wsl" : "here";
+      else if(a.action === "to_wsl" || a.action === "to_windows"){
+        const to = a.action === "to_wsl" ? "wsl" : "here", dst = to === "wsl" ? L.wslSide : L.here;
+        if(!dst.installed) throw "Open WebUI is not installed there yet: set it up there first.";
+        if(dst.hasData) throw "It already holds an Open WebUI with its chats, so nothing was copied over it.";
+        L.running = false; dst.hasData = cur().hasData; L.place = to; st.lwMoved = (st.lwMoved || []).concat([to]);
+      }
+      L.installed = cur().installed; L.hasData = cur().hasData; L.data = cur().data;
       return JSON.parse(JSON.stringify(L));
     },
+    wsl_model_tunnel: a => { st.wslTunnel = (st.wslTunnel || []).concat([a]); return a.action === "start" ? {port: 11434} : null; },
     webui_chats_backup: a => { st.backedUp = a; return {path: "/home/me/Downloads/OpenWebUI-chats-20261212-061500.json", count: 2}; },
     // How the window is drawn (drawing.rs): st.draw is what the program answers (its
     // way, choices, renderer...); st.drawNext maps a mode to the next start's way.

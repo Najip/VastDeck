@@ -596,6 +596,8 @@ pub async fn tunnel_start(
 
 #[cfg(feature = "desktop")]
 fn stop_tunnel(app: &AppHandle, announce: bool) {
+    // The one inside WSL2 for Open WebUI there goes with it (localchat.rs).
+    crate::localchat::wsl_tunnel_stop();
     let state = app.state::<AppState>();
     let child = state.tunnel.lock().ok().and_then(|mut t| t.take());
     if let Some(mut child) = child {

@@ -1252,6 +1252,21 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(f.ow.banners.length === 2 && f.ow.banners[0].id === 'mine' && f.ow.banners[1].timestamp === f.bannerAt && !f.owLog.includes('POST /api/v1/configs/banners'),
        'the banner is not set twice (a closed one stays closed); one made by hand stays');
     ok(!f.owLog.includes('POST /openai/config/update') && !f.owLog.includes('POST /ollama/config/update'), 'the OpenAI and Ollama connections are left alone when already as wanted');
+    // The Deck's model changes: Apply asks, and a new chat model keeps the old one for older chats.
+    const before = await t.page.evaluate(() => plan.id), pick0 = await t.page.evaluate(() => pick.model);
+    await t.page.evaluate(() => { const k = CAT.models.find(m => m.key !== pick.model && m.ollama).key; setPick('model', k); });
+    const after = await t.page.evaluate(() => plan.id);
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Which\?/), 'a different model: Apply asks');
+    await t.page.click('#ps-ow-out button:has-text("New chat model for it")');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied after the answer');
+    f = await t.fake();
+    const vdIds = Object.keys(f.ow.models).filter(k => k.startsWith('vd-vastdeck-chat'));
+    ok(before !== after && vdIds.length === 2 && f.ow.models['vd-vastdeck-chat'].base_model_id.startsWith(before.split(':')[0]) &&
+       vdIds.some(k => k !== 'vd-vastdeck-chat' && f.ow.models[k].base_model_id.startsWith(after.split(':')[0]) && /^VastDeck chat · /.test(f.ow.models[k].name)),
+       'a new chat model for the new model; the old one kept: ' + vdIds.join(', '));
+    await t.page.evaluate(k => { setPick('model', k); delete window.__FAKE.ow.models[Object.keys(window.__FAKE.ow.models).find(x => x.startsWith('vd-vastdeck-chat-'))]; }, pick0);
     // The helper model: chosen under Options, it adds its download to the disk plan and
     // its part to the preparation; on the instance, Apply makes it Open WebUI's task model.
     const helperPick = v => t.page.evaluate(v => { const e = document.getElementById('o-helper'); e.value = v; e.dispatchEvent(new Event('change')); }, v);
@@ -1279,7 +1294,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // and presets pointed at it; then every chat backed up to a file.
     await t.page.evaluate(() => { window.__FAKE.lw = {installed: false, running: false, version: null, port: 3000, data: '/home/me/open-webui', hasData: false, wsl: {port: 8080, data: '/app/backend/data'}};
       lwLoad(); });
-    ok(await waitText('lw-status', /Not installed on this PC\. An Open WebUI also runs in WSL2 \(port 8080\): from there it cannot reach the model/), 'the one in WSL2 is found: ' + await t.text('lw-status'));
+    ok(await waitText('lw-status', /Not installed on this PC\. Another Open WebUI runs in WSL2 \(port 8080\): from there it cannot reach the model/), 'the one in WSL2 is found: ' + await t.text('lw-status'));
     ok(await t.page.isVisible('#btn-lw-import') && await t.page.isVisible('#btn-lw-setup') && !(await t.page.isVisible('#btn-lw-start')), 'Set it up and Bring over are offered');
     await t.page.click('#btn-lw-setup');
     ok(await waitText('lw-out', /Next: Bring over my chats from WSL2, then Start it\./), 'installed; bringing over the chats comes next');
@@ -1318,6 +1333,31 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.fill('#ps-ow-pass', 'pw-123456');
     await t.page.click('#btn-ps-apply');
     ok(await waitText('ps-ow-out', /Done\./) && (await out()).some(l => /^The saved password was forgotten\.$/.test(l)) && !(await t.fake()).owLogin, 'signing in with it unticked forgets it');
+    // Windows: where it runs, Windows or WSL2, and moving it there with its chats.
+    await t.page.evaluate(() => { const L = window.__FAKE.lw; L.windows = true; L.running = true; L.place = 'here'; L.wslSide = {installed: false, hasData: false, data: '/home/me/open-webui (WSL2)'}; window.__FAKE.lwCalls = []; lwLoad(); });
+    ok(await waitText('lw-status', /^Running on this PC/) && await t.page.isVisible('#lw-place-w') && !(await t.page.isVisible('#btn-lw-move')), 'Runs in: Windows, with WSL2 to choose');
+    await t.page.click('#seg-lwplace button:has-text("WSL2")');
+    ok(await t.page.isVisible('#btn-lw-move') && /^Move it to WSL2 \(copies the chats\)$/.test(await t.page.innerText('#btn-lw-move')), 'it has chats: choosing WSL2 offers Move it');
+    await t.page.click('#btn-lw-move');
+    ok(await waitText('lw-out', /Press Apply presets once more/), 'moved: ' + (await t.page.innerText('#lw-out')).replace(/\n/g, ' | '));
+    f = await t.fake();
+    ok(JSON.stringify(f.lwCalls.filter(x => x !== 'status')) === JSON.stringify(['install', 'to_wsl', 'start']) && f.lw.place === 'wsl' && f.lw.wslSide.hasData &&
+       calls(f, 'local_webui').filter(c => c[1].action === 'install').pop()[1].target === 'wsl' && calls(f, 'local_webui').filter(c => c[1].action === 'start').pop()[1].lan === false &&
+       await t.page.isDisabled('#lw-lan') && /^Running in WSL2/.test(await t.text('lw-status')), 'installed in WSL2, copied, started there; no sharing from WSL2: ' + JSON.stringify([f.lwCalls, f.lw.place, f.lw.wslSide, await t.page.isDisabled('#lw-lan'), await t.text('lw-status')]));
+    // Apply presets: the model inside WSL2, through its own tunnel.
+    const wasUp = await t.page.evaluate(() => { const w = window.__FAKE.tunnelUp; window.__FAKE.tunnelUp = true; tunnelUp = true; conn.host = 'ssh4.vast.ai'; conn.port = 12345; return w; });
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && (await out()).some(l => /the model at http:\/\/127\.0\.0\.1:11434\./.test(l)) && (await out()).some(l => /runs in WSL2: GitHub's tools/.test(l)) &&
+       ((await t.fake()).wslTunnel || []).some(x => x.action === 'start' && x.host === 'ssh4.vast.ai' && x.port === 12345), 'applied for WSL2: the tunnel inside WSL2 opened, its port used: ' + (await out()).join(' | ') + JSON.stringify((await t.fake()).wslTunnel));
+    await t.page.evaluate(w => { window.__FAKE.tunnelUp = w; tunnelUp = !!w; }, wasUp);
+    // And back to Windows.
+    await t.page.evaluate(() => { const L = window.__FAKE.lw; L.here.hasData = false; window.__FAKE.lwCalls = []; lwTo = ''; lwLoad(); });
+    await t.page.waitForTimeout(150);
+    await t.page.click('#seg-lwplace button:has-text("Windows")');
+    await t.page.click('#btn-lw-move');
+    ok(await waitText('lw-out', /It runs in Windows now/) && (await t.fake()).lw.place === 'here', 'moved back to Windows');
+    await t.page.evaluate(() => { const L = window.__FAKE.lw; L.windows = false; L.wslSide = null; lwLoad(); });
     // Bringing over before Open WebUI is installed here installs it first.
     await t.page.evaluate(() => { window.__FAKE.lw = {installed: false, running: false, version: null, port: 3000, data: '/home/me/open-webui', hasData: false, wsl: {port: 8080, data: '/app/backend/data'}}; window.__FAKE.lwCalls = []; lwLoad(); });
     await t.page.waitForTimeout(200);
@@ -1701,7 +1741,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(/^For the Deck's model now \(llama3:8b, regular\): the prompt “Neutral assistant”, with 8K context, compacting at 6K\.$/.test(await t.text('ps-chat-now')), 'a regular model: the main prompt: ' + await t.text('ps-chat-now'));
     await t.page.fill('#ps-ow-pass', 'pw-123456');
     await t.page.click('#btn-ps-apply');
-    ok(await waitText('ps-ow-out', /Done\./), 'applied again');
+    ok(await waitText('ps-ow-out', /Which\?/), 'another model: asked');
+    await t.page.click('#ps-ow-out button:has-text("Switch")');
+    ok(await waitText('ps-ow-out', /Done\./) && /switches from .+ to it/.test(await t.text('ps-ow-out')), 'applied again, the same chat model switched');
     sys = (await t.fake()).ow.models['vd-vastdeck-chat'].params.system;
     ok(sys.startsWith('You are llama3:8b, an open-weight language model (regular build, Q4_K_M) running on 1× RTX PRO 6000 with 96 GB of GPU memory. Your context window is 8K tokens.'),
        'filled in for the regular model: ' + sys.slice(0, 110));

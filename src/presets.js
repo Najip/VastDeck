@@ -112,7 +112,8 @@ const PS_SPEC = {
   chat:     {shown: v => psStr(v, 60, true), prompt: v => psStr(v, 40, false), promptUnc: v => psStr(v, 40, true), ctx: v => psInt(v, 2048, 10485760, true),
              calling: v => psEnum(v, ["native", "legacy"]), think: psBool, web: psBool, memory: psBool, tools: psBool, webOn: psBool,
              compact: psBool, compactAt: v => psInt(v, 50, 90), keep: v => psInt(v, 10, 50),
-             compactModel: v => typeof v === "string" && /^[A-Za-z0-9._:\/@+-]{0,200}$/.test(v) ? psOk(v) : psNo("is not a model id")},
+             compactModel: v => typeof v === "string" && /^[A-Za-z0-9._:\/@+-]{0,200}$/.test(v) ? psOk(v) : psNo("is not a model id"),
+             onModel: v => psEnum(v, ["ask", "new", "switch"])},
   admin:    {signup: psBool, memories: psBool, openai: psBool, ollama: psBool, web: psBool, engine: v => psEnum(v, PS_ENGINES.map(e => e[0])),
              results: v => psInt(v, 1, 10), concurrent: v => psInt(v, 1, 5)},
   github:   {on: psBool, readonly: psBool, toolsets: psSets},
@@ -351,7 +352,9 @@ const PS_UI = {
               options: () => [[60, "60% of the context"], [70, "70% of the context"], [75, "75% (recommended)"], [80, "80% of the context"], [85, "85% of the context"], [90, "90% of the context"]]},
              {k: "keep", type: "select", label: "Then keep, as it was", num: true,
               options: () => [[20, "20% of it"], [30, "30% of it"], [40, "40% (usual)"], [50, "50% of it"]]},
-             {k: "compactModel", type: "select", label: "Summed up by", options: p => psCompactModels(p)}]},
+             {k: "compactModel", type: "select", label: "Summed up by", options: p => psCompactModels(p)},
+             {k: "onModel", type: "select", label: "When the Deck's model changes",
+              options: () => [["ask", "Ask me at Apply (recommended)"], ["new", "Make a new chat model for it"], ["switch", "Switch this chat model to it"]]}]},
   prompt: {title: "System prompts", use: false, item: "prompt",
     help: "What the chat model is told before every conversation. The Chat model preset chooses which one it uses.",
     fields: [{k: "text", type: "area", label: "Prompt", rows: 9}]},
@@ -669,6 +672,43 @@ function psImportFile(file){
 // ---------------------------------------------------------------- applying to the chat on this device
 const psSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "chat";
 const psLines = text => [...new Set(String(text || "").split(/\r?\n/).map(s => s.trim()).filter(s => s && !s.startsWith("#")))];
+// A short name for a model, for a chat model of its own: "Huihui-Qwen3.8-27B-abliterated · Q4_K_M" → "Qwen3.8-27B Q4_K_M".
+function psModelShort(name){
+  const n = String(name || "model").replace(/\s*·\s*/g, " ").replace(/^(huihui|unsloth|bartowski|mradermacher)[-_ ]/i, "")
+    .replace(/[-_ ](abliterated|uncensored|instruct|gguf)\b/ig, "").replace(/\s+/g, " ").trim();
+  return n.length > 28 ? n.slice(0, 27) + "…" : n;
+}
+// Asks in the Apply box: a new chat model for the new model, or the same one switched.
+// Nobody answering within two minutes: a new one (nothing is overwritten).
+function psAskModel(shown, from, to, out){
+  return new Promise(done => {
+    const row = el("div", "btns");
+    const line = el("div", "step", "The Deck now runs " + to + ", but “" + shown + "” in Open WebUI is made from " + from + ". Which?");
+    const b1 = el("button", "btn sm", "New chat model for it"), b2 = el("button", "btn sm", "Switch “" + shown + "” to it");
+    let t = null;
+    const pick = v => { clearTimeout(t); b1.disabled = b2.disabled = true; done(v); };
+    b1.type = b2.type = "button"; b1.onclick = () => pick("new"); b2.onclick = () => pick("switch");
+    row.append(b1, b2); out.append(line, row); row.scrollIntoView({block: "nearest"});
+    t = setTimeout(() => pick("new"), 120000);
+  });
+}
+// After a rental (launchChain): the chat on this PC follows the Deck's model. With
+// the password saved, Apply runs by itself when the model or the tunnel's port
+// changed since the last Apply; else it is pointed out.
+async function psAutoApply(){
+  if(!inApp || psApplying) return;
+  const w = store.get("vd.webui", {}), port = parseInt(w.port, 10) || 0, last = store.get("vd.webui.applied", {});
+  if(!port || (tunnelUp && conn.liveChat === port) || !(await owProbe(port))) return;
+  if(last.port === port && last.model === plan.id && last.api === (conn.liveApi || 11434)) return;
+  if(!owSavedFor(port, w.email || "")){
+    act("The chat on this PC was set up for " + (last.model || "another model") + ". Press Apply presets (card 6) so it uses " + plan.m.name + (owSaved ? "" : ", or tick Save password there and VastDeck does it after each rental") + ".", "dim");
+    return;
+  }
+  act("Pointing the chat on this PC at " + plan.m.name + " (Apply presets, with the saved password)…", "step");
+  await psApply();
+  act(/Done\./.test($("ps-ow-out").textContent) ? "The chat on this PC uses " + plan.m.name + " now." : "Apply presets did not finish: see card 6.", /Done\./.test($("ps-ow-out").textContent) ? "good" : "err");
+}
+
 let psApplying = false;
 async function psApply(){
   if(psApplying) return;
@@ -723,7 +763,13 @@ async function psApply(){
       // The model reached through the tunnel: the port the tunnel gives this PC for
       // the model API, with no key (the tunnel is the access control). Other Ollama
       // connections stay as they are; "localhost" for the same port is the same one.
-      const want = "http://127.0.0.1:" + (conn.liveApi || 11434);
+      let want = "http://127.0.0.1:" + (conn.liveApi || 11434);
+      // VastDeck's Open WebUI in WSL2: the model through the tunnel inside WSL2.
+      if(lwSt && lwSt.place === "wsl" && port === lwSt.port){
+        const wp = tunnelUp ? await lwWslTunnel() : 0;
+        want = "http://127.0.0.1:" + (wp || store.get("vd.lwwslapi", 11434));
+        say("This Open WebUI runs in WSL2: GitHub's tools, the terminal and Ghidra need it on Windows (card 6, Runs in).", "dim");
+      }
       if(a.ollama){
         const g = await call("GET", "/ollama/config", undefined, tok);
         if(g.status !== 200 || !g.body || typeof g.body !== "object") throw "could not read the Ollama connection (" + why(g) + ")";
@@ -861,7 +907,20 @@ async function psApply(){
       const seen = ids.find(i => sameModel(i, want));
       const base = seen || (want.includes(":") ? want : want + ":latest");
       if(!seen) say("Open WebUI does not list " + want + " right now (it sees the model while the tunnel is open). The chat model is set anyway and works once the model is there.", "dim");
-      const shown = (c.shown || c.name).trim(), id = "vd-" + psSlug(shown);
+      let shown = (c.shown || c.name).trim(), id = "vd-" + psSlug(shown);
+      // The Deck runs another model than this chat model is made from: a chat model
+      // of its own (named after the model, so older chats keep theirs), or this one
+      // switched to it, as the preset says or as asked here.
+      const was = await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
+      const wasBase = was.status === 200 && was.body && was.body.id === id ? String(was.body.base_model_id || "") : "";
+      if(wasBase && !sameModel(wasBase, want)){
+        let how = c.onModel || "ask";
+        if(how === "ask") how = await psAskModel(shown, wasBase, want, out);
+        if(how === "new"){
+          shown = (shown + " · " + psModelShort(plan.m.name)).slice(0, 60); id = "vd-" + psSlug(shown);
+          say("The Deck's model changed: a new chat model “" + shown + "” for it; “" + (c.shown || c.name).trim() + "” stays on " + wasBase + " for older chats.", "dim");
+        }else say("The Deck's model changed: “" + shown + "” switches from " + wasBase + " to it.", "dim");
+      }
       const form = {id, base_model_id: base, name: shown, is_active: true,
         meta: {description: "Set by VastDeck from the preset “" + c.name + "”.", profile_image_url: VD_LOGO,
                capabilities: {web_search: !!c.web, memory: !!c.memory, builtin_tools: !!c.tools},
@@ -869,7 +928,7 @@ async function psApply(){
         params: {system: psFill(pr.text || "", psCtxOf(c)), num_ctx: psCtxOf(c), think: !!c.think, function_calling: c.calling || "native"}};
       // Open WebUI compacts this model's chats at its own threshold (with compaction on).
       if(c.compact !== false) form.params.compact_token_threshold = psCompactAt(c);
-      const ex = await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
+      const ex = id === "vd-" + psSlug((c.shown || c.name).trim()) ? was : await call("GET", "/api/v1/models/model?id=" + encodeURIComponent(id), undefined, tok);
       const there = ex.status === 200 && ex.body && ex.body.id === id;
       // Its tools: the ones added by hand in Open WebUI stay; GitHub's only when set
       // just now (Open WebUI refuses a model whose tool server is gone).
@@ -910,6 +969,7 @@ async function psApply(){
       if(by && !owIds.includes(by)) say("Open WebUI does not list " + by + " right now, so each chat's own model sums up until it does.", "dim");
     });
     say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
+    store.set("vd.webui.applied", {port, model: plan.id, api: conn.liveApi || 11434});
   }catch(e){ say(msg(e), "err"); }
   finally{ psApplying = false; $("btn-ps-apply").disabled = false; passEl.value = ""; }
 }
@@ -1395,22 +1455,73 @@ async function owSignin(port, email, pass){
 // VastDeck's own Open WebUI (localchat.rs): installed with uv, run on port 3000 of
 // this PC, its data in ~/open-webui. One found in WSL2 cannot reach the model or
 // VastDeck's tools on Windows, so its data can be brought over.
-let lwSt = null, lwBusy = false;
+let lwSt = null, lwBusy = false, lwTo = "";
+const LW_PLACES = [{key: "here", name: "Windows"}, {key: "wsl", name: "WSL2"}];
+const lwWhere = s => s && s.place === "wsl" ? "in WSL2" : "on this PC";
 function lwRender(){
   const s = lwSt, box = $("lw-status"); if(!box) return;
-  const wsl = s && s.wsl;
+  const wsl = s && s.wsl, inWsl = !!(s && s.place === "wsl");
   box.className = "hint" + (wsl && !(s && s.installed) ? " warn" : "");
   box.textContent = !s ? "Not checked yet." :
-    (s.running ? "Running on this PC: http://localhost:" + s.port + (s.version ? " (Open WebUI " + s.version + ")" : "") + "." +
+    (s.running ? "Running " + lwWhere(s) + ": http://localhost:" + s.port + (s.version ? " (Open WebUI " + s.version + ")" : "") + "." +
        (s.shared ? " Shared with your local network" + (s.lanIp ? ": other devices open http://" + s.lanIp + ":" + s.port : "") + "." : "") + " Its data: " + s.data + "." :
-     s.installed ? "Installed on this PC, not running. Its data: " + s.data + "." : "Not installed on this PC.") +
-    (wsl ? " An Open WebUI also runs in WSL2 (port " + wsl.port + "): from there it cannot reach the model or VastDeck's tools on Windows." +
-           (s.hasData ? "" : " Bring over its chats, account and settings to the one on this PC (the copy in WSL2 stays as it is).") : "");
-  $("btn-lw-setup").textContent = s && s.installed ? "Update it" : "Set it up on this PC";
-  $("btn-lw-import").hidden = !(wsl && !(s && s.hasData));
+     s.installed ? "Installed " + lwWhere(s) + ", not running. Its data: " + s.data + "." : "Not installed " + lwWhere(s) + ".") +
+    (inWsl ? " In WSL2 it reaches the model through a second tunnel VastDeck opens there; GitHub's tools, the terminal and Ghidra need it on Windows." : "") +
+    (wsl ? " Another Open WebUI runs in WSL2 (port " + wsl.port + "): from there it cannot reach the model or VastDeck's tools on Windows." +
+           (s.hasData || inWsl ? "" : " Bring over its chats, account and settings to the one on this PC (the copy in WSL2 stays as it is).") : "");
+  $("btn-lw-setup").textContent = s && s.installed ? "Update it" : "Set it up " + (inWsl ? "in WSL2" : "on this PC");
+  $("btn-lw-import").hidden = !(wsl && !inWsl && !(s && s.hasData));
   $("btn-lw-start").hidden = !(s && s.installed && !s.running);
   $("btn-lw-stop").hidden = !(s && s.running);   // Open chat on this PC opens it
-  ["btn-lw-setup", "btn-lw-import", "btn-lw-start", "btn-lw-stop"].forEach(id => { $(id).disabled = lwBusy; });
+  // Windows: where it runs, Windows itself or WSL2, and moving it with its data.
+  $("lw-place-w").hidden = !(s && s.windows) || dev() === "phone";
+  if(s && s.windows){
+    seg("seg-lwplace", LW_PLACES, lwTo || s.place, lwPick);
+    const to = LW_PLACES.find(p => p.key === lwTo);
+    $("btn-lw-move").hidden = !to;
+    if(to) $("btn-lw-move").textContent = "Move it to " + to.name + (s.hasData ? " (copies the chats)" : "");
+  }
+  $("lw-lan").disabled = inWsl;
+  $("lw-lan-w").title = inWsl ? "Sharing with the local network needs Open WebUI on Windows: WSL2's network is behind Windows'." : $("lw-lan-w").dataset.title || $("lw-lan-w").title;
+  ["btn-lw-setup", "btn-lw-import", "btn-lw-start", "btn-lw-stop", "btn-lw-move"].forEach(id => { $(id).disabled = lwBusy; });
+}
+// Choosing the other side: with nothing there yet it is just where Set it up
+// installs; with chats it is a move, asked for with Move it.
+async function lwPick(k){
+  if(!lwSt || lwBusy) return;
+  if(k === lwSt.place){ lwTo = ""; lwRender(); return; }
+  if(!lwSt.hasData && !lwSt.running){
+    $("lw-out").innerHTML = "";
+    const s = await lwRun("place_" + (k === "wsl" ? "wsl" : "windows"), "Open WebUI goes " + (k === "wsl" ? "in WSL2" : "on Windows") + " from now on.");
+    if(s) appendLine($("lw-out"), s.installed ? "It is installed there: Start it." : "Next: Set it up " + (k === "wsl" ? "in WSL2" : "on this PC") + ".", "dim");
+    return;
+  }
+  lwTo = k; lwRender();
+}
+async function lwMove(){
+  const to = lwTo; if(!to || !lwSt) return;
+  const name = to === "wsl" ? "WSL2" : "Windows", other = to === "wsl" ? lwSt.wslSide : lwSt.here;
+  if(!(other && other.installed)){
+    const i = await lwRun("install", "Installing Open WebUI in " + name + " first, with uv (a few minutes the first time)…", {target: to});
+    if(!i) return;
+  }
+  const s = await lwRun(to === "wsl" ? "to_wsl" : "to_windows", "Stopping it and copying its chats, account and settings to " + name + "…");
+  if(!s) return;
+  lwTo = "";
+  appendLine($("lw-out"), "It runs in " + name + " now (the copy it came from stays as it was). Sign in with the same email and password.", "good");
+  if(await lwStart()) appendLine($("lw-out"), "Press Apply presets once more: the model is reached another way " + (to === "wsl" ? "in WSL2" : "on Windows") + ".", "dim");
+}
+// Open WebUI in WSL2 reaches the model through a tunnel inside WSL2 (localchat.rs),
+// opened with the one on Windows. Its port there, or 0.
+async function lwWslTunnel(){
+  const s = lwSt || await lwLoad();
+  if(!(s && s.place === "wsl") || !conn.host || !inApp) return 0;
+  try{
+    const r = await inv("wsl_model_tunnel", {action: "start", host: conn.host, port: conn.port, ollamaPort: parseInt(conn.ollamaPort, 10) || 11434});
+    store.set("vd.lwwslapi", r.port);
+    act("The model is also reachable inside WSL2, for Open WebUI there (127.0.0.1:" + r.port + " in WSL2).", "dim");
+    return r.port;
+  }catch(e){ act("The tunnel inside WSL2 for Open WebUI there did not open: " + msg(e), "err"); return 0; }
 }
 async function lwLoad(){
   if(!inApp || lwBusy) return lwSt;
@@ -1418,15 +1529,15 @@ async function lwLoad(){
   lwRender();
   return lwSt;
 }
-// Runs one action; `say` lines go to the box under the buttons.
-async function lwRun(action, words){
+// Runs one action; `say` lines go to the box under the buttons. `more`: other arguments.
+async function lwRun(action, words, more){
   if(!inApp){ appendLine($("lw-out"), "This works inside the VastDeck app.", "err"); return null; }
   if(lwBusy) return null;
   lwBusy = true; lwRender();
   const out = $("lw-out");
   appendLine(out, words, "step");
   try{
-    lwSt = await inv("local_webui", {action, lan: action === "start" ? $("lw-lan").checked : null});
+    lwSt = await inv("local_webui", Object.assign({action, lan: action === "start" ? $("lw-lan").checked && lwSt.place !== "wsl" : null, target: null}, more || {}));
     return lwSt;
   }catch(e){ appendLine(out, msg(e), "err"); return null; }
   finally{ lwBusy = false; lwRender(); }
@@ -1438,10 +1549,10 @@ function lwUsePort(){
   owFoundAt = 0; owFind(true);
 }
 async function lwSetup(){
-  const s = await lwRun("install", (lwSt && lwSt.installed ? "Updating" : "Installing") + " Open WebUI on this PC with uv (a few minutes the first time)…");
+  const s = await lwRun("install", (lwSt && lwSt.installed ? "Updating" : "Installing") + " Open WebUI " + lwWhere(lwSt) + " with uv (a few minutes the first time)…");
   if(!s) return;
-  appendLine($("lw-out"), "Open WebUI is installed on this PC.", "good");
-  if(s.wsl && !s.hasData){ appendLine($("lw-out"), "Next: Bring over my chats from WSL2, then Start it.", "dim"); return; }
+  appendLine($("lw-out"), "Open WebUI is installed " + lwWhere(s) + ".", "good");
+  if(s.wsl && !s.hasData && s.place !== "wsl"){ appendLine($("lw-out"), "Next: Bring over my chats from WSL2, then Start it.", "dim"); return; }
   await lwStart();
 }
 async function lwImport(){
@@ -1457,7 +1568,7 @@ async function lwImport(){
   await lwStart();
 }
 async function lwStart(){
-  const s = await lwRun("start", "Starting Open WebUI on this PC (its first start takes a minute or two)…");
+  const s = await lwRun("start", "Starting Open WebUI " + lwWhere(lwSt) + " (its first start takes a minute or two)…");
   if(!s) return null;
   appendLine($("lw-out"), "Open WebUI runs at http://localhost:" + s.port + ". Presets now go there: sign in below and press Apply presets." +
     (s.hasData ? "" : " The first account you make there becomes its admin."), "good");
@@ -1513,6 +1624,8 @@ function psInit(){
   // Sharing with the local network: kept per device; a running chat is started again to listen that way.
   $("lw-lan").checked = !!store.get("vd.lwlan", false);
   $("lw-lan-w").hidden = dev() === "phone";
+  $("btn-lw-move").onclick = () => { $("lw-out").innerHTML = ""; lwMove(); };
+  $("lw-lan-w").dataset.title = $("lw-lan-w").title;
   $("lw-lan").onchange = () => { store.set("vd.lwlan", $("lw-lan").checked); if(lwSt && lwSt.running){ $("lw-out").innerHTML = ""; lwStart(); } };
   lwLoad();
   $("ps-ow-pass").addEventListener("keydown", e => { if(e.key === "Enter") psApply(); });
