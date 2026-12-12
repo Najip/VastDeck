@@ -707,6 +707,76 @@ pub fn gguf_choices(tree: &Value) -> Vec<Value> {
     out
 }
 
+/// The sizes a repository only has cut into parts, from its whole listing (with
+/// subfolders, `recursive`): Ollama cannot pull those, so VastDeck downloads the parts
+/// on the instance and joins them there (app.js, hfFetch): "-00001-of-00003.gguf" parts
+/// (llama.cpp's gguf-split) with llama.cpp's own tool, ".gguf.part1of4" parts (plain
+/// pieces) by putting them end to end. A set with a part missing (still uploading) is
+/// left out. Each choice: {file (the first part), quant, tag, size_gb, split: {kind,
+/// parts}}.
+pub fn split_choices(tree: &Value) -> Vec<Value> {
+    use std::collections::BTreeMap;
+    // key: the name without its part number; value: (kind, total, [(number, path, size)])
+    let mut sets: BTreeMap<String, (&'static str, u32, Vec<(u32, String, u64)>)> = BTreeMap::new();
+    let ok_path = |p: &str| !p.is_empty() && p.len() <= 300 && !p.contains("..") && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c));
+    for e in tree.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let path = e["path"].as_str().unwrap_or("");
+        let lower = path.to_lowercase();
+        if e["type"].as_str() != Some("file") || !ok_path(path) || lower.contains("mmproj") || lower.contains("imatrix") {
+            continue;
+        }
+        let size = num(&e["size"]).or_else(|| num(&e["lfs"]["size"])).unwrap_or(0);
+        if size == 0 {
+            continue;
+        }
+        // "-00001-of-00003.gguf"
+        if let Some(stem) = lower.strip_suffix(".gguf") {
+            if let Some(i) = stem.rfind("-of-") {
+                let (head, total) = (&stem[..i], &stem[i + 4..]);
+                if let (Some(j), Ok(total)) = (head.rfind('-'), total.parse::<u32>()) {
+                    if let Ok(n) = head[j + 1..].parse::<u32>() {
+                        let key = format!("{}.gguf", &path[..j]);
+                        sets.entry(key).or_insert(("gguf-split", total, Vec::new())).2.push((n, path.to_string(), size));
+                        continue;
+                    }
+                }
+            }
+        }
+        // ".gguf.part1of4"
+        if let Some((base, t)) = lower.rsplit_once(".gguf.part") {
+            if let Some((a, b)) = t.split_once("of") {
+                if let (Ok(n), Ok(total)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                    let key = format!("{}.gguf", &path[..base.len()]);
+                    sets.entry(key).or_insert(("raw", total, Vec::new())).2.push((n, path.to_string(), size));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (key, (kind, total, mut parts)) in sets {
+        parts.sort();
+        parts.dedup_by_key(|p| p.0);
+        let complete = total >= 2 && total <= 64 && parts.len() as u32 == total && parts.iter().enumerate().all(|(i, p)| p.0 == i as u32 + 1);
+        if !complete {
+            continue;
+        }
+        let name = key.rsplit('/').next().unwrap_or(&key).to_string();
+        // The size's label: from the file's name, else from its folder ("Q4_K_M/...").
+        let label = quant_label(&name).or_else(|| key.split('/').rev().nth(1).and_then(|d| quant_label(&format!("{d}.gguf"))));
+        let size: u64 = parts.iter().map(|p| p.2).sum();
+        out.push(json!({
+            "file": parts[0].1,
+            "draft": draft_name(&key),
+            "quant": label.clone().unwrap_or_default(),
+            "tag": label.unwrap_or_else(|| name.trim_end_matches(".gguf").chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(80).collect()),
+            "size_gb": (size as f64 / 1e9 * 10.0).round() / 10.0,
+            "split": { "kind": kind, "parts": parts.iter().map(|p| p.1.clone()).collect::<Vec<_>>() },
+        }));
+    }
+    out.sort_by(|a, b| a["size_gb"].as_f64().unwrap_or(0.0).total_cmp(&b["size_gb"].as_f64().unwrap_or(0.0)));
+    out
+}
+
 /// True when a repository is laid out as one folder per size with the model cut
 /// into parts inside (the usual form for very large models). Ollama cannot pull
 /// those, so the file picker says so instead of showing an empty list.
@@ -1894,6 +1964,31 @@ mod tests {
         assert_eq!(create_body("x", 50, "vastdeck", &env, "", Some(0.25), None, None)["price"], 0.25);
         let t = create_body("", 50, "vastdeck", &env, "entrypoint.sh", None, Some("1ead0b0e0d216936a5e8781d2f45288c"), None);
         assert!(t.get("runtype").is_none() && t.get("image").is_none() && t["template_hash_id"] == "1ead0b0e0d216936a5e8781d2f45288c");
+    }
+
+    #[test]
+    fn split_sets_are_joined_when_complete() {
+        let tree = json!([
+            { "type": "directory", "path": "Q4_K_M" },
+            { "type": "file", "size": 30000000000u64, "path": "Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf" },
+            { "type": "file", "size": 20000000000u64, "path": "Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf" },
+            { "type": "file", "size": 30000000000u64, "path": "Q8_0/Big-Q8_0-00001-of-00003.gguf" },
+            { "type": "file", "size": 30000000000u64, "path": "Q8_0/Big-Q8_0-00002-of-00003.gguf" },
+            { "type": "file", "size": 9000000000u64, "path": "Old-Q2_K.gguf.part1of2" },
+            { "type": "file", "size": 1000000000u64, "path": "Old-Q2_K.gguf.part2of2" },
+            { "type": "file", "size": 900000000u64, "path": "mmproj-F16-00001-of-00002.gguf" },
+            { "type": "file", "size": 900000000u64, "path": "mmproj-F16-00002-of-00002.gguf" }
+        ]);
+        let c = split_choices(&tree);
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert_eq!(c[0]["quant"], "Q2_K");
+        assert_eq!(c[0]["split"]["kind"], "raw");
+        assert_eq!(c[0]["size_gb"], 10.0);
+        assert_eq!(c[1]["quant"], "Q4_K_M");
+        assert_eq!(c[1]["split"]["kind"], "gguf-split");
+        assert_eq!(c[1]["split"]["parts"], json!(["Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf", "Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf"]));
+        assert_eq!(c[1]["size_gb"], 50.0);
+        assert_eq!(c[1]["file"], "Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf");
     }
 
     #[test]

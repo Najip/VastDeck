@@ -10,7 +10,7 @@
 //! The Vast API key is never sent to any of them.
 
 use crate::util::{
-    base_model_of, gguf_choices, hf_repo_ok, is_uncensored, leaderboard_rows, manifest_size_gb, ollama_name_parts, ollama_tag_ok, only_split_files, params_b, rated_repo,
+    base_model_of, gguf_choices, split_choices, hf_repo_ok, is_uncensored, leaderboard_rows, manifest_size_gb, ollama_name_parts, ollama_tag_ok, only_split_files, params_b, rated_repo,
     search_summary, Rated, UNCENSORED_SEARCH,
 };
 use crate::{blocking, log};
@@ -307,7 +307,8 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
         if gated && !token {
             return Err(format!("This model is gated: it needs a Hugging Face login. Add a Hugging Face token under Keys for the chat (Presets tab), accept the model's terms on its page ({page}) with that account, then try again."));
         }
-        let (code, tree) = get_json(&app, "Hugging Face", &format!("{HF}/api/models/{repo}/tree/main"), &[], None)?;
+        // With subfolders: very large models often keep each size's parts in a folder.
+        let (code, tree) = get_json(&app, "Hugging Face", &format!("{HF}/api/models/{repo}/tree/main"), &[("recursive", "true".to_string())], None)?;
         match code {
             200 => {}
             404 => return Err(format!("There is no model named {repo} on Hugging Face.")),
@@ -316,9 +317,13 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
             c => return Err(format!("Hugging Face answered {c} for this model.")),
         }
         let mut files = gguf_choices(&tree);
+        // Sizes only there in parts: VastDeck joins them on the instance. A size that is
+        // also there as one file is taken as that file.
+        let have: Vec<String> = files.iter().filter_map(|f| f["quant"].as_str().filter(|q| !q.is_empty()).map(str::to_string)).collect();
+        files.extend(split_choices(&tree).into_iter().filter(|f| !f["quant"].as_str().map(|q| have.iter().any(|h| h == q)).unwrap_or(false)));
         if files.is_empty() {
             return Err(if only_split_files(&tree) {
-                "This repository only has the model split over several files, which Ollama cannot pull yet. Look for another upload of the same model that has one file per size.".into()
+                "This repository only has the model in parts, and no size has all of its parts yet (it may still be uploading). Try again later, or look for another upload.".into()
             } else {
                 "No model file that Ollama can pull was found in this repository.".to_string()
             });

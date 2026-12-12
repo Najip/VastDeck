@@ -413,8 +413,9 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     let rows = await t.page.locator('#model-results .offer b').allInnerTexts();
     ok(rows.length === 3 && rows[0].includes('Ollama library') && rows[1] === hits[0].id, 'abliterated results (plus the typed-name row): ' + rows.join(' | '));
     const off = t.page.locator('#model-results .offer.off');
-    ok((await off.count()) === 1 && /cannot pull/.test(await off.innerText()) && (await off.locator('button').count()) === 0, 'an upload split over several files is listed but cannot be chosen');
-    ok(/1 abliterated model\(s\).*that Ollama can pull.*1 more cannot be pulled.* 2 more are drafts or unfinished uploads, hidden/.test(await t.text('txt-model')), 'the count says how many are usable, and how many are hidden: ' + await t.text('txt-model'));
+    const parted = t.page.locator('#model-results .offer', {hasText: 'SC117/'});
+    ok((await off.count()) === 0 && /in parts: VastDeck joins them on the instance/.test(await parted.innerText()) && (await parted.locator('button').count()) === 1, 'an upload in parts can be chosen: VastDeck joins them on the instance');
+    ok(/2 abliterated model\(s\).*that Ollama can pull.* 2 more are drafts or unfinished uploads, hidden/.test(await t.text('txt-model')) && !/cannot be pulled/.test(await t.text('txt-model')), 'the count says how many are usable, and how many are hidden: ' + await t.text('txt-model'));
     // Show drafts…: listed, with the reason; a new repository may still be uploading.
     await t.page.check('#opt-showdraft');
     await t.page.waitForFunction(() => [...document.querySelectorAll('#model-results .offer')].some(r => /may still be uploading/.test(r.textContent)));
@@ -965,7 +966,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await waitAct(/The chat is off the web\./), 'switching it off takes it off the web');
     ok((await t.fake()).cfStops === 1, 'cloudflared is stopped');
     // a quick link, for listed people only
-    await t.page.click('#seg-web button:has-text("Quick link")');
+    // The card is drawn again often (each status check); the click goes to the button there now.
+    await t.page.evaluate(w => [...document.querySelectorAll('#seg-web button')].find(b => b.textContent === w).click(), "Quick link");
     ok(!(await t.page.locator('#web-quick').isHidden()) && (await t.page.locator('#web-own').isHidden()), 'Quick link shows its own fields');
     await t.page.fill('#in-cf-mail', 'cfut_abcdefghijklmnopqrstuvwxyz'); await t.page.dispatchEvent('#in-cf-mail', 'input');
     ok((await t.page.inputValue('#in-cf-mail')) === '' && /looks like a key or token/.test(await t.text('txt-cf-mail')), 'a token pasted into the email field is cleared');
@@ -981,7 +983,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.page.click('#btn-i-tunnel');
     ok(await waitAct(/The chat is off the web\./), 'closing the tunnel takes the chat off the web');
     // removing the address deletes it in Cloudflare (two clicks)
-    await t.page.click('#seg-web button:has-text("Own address")');
+    // The card is drawn again often (each status check); the click goes to the button there now.
+    await t.page.evaluate(w => [...document.querySelectorAll('#seg-web button')].find(b => b.textContent === w).click(), "Own address");
     await dbl(t.page, '#btn-cf-remove');
     ok(await waitAct(/chat\.example\.com is removed/), 'Remove address, pressed twice, removes it');
     ok(!(await t.page.locator('#cf-pick').isHidden()), 'and the card offers to set one up again');
@@ -3239,7 +3242,10 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
   console.log('AO2. gated models: a Hugging Face token, the files listed, the model downloaded by VastDeck on the instance');
   {
     const t = await open(browser, {modelFiles: {"meta/Gated-8B-GGUF": {repo: "meta/Gated-8B-GGUF", ctx: 131072, params: 8, gated: true, files: [
-      {file: "Gated-8B-Q4_K_M.gguf", quant: "Q4_K_M", tag: "Q4_K_M", size_gb: 4.9, ollama: "hf.co/meta/Gated-8B-GGUF:Q4_K_M"}]}}});
+      {file: "Gated-8B-Q4_K_M.gguf", quant: "Q4_K_M", tag: "Q4_K_M", size_gb: 4.9, ollama: "hf.co/meta/Gated-8B-GGUF:Q4_K_M"}]},
+      "u/Big-GGUF": {repo: "u/Big-GGUF", ctx: 131072, params: 8, files: [
+      {file: "Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf", quant: "Q4_K_M", tag: "Q4_K_M", size_gb: 5.2, ollama: "hf.co/u/Big-GGUF:Q4_K_M",
+       split: {kind: "gguf-split", parts: ["Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf", "Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf"]}}]}}});
     await t.page.fill('#in-hf-token', 'hf_abcdefghijklmnopqrstuvwxyz12');
     await t.page.click('#btn-hf-save');
     await t.page.waitForFunction(() => /ending in yz12, of me/.test(document.getElementById('txt-hf').textContent));
@@ -3254,6 +3260,14 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const sc = await t.page.evaluate(() => { pick.model = custom.models.find(m => m.gated).key; render(); return prepScript(plan); });
     ok(sc.includes("T='@@VASTDECK_HF_TOKEN@@'") && sc.includes('https://huggingface.co/meta/Gated-8B-GGUF/resolve/main/Gated-8B-Q4_K_M.gguf') && /ollama create "\$MODEL"/.test(sc) &&
        !/ollama pull "\$MODEL"/.test(sc) && !sc.includes('hf_abcdef'), 'the preparation downloads it itself, the token left for the program to put in');
+    // A model only there in parts: listed, joined on the instance, with room for it twice.
+    await t.page.evaluate(() => showModelFiles('u/Big-GGUF'));
+    await t.page.waitForFunction(() => /in 2 parts, joined on the instance/.test(document.getElementById('model-results').textContent));
+    await t.page.locator('#model-results .offer', {hasText: 'Q4_K_M'}).locator('button').click();
+    await t.page.waitForFunction(() => custom.models.some(m => m.split));
+    const sp = await t.page.evaluate(() => { pick.model = custom.models.find(m => m.split).key; render(); return {sc: prepScript(plan), need: plan.need, disk: document.getElementById('txt-disk').textContent}; });
+    ok(/--merge "\$D\/Big-Q4_K_M-00001-of-00002\.gguf" "\$D\/model\.gguf"/.test(sp.sc) && sp.sc.includes('resolve/main/Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf') && /NEED=1[01]\b/.test(sp.sc) &&
+       /joining its parts 5\.2 GB/.test(sp.disk) && !sp.sc.includes('@@VASTDECK_HF_TOKEN@@'), 'parts: both downloaded, joined by llama.cpp\'s tool, room for twice its size, no token asked: ' + sp.disk);
     ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
     await t.ctx.close();
   }

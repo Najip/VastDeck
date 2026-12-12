@@ -46,7 +46,12 @@ drives are credited in [CREDITS.md](CREDITS.md).
    **Gated models** (a page that asks you to accept terms) work with a Hugging Face
    read token under Keys for the chat: VastDeck lists their files with it and
    downloads the file on the instance itself, then hands it to Ollama; the token is
-   never saved there.
+   never saved there. **Models only uploaded in parts** (`-00001-of-00003.gguf`, often a
+   folder per size, or `.gguf.part1of4`) are offered too: VastDeck downloads the parts on
+   the instance and joins them there (with llama.cpp's own `llama-gguf-split`, fetched
+   once, or end to end for plain pieces), then hands the file to Ollama. That needs
+   room for the model twice while joining, which Auto disk counts; a size with a part
+   still missing is left out.
    An **alarm** rings when an instance starts running (after loading, or when a stopped one starts again), so you can do
    something else while an on-demand rental pulls its image. Choose the sound (alarm
    clock, siren, digital beeps, klaxon, phone ring or chime) and the volume in card 5,

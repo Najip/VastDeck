@@ -417,6 +417,8 @@ function diskPlan(need){
   if(keep > 1) parts.push([(keep - 1) + " more model" + (keep > 2 ? "s" : "") + " of its size", Math.round(need * (keep - 1) * 10) / 10]);
   if(files) parts.push(["your files", files]);
   if(helperNow()) parts.push(["the helper model", helperNow().gb]);
+  // A model in parts is joined on the instance: room for it twice while joining.
+  try{ const cm = curModel(); if(cm && cm.split) parts.push(["joining its parts", need]); }catch(e){}
   parts.push(["spare", DISK_SPARE]);
   const sum = parts.reduce((a, x) => a + x[1], 0);
   return {total: Math.max(40, roundUp10(sum)), parts, sum};
@@ -741,7 +743,8 @@ async function searchModels(){
       const fresh = unfinishedAge(h.createdAt), why = h.draft ? "named as a draft, test or revision" : fresh ? "added " + fresh + ": it may still be uploading" : "";
       if(why && !all){ hidden++; return; }
       if(why) stats += " · " + why;
-      if(h.pullable === "no"){ const r = resultRow(h.id, stats + " · split over several files, which Ollama cannot pull"); r.classList.add("off"); box.appendChild(r); }
+      // In parts only: Ollama cannot pull it, VastDeck joins the parts on the instance (hfFetch).
+      if(h.pullable === "no"){ usable++; box.appendChild(resultRow(h.id, stats + " · in parts: VastDeck joins them on the instance", "Choose size", () => showModelFiles(h.id))); }
       else if(sVram > 0 && named > 0 && named * 0.35 + 1.5 > sVram){ big.push(resultRow(h.id, stats + " · a " + named + "B model: too big for " + sGpu, "Sizes", () => showModelFiles(h.id))); }
       else { usable++; box.appendChild(resultRow(h.id, stats, "Choose size", () => showModelFiles(h.id))); }
     });
@@ -809,7 +812,8 @@ async function showModelFiles(repo){
         row.classList.add("off"); row.querySelector("button").title = "Show the GPUs that hold this size, and switch with one click";
         box.appendChild(row); return;
       }
-      box.appendChild(resultRow(title, [f.quant ? f.file : "", fits].filter(Boolean).join(" · "), "Use", btn => useFile(r, f, btn)));
+      const parts = f.split ? "in " + f.split.parts.length + " parts, joined on the instance (it needs twice this size on disk while joining)" : "";
+      box.appendChild(resultRow(title, [f.quant ? f.file : "", parts, fits].filter(Boolean).join(" · "), "Use", btn => useFile(r, f, btn)));
     });
     const nOff = files.filter(x => x.off && !x.bad).length, nBad = files.filter(x => x.bad && !x.side).length, nSide = files.filter(x => x.side).length, nReal = files.length - nSide - nBad;
     box.hidden = false; note("txt-model", (r.files || []).length + " size(s) of " + r.repo + "." + (nOff ? " " + (nOff === nReal ? "None of them fits " : nOff + " cannot be held by ") + gName +
@@ -824,11 +828,12 @@ async function showModelFiles(repo){
 // get for it; with `fit` (a setup from fitsOn) it switches to that GPU setup first.
 async function useFile(r, f, btn, fit){
   if(btn) btn.disabled = true;
-  note("txt-model", r.gated ? "Adding " + f.file + " (gated: downloaded with your Hugging Face token)…" : "Checking that Ollama can pull " + f.file + "…");
+  note("txt-model", r.gated ? "Adding " + f.file + " (gated: downloaded with your Hugging Face token)…" : f.split ? "Adding " + f.file + " (in parts: joined on the instance)…" : "Checking that Ollama can pull " + f.file + "…");
   try{
     // Gated: Ollama cannot fetch it, VastDeck downloads it on the instance (prepScript),
     // so the size is the one listed.
-    const c = r.gated ? {ollama: f.ollama || "hf.co/" + r.repo + ":" + f.tag, size_gb: f.size_gb} : await inv("model_check", {repo: r.repo, tag: f.tag});
+    const own = r.gated || !!f.split;   // VastDeck downloads it itself (hfFetch)
+    const c = own ? {ollama: f.ollama || "hf.co/" + r.repo + ":" + f.tag, size_gb: f.size_gb} : await inv("model_check", {repo: r.repo, tag: f.tag});
     const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
     // A file far too small for the size in the model's name is not the model (a
     // side file such as a vision part): under 1.2 bits per weight.
@@ -836,12 +841,13 @@ async function useFile(r, f, btn, fit){
     if(named > 0 && c.size_gb < named * 0.15) throw f.file + " is " + c.size_gb + " GB, too small to be a " + named + "B model: it is a side file, not the model. Pick another size.";
     // Hugging Face hands Ollama what the tag names; a download much smaller than the
     // file listed means it would get another file.
-    if(f.size_gb > 0 && c.size_gb < f.size_gb * 0.85) throw "Hugging Face would hand Ollama " + c.size_gb + " GB for " + f.file + ", which the listing gives as " + f.size_gb + " GB: not the same file. Pick another size.";
+    if(!own && f.size_gb > 0 && c.size_gb < f.size_gb * 0.85) throw "Hugging Face would hand Ollama " + c.size_gb + " GB for " + f.file + ", which the listing gives as " + f.size_gb + " GB: not the same file. Pick another size.";
     if(fit && !(await useFit(fit))){ note("txt-model", "Could not switch to " + fit.name + ". Pick the GPU yourself, then the size.", "warn"); if(btn) btn.disabled = false; return; }
     addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
               custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
               defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0, params: r.params || 0,
-              gated: !!r.gated, hfRepo: r.gated ? r.repo : undefined, hfFile: r.gated ? f.file : undefined});
+              gated: !!r.gated, hfRepo: own ? r.repo : undefined, hfFile: own ? f.file : undefined,
+              split: f.split ? f.split.kind : undefined, hfParts: f.split ? f.split.parts.slice(0, 64) : undefined});
     if(fit) note("txt-model", "Selected " + short + (f.quant ? " · " + f.quant : "") + " (" + c.size_gb + " GB) on " + fit.n + "× " + fit.name + ".");
   }catch(e){ note("txt-model", msg(e), "warn"); if(btn) btn.disabled = false; }
 }
@@ -3314,7 +3320,8 @@ async function runRemote(id, script){
 function prepScript(p){
   const model = p.id;
   if(!/^[A-Za-z0-9_.\/:\-]+$/.test(model)) throw "The model name has unexpected characters.";
-  const need = Math.max(0, Math.round(p.need || 0)), chat = parseInt(conn.chatPort, 10) || 8080;
+  // A model in parts needs room twice: the parts and the joined file, for a while.
+  const need = Math.max(0, Math.round((p.need || 0) * (p.m && p.m.split ? 2 : 1))), chat = parseInt(conn.chatPort, 10) || 8080;
   return [
     'MODEL="' + model + '"; NEED=' + need + '; CHAT_FIRST=' + chat,
     'touch ~/.no_auto_tmux 2>/dev/null',
@@ -3358,7 +3365,7 @@ function prepScript(p){
     'if have "$MODEL"; then echo "== The model is already on the instance; not downloading it again =="',
     'else',
     'echo "== Downloading the model (large; progress below) =="',
-    ...gatedPull(p.m),
+    ...hfFetch(p.m),
     'fi',
     'echo "== Models on the instance =="; ollama list',
     // Tools in a chat app (web search, GitHub, memory) need the model to report
@@ -3396,26 +3403,49 @@ function prepScript(p){
     'echo "VASTDECK_READY"'
   ]).join("\n");
 }
-// How the model comes onto the instance: \`ollama pull\`, or for a gated model (one
-// whose page asks for a login) a download VastDeck makes itself with the Hugging Face
-// token, which the program puts into this one script (ssh.rs, remote_run; the page
-// never has it and it is not written to the instance's disk), then \`ollama create\`
-// from the file. Code 9: no token, or Hugging Face refused it.
-function gatedPull(m){
+// How the model comes onto the instance: `ollama pull`, or a download VastDeck makes
+// itself when Ollama cannot: a gated model (the Hugging Face token goes into this one
+// script from the program, ssh.rs remote_run; the page never has it and it is not
+// written to the instance's disk), or a model only there in parts, joined on the
+// instance: gguf-split parts ("-00001-of-00003") with llama.cpp's own llama-gguf-split
+// (its release for Linux, fetched once), plain pieces (".part1of4") end to end. Then
+// `ollama create` from the file, under the name it would have been pulled by. Code 9:
+// no token, or Hugging Face refused it.
+const HF_PATH = /^[A-Za-z0-9_.\-]+(\/[A-Za-z0-9_.\-]+)*$/;
+function hfFetch(m){
   const pull = ['n=0; until ollama pull "$MODEL"; do n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times."; exit 4; fi; echo "Download interrupted. Trying again ($n of 2)..."; sleep 5; done'];
-  if(!(m && m.gated && /^[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+$/.test(m.hfRepo || "") && /^[A-Za-z0-9_.\-]+\.gguf$/i.test(m.hfFile || ""))) return pull;
-  return [
-    'D="${OLLAMA_MODELS:-$HOME/.ollama}/vastdeck-gated"; mkdir -p "$D"',
-    "T='@@VASTDECK_HF_TOKEN@@'",
-    'if [ -z "$T" ]; then echo "This model is gated and VastDeck has no Hugging Face token: add one under Keys for the chat."; exit 9; fi',
-    'n=0; until printf "Authorization: Bearer %s\\n" "$T" | curl -fL --retry 3 -C - --progress-bar -H @- -o "$D/model.gguf" "https://huggingface.co/' + m.hfRepo + '/resolve/main/' + m.hfFile + '"; do',
-    '  n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times (a refused token or terms not accepted show as error 401 or 403)."; rm -f "$D/model.gguf"; exit 9; fi; sleep 5; done',
-    'unset T',
+  const parts = m && m.split && Array.isArray(m.hfParts) ? m.hfParts : (m && m.hfFile ? [m.hfFile] : []);
+  if(!(m && (m.gated || m.split) && /^[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+$/.test(m.hfRepo || "") && parts.length && parts.every(x => HF_PATH.test(x) && !x.includes("..")))) return pull;
+  const base = x => x.split("/").pop(), url = x => "https://huggingface.co/" + m.hfRepo + "/resolve/main/" + x;
+  const out = [
+    'D="${OLLAMA_MODELS:-$HOME/.ollama}/vastdeck-hf"; mkdir -p "$D"',
+    m.gated ? "T='@@VASTDECK_HF_TOKEN@@'" : 'T=""',
+    m.gated ? 'if [ -z "$T" ]; then echo "This model is gated and VastDeck has no Hugging Face token: add one under Keys for the chat."; exit 9; fi' : ':',
+    // One file, resumed after a break; the token, when there is one, only as a header on stdin.
+    'get(){ n=0; until if [ -n "$T" ]; then printf "Authorization: Bearer %s\\n" "$T" | curl -fL --retry 3 -C - --progress-bar -H @- -o "$D/$2" "$1"; else curl -fL --retry 3 -C - --progress-bar -o "$D/$2" "$1"; fi; do',
+    '  n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times (a refused token or terms not accepted show as error 401 or 403)."; exit 9; fi; sleep 5; done; }'
+  ];
+  parts.forEach((x, i) => { out.push('echo "== Part ' + (i + 1) + ' of ' + parts.length + ' =="'); out.push('get "' + url(x) + '" "' + base(x) + '"'); });
+  out.push('unset T');
+  if(parts.length === 1) out.push('mv "$D/' + base(parts[0]) + '" "$D/model.gguf"');
+  else if(m.split === "raw") out.push('echo "== Joining the parts =="', 'cat ' + parts.map(x => '"$D/' + base(x) + '"').join(" ") + ' > "$D/model.gguf" && rm -f ' + parts.map(x => '"$D/' + base(x) + '"').join(" "));
+  else out.push(
+    'echo "== Joining the parts (llama.cpp gguf-split) =="',
+    'G=$(command -v llama-gguf-split 2>/dev/null); [ -z "$G" ] && G=$(find "$HOME/.vastdeck/llama" -name llama-gguf-split -type f 2>/dev/null | head -1)',
+    'if [ -z "$G" ]; then',
+    '  U=$(curl -fsSL https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | grep -o "https://[^\\"]*bin-ubuntu-x64\\.zip" | head -1)',
+    '  mkdir -p "$HOME/.vastdeck/llama" && curl -fsSL "$U" -o "$HOME/.vastdeck/llama.zip" && (python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$HOME/.vastdeck/llama.zip" "$HOME/.vastdeck/llama" 2>/dev/null || unzip -oq "$HOME/.vastdeck/llama.zip" -d "$HOME/.vastdeck/llama")',
+    '  G=$(find "$HOME/.vastdeck/llama" -name llama-gguf-split -type f | head -1); [ -n "$G" ] && chmod +x "$G"',
+    'fi',
+    'if [ -z "$G" ]; then echo "llama.cpp\'s tool to join the parts could not be fetched."; exit 4; fi',
+    'LD_LIBRARY_PATH="$(dirname "$G"):$LD_LIBRARY_PATH" "$G" --merge "$D/' + base(parts[0]) + '" "$D/model.gguf" || { echo "The parts could not be joined."; exit 4; }',
+    'rm -f ' + parts.map(x => '"$D/' + base(x) + '"').join(" "));
+  out.push(
     'printf "FROM %s\\n" "$D/model.gguf" > "$D/Modelfile"',
     'echo "== Handing the file to Ollama =="',
     'ollama create "$MODEL" -f "$D/Modelfile" || { echo "Ollama could not take the file."; exit 4; }',
-    'rm -f "$D/model.gguf" "$D/Modelfile"'
-  ];
+    'rm -f "$D/model.gguf" "$D/Modelfile"');
+  return out;
 }
 // The helper model's part of the preparation (see HELPERS): download it, then make
 // VASTDECK_HELPER from it with its context, on the GPU when the GPU still has room
