@@ -248,6 +248,50 @@ pub async fn webui_call(
     .await
 }
 
+/// Signs in to Open WebUI on this device. With `remember` the password is kept in
+/// settings.json (readable by this account only, like the keys) for this port and
+/// email, and an empty `password` then uses it; `remember` false forgets it. The
+/// page never gets a saved password back, only the sign-in's answer, as webui_call
+/// gives it ({status, body}). A saved password Open WebUI no longer takes is forgotten.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn webui_signin(app: AppHandle, port: u16, email: String, password: String, remember: Option<bool>) -> Result<Value, String> {
+    blocking(move || {
+        let email = email.trim().to_string();
+        let saved = settings_read(&app)["webui_login"].clone();
+        let mine = saved["port"].as_u64() == Some(port as u64) && saved["email"].as_str() == Some(email.as_str());
+        let from_saved = password.is_empty();
+        let pass = if from_saved {
+            saved["password"].as_str().filter(|_| mine).map(str::to_string).ok_or("Enter the password of your Open WebUI account.")?
+        } else {
+            password
+        };
+        let (status, body) = webui_req(&app, port, "POST", "/api/v1/auths/signin", None, Some(json!({ "email": email, "password": pass })))?;
+        let ok = status == 200 && body["token"].is_string();
+        let mut s = settings_read(&app);
+        if ok && remember == Some(true) {
+            s["webui_login"] = json!({ "port": port, "email": email, "password": pass });
+            settings_write(&app, &s)?;
+        } else if (remember == Some(false) || (from_saved && !ok && [400, 401, 403].contains(&status))) && s.get("webui_login").is_some() {
+            if let Some(o) = s.as_object_mut() {
+                o.remove("webui_login");
+            }
+            settings_write(&app, &s)?;
+        }
+        Ok(json!({ "status": status, "body": body, "saved": from_saved }))
+    })
+    .await
+}
+
+/// Which Open WebUI login is saved (its port and email; never the password), or null.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn webui_login_saved(app: AppHandle) -> Result<Value, String> {
+    blocking(move || {
+        let s = settings_read(&app)["webui_login"].clone();
+        Ok(if s["password"].is_string() { json!({ "port": s["port"], "email": s["email"] }) } else { Value::Null })
+    })
+    .await
+}
+
 /// The largest presets file VastDeck writes or reads.
 /// A presets file stays small enough for the Android module's page, which hands it
 /// to its program as one argument (as backups, backup.rs).

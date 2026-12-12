@@ -423,11 +423,12 @@
             <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
             <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
           </div>
+          <label class="chk" title="Kept in VastDeck's settings file on this PC, readable by your Windows account only, like your keys. Anyone using this account could read it."><input type="checkbox" id="ps-ow-save" /> Save password (not recommended)</label>
           <p class="hint" id="txt-ow-found" hidden></p>
           <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button>
             <button class="btn sm" id="btn-ps-backup" title="Saves every chat of this Open WebUI into your Downloads folder, as Open WebUI's own export (Settings > Chats > Import takes it back). Uses the email and password above.">Back up my chats</button></div>
           <div class="out ps-out" id="ps-ow-out"></div>
-          <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
+          <p class="hint" id="ps-ow-note">The password is used once to sign in and is not saved, unless you tick Save password. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
           <details class="more" id="ps-owui-how"><summary>Open WebUI on this PC</summary>
             <p class="hint">VastDeck can install Open WebUI on this PC and run it for you: your chats, account and settings stay here, and the rented machine only runs the model. It uses uv (no Docker, no WSL) and keeps its data in your home folder's open-webui folder.</p>
             <p class="hint" id="lw-status">Not checked yet.</p>

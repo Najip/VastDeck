@@ -682,7 +682,7 @@ async function psApply(){
     // The tunnel's chat is Open WebUI on the rented machine: presets never go there.
     if(tunnelUp && conn.liveChat && port === conn.liveChat)
       throw "Port " + port + " is the chat on the rented machine, reached through the tunnel. Presets go only to the chat on this PC, so your work stays here.";
-    if(!email || !pass) throw "Enter the email and password of your Open WebUI account on this PC.";
+    if(!email || (!pass && !($("ps-ow-save").checked && owSavedFor(port, email)))) throw "Enter the email and password of your Open WebUI account on this PC.";
     psApplying = true; $("btn-ps-apply").disabled = true;
     store.set("vd.webui", {port, email});
     const call = (method, path, body, token) => inv("webui_call", {port, method, path, token: token || null, body: body === undefined ? null : body});
@@ -694,10 +694,8 @@ async function psApply(){
     const lw = await lwLoad();
     if(lw && lw.wsl && lw.wsl.port === port)
       say("This Open WebUI runs in WSL2: from there it cannot reach the model or VastDeck's tools on Windows. Under Open WebUI on this PC (below), bring it over to this PC, then apply to that one.", "err");
-    const si = await call("POST", "/api/v1/auths/signin", {email, password: pass});
+    const si = await owSignin(port, email, pass);
     passEl.value = "";
-    if(si.status !== 200 || !si.body || !si.body.token)
-      throw [400, 401, 403].includes(si.status) ? "Open WebUI did not accept that email or password." : "Signing in failed (" + si.status + ").";
     const tok = si.body.token, admin = si.body.role === "admin";
     say("Signed in as " + (si.body.name || email) + (admin ? " (admin)." : "."), "good");
     let fails = 0, owIds = [];
@@ -1363,6 +1361,35 @@ function psOwuiHow(){
   box.appendChild(el("p", "hint", "4. Open http://localhost:3000 and make your account there: the first one becomes the admin. Then use port 3000 above and press Apply presets."));
 }
 
+// ---------------------------------------------------------------- signing in, and the saved password
+// The program signs in (basics.rs, webui_signin) and keeps the password only when
+// Save password is ticked; the page learns which login is saved, never its password.
+let owSaved = null;
+const owSavedFor = (port, email) => !!(owSaved && owSaved.port === port && owSaved.email === email);
+async function owSavedLoad(){
+  if(!inApp) return;
+  try{ owSaved = await inv("webui_login_saved"); }catch(e){ owSaved = null; }
+  owSavedShow();
+}
+function owSavedShow(){
+  const port = parseInt($("ps-ow-port").value, 10) || 0, here = owSavedFor(port, $("ps-ow-email").value.trim());
+  $("ps-ow-save").checked = here;
+  $("ps-ow-pass").placeholder = here ? "Saved: leave empty to use it" : "";
+}
+async function owSignin(port, email, pass){
+  const remember = $("ps-ow-save").checked, had = owSavedFor(port, email);
+  const si = await inv("webui_signin", {port, email, password: pass, remember});
+  if(si.status !== 200 || !si.body || !si.body.token){
+    if(si.saved) await owSavedLoad();
+    throw [400, 401, 403].includes(si.status) ? (si.saved ? "Open WebUI no longer takes the saved password, so it was forgotten. Enter it again." : "Open WebUI did not accept that email or password.")
+      : "Signing in failed (" + si.status + ").";
+  }
+  await owSavedLoad();
+  if(remember && !had) appendLine($("ps-ow-out"), "Password saved on this PC (not recommended: anyone using this account can read it). Untick Save password to forget it.", "dim");
+  if(!remember && had) appendLine($("ps-ow-out"), "The saved password was forgotten.", "dim");
+  return si;
+}
+
 // ---------------------------------------------------------------- Open WebUI on this PC
 // VastDeck's own Open WebUI (localchat.rs): installed with uv, run on port 3000 of
 // this PC, its data in ~/open-webui. One found in WSL2 cannot reach the model or
@@ -1394,7 +1421,7 @@ async function lwRun(action, words){
   if(!inApp){ appendLine($("lw-out"), "This works inside the VastDeck app.", "err"); return null; }
   if(lwBusy) return null;
   lwBusy = true; lwRender();
-  const out = $("lw-out"); out.innerHTML = "";
+  const out = $("lw-out");
   appendLine(out, words, "step");
   try{
     lwSt = await inv("local_webui", {action});
@@ -1416,6 +1443,12 @@ async function lwSetup(){
   await lwStart();
 }
 async function lwImport(){
+  // Bringing over needs Open WebUI on this PC first: installed here when it is not.
+  if(!(lwSt && lwSt.installed)){
+    const i = await lwRun("install", "Open WebUI is not on this PC yet: installing it with uv first (a few minutes the first time)…");
+    if(!i || !i.installed) return;
+    appendLine($("lw-out"), "Open WebUI is installed on this PC.", "good");
+  }
   const s = await lwRun("import_wsl", "Copying the chats, account and settings of the Open WebUI in WSL2 to this PC…");
   if(!s) return;
   appendLine($("lw-out"), "Copied to " + s.data + ". Sign in there with the same email and password as in WSL2.", "good");
@@ -1447,11 +1480,10 @@ async function psBackupChats(){
   try{
     if(!inApp) throw "Backing up chats works inside the VastDeck app.";
     const port = parseInt($("ps-ow-port").value, 10) || 0, email = $("ps-ow-email").value.trim(), pass = passEl.value;
-    if(!email || !pass) throw "Enter the email and password of your Open WebUI account above, then press Back up my chats.";
+    if(!email || (!pass && !($("ps-ow-save").checked && owSavedFor(port, email)))) throw "Enter the email and password of your Open WebUI account above, then press Back up my chats.";
     say("Signing in to Open WebUI on port " + port + "…", "step");
-    const si = await inv("webui_call", {port, method: "POST", path: "/api/v1/auths/signin", token: null, body: {email, password: pass}});
+    const si = await owSignin(port, email, pass);
     passEl.value = "";
-    if(si.status !== 200 || !si.body || !si.body.token) throw [400, 401, 403].includes(si.status) ? "Open WebUI did not accept that email or password." : "Signing in failed (" + si.status + ").";
     const r = await inv("webui_chats_backup", {port, token: si.body.token});
     say(r.count + " chat" + (r.count === 1 ? "" : "s") + " saved to " + r.path + ". Open WebUI takes the file back under Settings > Chats > Import.", "good");
   }catch(e){ say(msg(e), "err"); passEl.value = ""; }
@@ -1467,9 +1499,13 @@ function psInit(){
   $("ps-ow-port").addEventListener("change", () => owFind(true));
   $("btn-ps-apply").onclick = psApply;
   $("btn-ps-backup").onclick = psBackupChats;
-  $("btn-lw-setup").onclick = lwSetup;
-  $("btn-lw-import").onclick = lwImport;
-  $("btn-lw-start").onclick = lwStart;
+  ["ps-ow-port", "ps-ow-email"].forEach(id => $(id).addEventListener("input", owSavedShow));
+  owSavedLoad();
+  // Each button starts the box under them afresh; the steps it chains add to it.
+  const lwFresh = fn => () => { $("lw-out").innerHTML = ""; return fn(); };
+  $("btn-lw-setup").onclick = lwFresh(lwSetup);
+  $("btn-lw-import").onclick = lwFresh(lwImport);
+  $("btn-lw-start").onclick = lwFresh(lwStart);
   $("btn-lw-open").onclick = () => { if(lwSt) inv("open_url", {url: "http://localhost:" + lwSt.port}).catch(() => {}); };
   confirmClick($("btn-lw-stop"), "Click again: the chat stops", async () => { await lwRun("stop", "Stopping Open WebUI on this PC…"); });
   $("ps-owui-how").addEventListener("toggle", () => { if($("ps-owui-how").open) lwLoad(); });

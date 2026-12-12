@@ -1282,6 +1282,30 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await waitText('ps-ow-out', /2 chats saved to \/home\/me\/Downloads\/OpenWebUI-chats-20261212-061500\.json\./), 'every chat backed up to Downloads');
     f = await t.fake();
     ok(f.backedUp.port === 3000 && /^tok-/.test(f.backedUp.token) && await t.page.inputValue('#ps-ow-pass') === '', 'with a sign-in of its own; the password field emptied');
+    // Save password: kept by the program (never on the page), used when the field is
+    // left empty, forgotten when unticked.
+    await t.page.check('#ps-ow-save');
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && (await out()).some(l => /^Password saved on this PC \(not recommended/.test(l)), 'applied; the password is saved, with the warning');
+    f = await t.fake();
+    const kept2 = await t.page.evaluate(() => Object.keys(localStorage).map(k => localStorage.getItem(k)).join('\n'));
+    ok(f.owLogin && f.owLogin.password === 'pw-123456' && !kept2.includes('pw-123456') && await t.page.getAttribute('#ps-ow-pass', 'placeholder') === 'Saved: leave empty to use it',
+       'kept by the program only; the field says it is saved');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied again with the field left empty: the saved password signed in');
+    await t.page.uncheck('#ps-ow-save');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Enter the email and password/), 'untick and empty: asks for the password');
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && (await out()).some(l => /^The saved password was forgotten\.$/.test(l)) && !(await t.fake()).owLogin, 'signing in with it unticked forgets it');
+    // Bringing over before Open WebUI is installed here installs it first.
+    await t.page.evaluate(() => { window.__FAKE.lw = {installed: false, running: false, version: null, port: 3000, data: '/home/me/open-webui', hasData: false, wsl: {port: 8080, data: '/app/backend/data'}}; window.__FAKE.lwCalls = []; lwLoad(); });
+    await t.page.waitForTimeout(200);
+    await t.page.click('#btn-lw-import');
+    ok(await waitText('lw-out', /Open WebUI runs at http:\/\/localhost:3000/) &&
+       JSON.stringify((await t.fake()).lwCalls.filter(x => x !== 'status')) === JSON.stringify(['install', 'import_wsl', 'start']), 'not installed yet: installed first, then brought over and started');
     // A wrong password stops before anything changes.
     await t.page.evaluate(() => { window.__FAKE.owLog = []; });
     await t.page.fill('#ps-ow-pass', 'wrong');

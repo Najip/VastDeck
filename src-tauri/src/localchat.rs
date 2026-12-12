@@ -128,6 +128,9 @@ exit $LASTEXITCODE"#), None, limit)?
 /// by that Open WebUI's own Python inside its container. Never over data already
 /// here; the WSL2 copy is not changed.
 fn import_wsl(app: &AppHandle) -> Result<Value, String> {
+    if !exe()?.exists() {
+        return Err("Open WebUI is not installed on this PC yet: set it up first, then bring the chats over.".into());
+    }
     let data = data_dir()?;
     if data.join("webui.db").exists() {
         return Err(format!("{} already holds an Open WebUI with its chats, so nothing was copied over it.", data.display()));

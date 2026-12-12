@@ -229,6 +229,17 @@
       if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
       return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
+    webui_signin: a => {
+      const mine = st.owLogin && st.owLogin.port === a.port && st.owLogin.email === a.email, fromSaved = !a.password;
+      const pass = fromSaved ? (mine ? st.owLogin.password : null) : a.password;
+      if(pass == null) throw "Enter the password of your Open WebUI account.";
+      const r = owCall({port: a.port, method: "POST", path: "/api/v1/auths/signin", token: null, body: {email: a.email, password: pass}});
+      const ok = r.status === 200;
+      if(ok && a.remember === true) st.owLogin = {port: a.port, email: a.email, password: pass};
+      else if(a.remember === false || (fromSaved && !ok)) st.owLogin = null;
+      return Object.assign(r, {saved: fromSaved});
+    },
+    webui_login_saved: () => st.owLogin ? {port: st.owLogin.port, email: st.owLogin.email} : null,
     // VastDeck's Open WebUI on this PC (localchat.rs): st.lw, as status answers it.
     local_webui: a => {
       const L = st.lw = st.lw || {installed: false, running: false, version: null, port: 3000, data: "/home/me/open-webui", hasData: false, wsl: null};

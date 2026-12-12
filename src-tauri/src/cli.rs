@@ -29,7 +29,7 @@
 
 use crate::ssh::{base_args, free_port, lan_ip, ssh_bin, TunnelInfo};
 use crate::util::{base64_decode, cf_log_parts, cf_quick_url, cloudflared_version, gki_candidates, url_ok_to_open};
-use crate::basics::{local_http_ready, presets_save, settings_set_key, settings_status, webui_call, webui_compaction};
+use crate::basics::{local_http_ready, presets_save, settings_set_key, settings_status, webui_call, webui_compaction, webui_login_saved, webui_signin};
 use crate::{api_key, backup, build_label, cloud, cloudflare, ghapp, github, search, downloads_dir, epoch_secs, log, models, ssh, utc_parts, vast, AppState};
 use host::{AppHandle, Inner};
 use serde_json::{json, Value};
@@ -231,6 +231,8 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "close_guard" | "app_quit" => Ok(Value::Null),
         "open_url" => open_url(app, &arg_str(a, "url")?).map(|_| Value::Null),
         "local_http_ready" => to_json(block_on(local_http_ready(arg_u16(a, "port")?))),
+        "webui_signin" => to_json(block_on(webui_signin(h(), arg_u16(a, "port")?, arg_str(a, "email")?, a["password"].as_str().unwrap_or("").to_string(), a["remember"].as_bool()))),
+        "webui_login_saved" => to_json(block_on(webui_login_saved(h()))),
         "webui_call" => to_json(block_on(webui_call(
             h(),
             arg_u16(a, "port")?,
