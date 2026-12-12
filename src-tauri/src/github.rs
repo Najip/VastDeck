@@ -203,7 +203,9 @@ pub async fn webui_github(app: AppHandle, port: u16, token: String, on: bool, to
         // Open WebUI 0.14 calls them connectors; older ones tool_servers.
         let mut path = "/api/v1/configs/connectors";
         let (mut code, mut cur) = webui_req(&app, port, "GET", path, Some(&token), None)?;
-        if code == 404 || code == 405 {
+        // An Open WebUI before 0.14 answers a path it does not know with its web page
+        // (200, not JSON), and refuses the save (405): only a list counts as connectors.
+        if code == 404 || code == 405 || (code == 200 && !cur["TOOL_SERVER_CONNECTIONS"].is_array()) {
             path = "/api/v1/configs/tool_servers";
             (code, cur) = webui_req(&app, port, "GET", path, Some(&token), None)?;
         }
