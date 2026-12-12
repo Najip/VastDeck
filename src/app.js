@@ -146,7 +146,7 @@ if(!MODEL_SORTS.some(x => x[0] === pick.sort)) pick.sort = "downloads";
 // `more` holds the "More filters", by the names the offer search takes (0, "" or
 // absent: any).
 const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price", more:{},
-              rent:"ondemand", bid:10, term:1, keep:1, files:0, helper:""};
+              rent:"ondemand", bid:10, term:1, keep:1, files:0, helper:"", modded:false};
 const opt = Object.assign({}, OPT0, store.get("vd.opt", {}));
 opt.more = Object.assign({}, opt.more && typeof opt.more === "object" ? opt.more : {});
 const moreCount = () => Object.keys(opt.more).filter(k => opt.more[k]).length;
@@ -543,7 +543,7 @@ function render(){
   const twoBuilds = !m.custom && !!m.ollamaBig;
   $("o-build").disabled = !twoBuilds; $("o-build").value = twoBuilds ? opt.build : "auto";
   $("o-build").options[0].textContent = twoBuilds ? "Auto (" + plan.build + ")" : (plan.build || "as chosen");
-  $("o-region").value = opt.region; $("o-sort").value = opt.sort; $("o-dc").checked = !!opt.dc;
+  $("o-region").value = opt.region; $("o-sort").value = opt.sort; $("o-dc").checked = !!opt.dc; $("o-modded").checked = !!opt.modded;
   $("o-rent").value = opt.rent; $("o-bid").value = String(opt.bid); $("o-term").value = String(opt.term);
   $("o-bid-w").hidden = opt.rent !== "bid"; $("o-term-w").hidden = opt.rent !== "reserved";
   $("txt-rent").hidden = opt.rent === "ondemand";
@@ -959,6 +959,28 @@ const RANK_BY = [
   {key:"value", name:"Speed per $", val: s => s.mem_bw && s.dph ? s.mem_bw / s.dph : 0,
    hint:"Speed per $: chat speed for each dollar per hour, at the cheapest price seen right now."}
 ];
+// ---------------------------------------------------------------- possibly modified GPUs
+// Memory each GPU model was sold with (GB, the largest version), for the ones that
+// are known to be modified or unlocked to more: a card reporting more than that (with
+// 1.5 GB to spare for rounding) is "possibly modified". Mining cards (CMP) also sit on a
+// PCIe x4 link. Unticked (Options), such offers and types are left out everywhere: the
+// offers, the GPU lists, the recommendation and Fits on.
+const STOCK_VRAM = {"CMP 170HX": 10, "CMP 90HX": 10, "CMP 70HX": 8, "CMP 50HX": 10, "CMP 40HX": 8, "CMP 30HX": 6,
+  "RTX 2060": 12, "RTX 2070": 8, "RTX 2080": 8, "RTX 2080 Ti": 11, "RTX 3060": 12, "RTX 3060 Ti": 8, "RTX 3070": 8, "RTX 3070 Ti": 8,
+  "RTX 3080": 12, "RTX 3080 Ti": 12, "RTX 3090": 24, "RTX 3090 Ti": 24, "RTX 4060": 8, "RTX 4060 Ti": 16, "RTX 4070": 12, "RTX 4070 Ti": 12,
+  "RTX 4070S": 12, "RTX 4070S Ti": 16, "RTX 4080": 16, "RTX 4080S": 16, "RTX 4090": 24, "RTX 4090D": 24, "RTX 5060 Ti": 16, "RTX 5070": 12,
+  "RTX 5070 Ti": 16, "RTX 5080": 16, "RTX 5090": 32, "GTX 1080 Ti": 11, "Titan RTX": 24, "Titan V": 12, "Tesla P40": 24, "Tesla V100": 32,
+  "Tesla T4": 16, "RTX A4000": 16, "RTX A5000": 24, "RTX A6000": 48, "A10": 24, "A40": 48, "L4": 24, "L40": 48, "L40S": 48,
+  "A100 PCIE": 80, "A100 SXM4": 80, "A800 PCIE": 80, "H100 PCIE": 80, "H100 SXM": 80, "RX 7900 XTX": 24};
+const MINING_GPU = /^CMP /;
+// {stock, mining} when a card of `name` reports `vram` GB, more than it was sold with; else null.
+function moddedGpu(name, vram){
+  const st = STOCK_VRAM[String(name || "").trim()];
+  return st && vram > st + 1.5 ? {stock: st, mining: MINING_GPU.test(name)} : null;
+}
+const moddedOk = () => !!opt.modded;
+const moddedText = (name, vram) => { const m = moddedGpu(name, vram); return m ? "possibly modified: " + vram + " GB reported, sold with " + (m.stock === 10 && /170HX/.test(name) ? "8 or 10" : m.stock) + " GB" + (m.mining ? "; a mining card on PCIe x4 (slow model loading, poor over several cards)" : "") : ""; };
+
 // Best fit: rough estimates for the chosen model on each GPU type.
 // Size: the model's file plus the context, which Ollama keeps in 8-bit on cards of
 // 40 GB or more and in 4-bit on smaller ones (as VastDeck sets it), plus about
@@ -1037,6 +1059,7 @@ function gpuRec(){
   let best = null;
   for(const [n, s] of Object.entries(gpuSpeeds || {})){
     if(!s || !(s.vram_gb > 0) || !(s.dph > 0)) continue;
+    if(!moddedOk() && moddedGpu(n, s.vram_gb)) continue;
     const f = modelFit(n, s);
     if(!f.fits || f.tps < REC_TPS) continue;
     const value = f.tps / (s.dph * plan.n);
@@ -1119,6 +1142,7 @@ function fitsOn(m, b){
   const cands = new Map();
   Object.entries(gpuSpeeds || {}).forEach(([name, s]) => {
     if(!s || !(s.vram_gb > 0) || !(s.dph > 0)) return;
+    if(!moddedOk() && moddedGpu(name, s.vram_gb)) return;
     const chip = allGpus().find(g => g.vast.includes(name)) || null;
     cands.set(name, {name, vram: s.vram_gb, bw: s.mem_bw || 0, dph: s.dph, measured: true, chip, opt: chip ? chip.opt : gpuOpt(s.vram_gb)});
   });
@@ -1240,7 +1264,8 @@ function renderGpuRank(){
     box.appendChild(el("p", "dimtxt", "Measuring the GPU types Vast offers right now…"));
     loadGpuSpeeds(); syncGpuTree(); return;
   }
-  const f = $("in-gpu-filter").value.trim().toLowerCase(), names = gpuAll().filter(n => !f || n.toLowerCase().includes(f));
+  const f = $("in-gpu-filter").value.trim().toLowerCase(), names = gpuAll().filter(n => (!f || n.toLowerCase().includes(f)) &&
+    (moddedOk() || !(gpuSpeeds[n] && moddedGpu(n, gpuSpeeds[n].vram_gb))));
   if(by.key === "model"){
     const offered = names.filter(n => gpuSpeeds[n] && gpuSpeeds[n].vram_gb), fit = {};
     offered.forEach(n => { fit[n] = modelFit(n, gpuSpeeds[n]); });
@@ -1271,6 +1296,7 @@ function rankRow(n, rank, by, fit){
   const main = el("div", "rk-main"), top = el("div", "rk-top");
   if(rank) top.appendChild(el("span", "rk-no", rank + "."));
   top.appendChild(el("b", null, n)); top.appendChild(el("span", "rk-grp", gpuGroupOf[n] || ""));
+  if(s && moddedGpu(n, s.vram_gb)){ const pm = el("span", "pill warn", "Possibly modified"); pm.title = moddedText(n, s.vram_gb); top.appendChild(pm); }
   main.appendChild(top);
   if(s && fit){
     const nums = el("div", "rk-nums");
@@ -2731,6 +2757,7 @@ function offerFilter(p, relaxed){
 function renderOffers(list, relaxed, p){
   const box = $("offers"); box.innerHTML = "";
   list.forEach((o, n) => {
+    const mod = moddedText(o.gpu_name, o.vram_gb);
     const row = el("div", "offer"), info = el("div", "grow");
     // What is billed per hour with the rental type chosen (a bid, or the reserved price).
     const kind = o.rent || "ondemand", pay = Number(o.rent_dph != null ? o.rent_dph : o.dph_total || 0);
@@ -2741,6 +2768,7 @@ function renderOffers(list, relaxed, p){
     if(kind === "reserved") b.appendChild(el("span", "pill", "about " + Math.round(o.off * 100) + "% off"));
     if(o.datacenter) b.appendChild(el("span", "pill", "Secure Cloud"));
     if(o.verification === "unverified") b.appendChild(el("span", "pill", "Unverified"));
+    if(mod){ const pm = el("span", "pill warn", "Possibly modified"); pm.title = mod; b.appendChild(pm); }
     // Rough time to download the model at the host's speed (with a third added for
     // overhead), and what the host charges for that much data.
     const mins = o.inet_down > 0 ? Math.max(1, Math.round(p.need * 8000 / o.inet_down / 60 * 1.3)) : 0;
@@ -2752,7 +2780,7 @@ function renderOffers(list, relaxed, p){
       o.inet_down ? Math.round(o.inet_down) + " Mbps down" + (mins ? " (model in about " + mins + " min" + (dl >= 0.1 ? ", $" + dl.toFixed(2) + " for the data" : "") + ")" : "") : "",
       o.reliability ? "reliability " + (o.reliability * 100).toFixed(1) + "%" : "",
       o.dlperf ? "DLPerf " + Math.round(o.dlperf) + (o.dlperf_per_dph ? " (" + Math.round(o.dlperf_per_dph) + " per $/hr)" : "") : "",
-      o.vram_gb ? (o.vram_gb * (o.num_gpus || 1)) + " GB GPU memory" : ""].filter(Boolean).join(" · "));
+      o.vram_gb ? (o.vram_gb * (o.num_gpus || 1)) + " GB GPU memory" : "", mod].filter(Boolean).join(" · "));
     info.appendChild(b); info.appendChild(sm); info.appendChild(offerDetails(o));
     const btn = el("button", "btn sm", "Rent"); btn.type = "button";
     confirmClick(btn, kind === "bid" ? "Click again: bid $" + pay.toFixed(3) + "/hr" : kind === "reserved" ? "Click again: prepays $" + Number(o.prepay).toFixed(2) : "Click again: billing starts",
@@ -2811,6 +2839,9 @@ async function findOffers(){
   if(!offers.length && defaults){ relaxed = true; failed = null; offers = (await inv("vast_search", {filter: offerFilter(p, true)})) || []; }
   if(failed) throw failed;
   checkCancel();
+  // Possibly modified cards: left out unless Options says to include them.
+  const all = offers.length, modOut = moddedOk() ? 0 : offers.filter(o => moddedGpu(o.gpu_name, o.vram_gb)).length;
+  if(modOut) offers = offers.filter(o => !moddedGpu(o.gpu_name, o.vram_gb));
   const n = $("txt-offers");
   if(!offers.length){
     n.hidden = false;
@@ -2818,11 +2849,13 @@ async function findOffers(){
       ? "No matching offers right now. Try another GPU above, or rent in the Vast console and paste the SSH line below."
       : "No offers match these options right now. Loosen them (price, region, download speed, reliability" + (moreCount() ? " or More filters" : "") + ") and search again.";
     if(opt.rent === "reserved") n.textContent += " Few machines give a reserved discount for " + monthsText(opt.term) + ": a shorter time, or On-demand, finds more.";
+    if(modOut) n.textContent = all + " offer" + (all === 1 ? " was" : "s were") + " found, all possibly modified cards (more memory than the card is sold with), which are left out. Tick Include possibly modified GPUs under Options to see them.";
     act("No offers found.", "err"); return;
   }
   offerPlan = p; renderOffers(offers, relaxed, p);
   const notes = [];
   if(relaxed) notes.push("Only hosts with slower internet or a lower reliability score are free right now. They work, but the model download can take longer.");
+  if(modOut) notes.push(modOut + " possibly modified card" + (modOut === 1 ? " was" : "s were") + " left out (Options: Include possibly modified GPUs).");
   // Renting one more is fine: the instances there keep running next to it.
   const runs = (billing() ? [conn] : []).concat(othersBilling());
   if(runs.length) notes.push((runs.length === 1 ? "Instance " + idsText(runs) + " keeps" : "Instances " + idsText(runs) + " keep") +
@@ -4023,13 +4056,13 @@ function wireOptions(){
     opt.ctx = parseInt($("o-ctx").value, 10) || 0;
     if(!$("o-build").disabled) opt.build = $("o-build").value;
     opt.region = REGIONS[$("o-region").value] ? $("o-region").value : "any";
-    opt.sort = $("o-sort").value; opt.dc = $("o-dc").checked;
+    opt.sort = $("o-sort").value; opt.dc = $("o-dc").checked; opt.modded = $("o-modded").checked;
     opt.rent = RENTS.includes($("o-rent").value) ? $("o-rent").value : "ondemand";
     opt.bid = Math.max(0, parseInt($("o-bid").value, 10) || 0);
     const tm = parseInt($("o-term").value, 10); opt.term = TERMS.includes(tm) ? tm : 1;
     store.set("vd.opt", opt); clearOffers(); render();
   };
-  ["o-count","o-keep","o-files","o-helper","o-ctx","o-build","o-region","o-sort","o-dc","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
+  ["o-count","o-keep","o-files","o-helper","o-ctx","o-build","o-region","o-sort","o-dc","o-modded","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
   // The sliders: the basic ones, then the "More filters" by group.
   R_BASIC.forEach(s => $("o-ranges").appendChild(rangeCtl(s)));
   // Each group folds on its own, so a phone shows four short lines until one is opened.

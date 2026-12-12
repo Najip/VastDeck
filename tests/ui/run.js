@@ -3258,6 +3258,31 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AP2. possibly modified GPUs: left out of offers and the recommendation unless included, marked when they are');
+  {
+    const cmp = Object.assign({}, offer, {id: 777, gpu_name: "CMP 170HX", vram_gb: 64, dph_total: 0.41});
+    const pro = Object.assign({}, offer, {vram_gb: 96});
+    const t = await open(browser, {offersStrict: [cmp, pro], gpuNames: ["CMP 170HX", "RTX PRO 6000 WS"],
+      gpuSpeeds: {"CMP 170HX": {offers: 12, mem_bw: 1490, dlperf: 90, dph: 0.41, vram_gb: 64}, "RTX PRO 6000 WS": {offers: 3, mem_bw: 1790, dlperf: 200, dph: 1.4, vram_gb: 96}}});
+    ok(await t.page.evaluate(() => !!moddedGpu('CMP 170HX', 64) && !moddedGpu('CMP 170HX', 8) && !!moddedGpu('RTX 2080 Ti', 22) && !moddedGpu('RTX 4090', 24) && !moddedGpu('Unknown X', 999)),
+       'possibly modified: more memory than the card is sold with');
+    await t.page.evaluate(() => { gpuSpeeds = window.__FAKE.gpuSpeeds; gpuSpeedsAt = Date.now(); renderGpuRec(); });
+    ok(await t.page.evaluate(() => !gpuRec() || gpuRec().name !== 'CMP 170HX'), 'not recommended while left out: ' + await t.page.evaluate(() => JSON.stringify(gpuRec() && gpuRec().name)));
+    await t.page.click('#btn-launch');
+    await t.page.waitForSelector('#offers .offer');
+    let names = await t.page.locator('#offers .offer b').allInnerTexts();
+    ok(names.length === 1 && /RTX PRO 6000/.test(names[0]) && /1 possibly modified card was left out/.test(await t.text('txt-offers')), 'the modified card is left out of the offers, and said: ' + await t.text('txt-offers'));
+    await t.idle().catch(() => {});
+    await t.page.evaluate(() => { const e = document.getElementById('o-modded'); e.checked = true; e.dispatchEvent(new Event('change')); });
+    ok(await t.page.evaluate(() => gpuRec() && gpuRec().name === 'CMP 170HX'), 'included: it can be recommended (cheap memory speed)');
+    await t.page.click('#btn-launch');
+    await t.page.waitForFunction(() => document.querySelectorAll('#offers .offer').length === 2);
+    const row = await t.page.locator('#offers .offer', {hasText: 'CMP 170HX'}).innerText();
+    ok(/Possibly modified/.test(row) && /64 GB reported, sold with 8 or 10 GB; a mining card on PCIe x4/.test(row), 'included: listed, marked, with the trade-off: ' + row.replace(/\n/g, ' | '));
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('AP. templates: Vast\'s list, chosen before the offer search, rented with it');
   {
     const card = (o) => Object.assign({hash: "", name: "", image: "", desc: "", href: "", ssh: true, jupyter: true, vm: false, portal: true, ollama: false, webui: false,
