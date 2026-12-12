@@ -390,9 +390,13 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
                 arg_str(a, "label")?,
                 a["price"].as_f64(),
                 a["template"].as_str().map(str::to_string),
+                a["runtype"].as_str().map(str::to_string),
             )))
         }
         "vast_update_onstart" => to_json(block_on(vast::vast_update_onstart(h(), arg_u64(a, "id")?, arg_str(a, "onstart")?))),
+        "vast_template_save" => to_json(block_on(vast::vast_template_save(h(), a["template"].clone()))),
+        "vast_template_delete" => to_json(block_on(vast::vast_template_delete(h(), arg_u64(a, "id")?))),
+        "ssh_probe" => to_json(block_on(vast::ssh_probe(arg_str(a, "host")?, u16::try_from(arg_u64(a, "port")?).map_err(|_| "Port out of range.".to_string())?))),
         "vast_templates" => to_json(block_on(vast::vast_templates(h(), arg_str(a, "which")?, a["hash"].as_str().map(str::to_string)))),
         "vast_deposit" => to_json(block_on(vast::vast_deposit(h(), arg_u64(a, "id")?))),
         "vast_restart" => to_json(block_on(vast::vast_restart(h(), arg_u64(a, "id")?, a["fresh"].as_bool().unwrap_or(false)))),

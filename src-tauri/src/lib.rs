@@ -27,6 +27,8 @@ mod devtools;
 mod terminal;
 #[cfg(feature = "desktop")]
 mod wslbridge;
+#[cfg(feature = "desktop")]
+mod localchat;
 mod terminal_core;
 #[cfg(feature = "cli")]
 mod termux;

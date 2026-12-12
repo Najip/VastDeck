@@ -1110,12 +1110,24 @@ pub const SSH_RUNTYPE: &str = "ssh_direc ssh_proxy";
 /// VastDeck's settings are added to its environment, and the onstart (the
 /// template's own, after VastDeck's lines) is given in full by the page.
 #[allow(clippy::too_many_arguments)]
-pub fn create_body(image: &str, disk: u32, label: &str, env: &Value, onstart: &str, price: Option<f64>, template: Option<&str>) -> Value {
+/// Vast's runtype for a launch mode of VastDeck's template editor: SSH (direct, relay
+/// as fallback), Jupyter (with SSH beside it, as Vast's CLI asks for it), or the
+/// image's own entrypoint ("args": SSH only when the image starts it on port 22).
+pub fn runtype_for(mode: Option<&str>) -> &'static str {
+    match mode {
+        Some("jupyter") => "jupyter_direc ssh_direc ssh_proxy",
+        Some("args") => "args",
+        _ => SSH_RUNTYPE,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_body(image: &str, disk: u32, label: &str, env: &Value, onstart: &str, price: Option<f64>, template: Option<&str>, mode: Option<&str>) -> Value {
     let mut body = json!({
         "client_id": "me",
         "image": image,
         "disk": disk,
-        "runtype": SSH_RUNTYPE,
+        "runtype": runtype_for(mode),
         "label": label,
         "env": env,
         "onstart": onstart,
@@ -1134,8 +1146,6 @@ pub fn create_body(image: &str, disk: u32, label: &str, env: &Value, onstart: &s
     body
 }
 
-/// The body of Vast's "update instance" request (PUT /instances/update_template/{id}/):
-/// Vast recreates the instance with it, and refuses it without the image.
 /// open-webui's own image, VastDeck's old default: Vast's SSH setup cannot install SSH
 /// on it any more. Repair SSH moves such an instance to VastDeck's build of it
 /// (docker/Dockerfile), which has SSH. Any other image is kept.
@@ -1145,8 +1155,83 @@ pub fn repair_image(cur: &str) -> &str {
     if cur.trim() == OLD_IMAGE { VASTDECK_IMAGE } else { cur }
 }
 
+/// The body of Vast's "update instance" request (PUT /instances/update_template/{id}/):
+/// Vast recreates the instance with it, and refuses it without the image.
 pub fn update_body(id: u64, image: &str, onstart: &str) -> Value {
     json!({ "id": id, "image": image, "onstart": onstart })
+}
+
+/// A template made in VastDeck's template editor, as Vast's template API takes it
+/// (POST /template/ to make it, PUT /api/v1/template with id and hash_id to change
+/// it, which makes a new version). `t`: {name, image, runtype ("ssh", "jupyter",
+/// "args"), ports [numbers], env [{k, v}], onstart, disk, desc, private, vastId,
+/// vastHash}. Env and ports go into Vast's one string of docker flags.
+pub fn template_body(t: &Value) -> Result<Value, String> {
+    let s = |k: &str| t[k].as_str().unwrap_or("").trim().to_string();
+    let name = s("name");
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err("Give the template a name (up to 80 characters).".into());
+    }
+    let full = s("image");
+    let image_ok = |i: &str| !i.is_empty() && i.len() <= 200 && i.chars().all(|c| c.is_ascii_alphanumeric() || "./_:@-".contains(c));
+    if !image_ok(&full) {
+        return Err("The image is not a Docker image name (like ghcr.io/owner/name:tag).".into());
+    }
+    // The tag is what follows the last ":" after the last "/" (a registry port is not a tag).
+    let (image, tag) = match full.rfind(':') {
+        Some(c) if !full[c..].contains('/') && !full.contains('@') => (full[..c].to_string(), full[c + 1..].to_string()),
+        _ => (full.clone(), String::new()),
+    };
+    let mode = match s("runtype").as_str() {
+        "" | "ssh" => "ssh",
+        "jupyter" => "jupyter",
+        "args" => "args",
+        _ => return Err("Unknown launch mode.".into()),
+    };
+    let mut flags: Vec<String> = Vec::new();
+    for p in t["ports"].as_array().into_iter().flatten() {
+        let n = num(p).filter(|n| (1..=65535).contains(n)).ok_or("A port is not a number from 1 to 65535.")?;
+        flags.push(format!("-p {n}:{n}"));
+    }
+    let key_ok = |k: &str| !k.is_empty() && k.len() <= 64 && k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    for e in t["env"].as_array().into_iter().flatten() {
+        let k = e["k"].as_str().unwrap_or("").trim();
+        let v = e["v"].as_str().unwrap_or("");
+        if !key_ok(k) {
+            return Err(format!("\"{k}\" is not a setting name (letters, digits and _, not starting with a digit)."));
+        }
+        if v.len() > 1000 || v.contains(['"', '\'', '\n', '\r', '\\']) {
+            return Err(format!("The value of {k} has quotes, a backslash or a line break, which Vast's settings cannot hold."));
+        }
+        flags.push(if v.contains(' ') { format!("-e \"{k}={v}\"") } else { format!("-e {k}={v}") });
+    }
+    if flags.len() > 60 {
+        return Err("Too many ports and settings.".into());
+    }
+    let onstart = t["onstart"].as_str().unwrap_or("");
+    if onstart.len() > 8000 {
+        return Err("The on-start script is too long (8000 characters at most).".into());
+    }
+    let disk = t["disk"].as_f64().filter(|d| (8.0..=4000.0).contains(d)).unwrap_or(40.0);
+    let mut b = json!({
+        "name": name,
+        "image": image,
+        "tag": if tag.is_empty() { "latest".to_string() } else { tag },
+        "env": flags.join(" "),
+        "onstart": onstart,
+        "runtype": mode,
+        "use_ssh": mode != "args",
+        "ssh_direct": mode != "args",
+        "jup_direct": mode == "jupyter",
+        "recommended_disk_space": disk,
+        "desc": s("desc").chars().take(300).collect::<String>(),
+        "private": t["private"].as_bool().unwrap_or(true),
+    });
+    if let (Some(id), Some(h)) = (num(&t["vastId"]), t["vastHash"].as_str().filter(|h| template_hash_ok(h))) {
+        b["id"] = json!(id);
+        b["hash_id"] = json!(h);
+    }
+    Ok(b)
 }
 
 /// True for a Vast template's hash: 32 hexadecimal characters.
@@ -1785,14 +1870,39 @@ mod tests {
     #[test]
     fn the_rent_request() {
         let env = json!({"OLLAMA_KEEP_ALIVE": "-1"});
-        let b = create_body("ghcr.io/open-webui/open-webui:ollama", 50, "vastdeck", &env, "touch x", None, None);
+        let b = create_body("ghcr.io/open-webui/open-webui:ollama", 50, "vastdeck", &env, "touch x", None, None, None);
         // SSH as Vast's CLI asks for it: direct, and the relay as a fallback.
         assert_eq!(b["runtype"], "ssh_direc ssh_proxy");
         assert_eq!(b["image"], "ghcr.io/open-webui/open-webui:ollama");
         assert!(b.get("price").is_none() && b.get("template_hash_id").is_none());
-        assert_eq!(create_body("x", 50, "vastdeck", &env, "", Some(0.25), None)["price"], 0.25);
-        let t = create_body("", 50, "vastdeck", &env, "entrypoint.sh", None, Some("1ead0b0e0d216936a5e8781d2f45288c"));
+        assert_eq!(create_body("x", 50, "vastdeck", &env, "", Some(0.25), None, None)["price"], 0.25);
+        let t = create_body("", 50, "vastdeck", &env, "entrypoint.sh", None, Some("1ead0b0e0d216936a5e8781d2f45288c"), None);
         assert!(t.get("runtype").is_none() && t.get("image").is_none() && t["template_hash_id"] == "1ead0b0e0d216936a5e8781d2f45288c");
+    }
+
+    #[test]
+    fn template_editor_bodies() {
+        assert_eq!(runtype_for(None), SSH_RUNTYPE);
+        assert_eq!(runtype_for(Some("jupyter")), "jupyter_direc ssh_direc ssh_proxy");
+        assert_eq!(create_body("x", 50, "l", &json!({}), "", None, None, Some("args"))["runtype"], "args");
+        let t = json!({"name": "My Ollama", "image": "ghcr.io/najip/vastdeck:ollama", "runtype": "ssh", "ports": [8080, 11434],
+                       "env": [{"k": "OLLAMA_KEEP_ALIVE", "v": "-1"}, {"k": "WEBUI_NAME", "v": "My deck"}], "onstart": "echo hi", "disk": 60});
+        let b = template_body(&t).unwrap();
+        assert_eq!(b["image"], "ghcr.io/najip/vastdeck");
+        assert_eq!(b["tag"], "ollama");
+        assert_eq!(b["env"], "-p 8080:8080 -p 11434:11434 -e OLLAMA_KEEP_ALIVE=-1 -e \"WEBUI_NAME=My deck\"");
+        assert_eq!(b["ssh_direct"], true);
+        assert_eq!(b["recommended_disk_space"], 60.0);
+        assert_eq!(b["private"], true);
+        assert!(b.get("id").is_none());
+        // A registry port is not a tag.
+        assert_eq!(template_body(&json!({"name": "a", "image": "reg.example:5000/x"})).unwrap()["tag"], "latest");
+        let e = template_body(&json!({"name": "a", "image": "x", "env": [{"k": "A", "v": "it's"}]})).unwrap_err();
+        assert!(e.contains("quotes"));
+        assert!(template_body(&json!({"name": "a", "image": "x; rm -rf /"})).is_err());
+        assert!(template_body(&json!({"name": "a", "image": "x", "ports": [70000]})).is_err());
+        let b = template_body(&json!({"name": "a", "image": "x", "vastId": 42, "vastHash": "1ead0b0e0d216936a5e8781d2f45288c"})).unwrap();
+        assert_eq!(b["id"], 42);
     }
 
     #[test]

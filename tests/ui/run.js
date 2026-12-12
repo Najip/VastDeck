@@ -1207,7 +1207,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(JSON.stringify(f.owLog) === JSON.stringify(['GET /api/config', 'POST /api/v1/auths/signin', 'GET /api/v1/auths/admin/config', 'POST /api/v1/auths/admin/config',
       'POST /api/v1/retrieval/config/update', 'GET /openai/config', 'POST /openai/config/update', 'GET /ollama/config', 'POST /ollama/config/update',
       'GET /api/v1/memories/', 'POST /api/v1/memories/add', 'POST /api/v1/memories/add', 'GET /api/v1/configs/connectors',
-      'GET /api/v1/configs/connectors', 'GET /api/v1/configs/connectors', 'GET /api/v1/configs/banners', 'POST /api/v1/configs/banners', 'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
+      'GET /api/v1/configs/connectors', 'GET /api/v1/configs/connectors', 'GET /api/v1/configs/banners', 'POST /api/v1/configs/banners', 'GET /api/v1/tasks/config', 'GET /api/models', 'GET /api/v1/models/model?id=vd-vastdeck-chat', 'POST /api/v1/models/create', 'GET /api/v1/chats/config', 'POST /api/v1/chats/config']), 'the calls, in order: ' + f.owLog.join(', '));
     ok((await out()).some(l => /^GitHub tools: VastDeck has no GitHub sign-in or token \(Keys for the chat\), so the chat has none\.$/.test(l)), 'no GitHub sign-in or token: said, and nothing set');
     ok(calls(f, 'webui_call').every(c => c[1].port === 3000) && calls(f, 'webui_call').filter(c => !['/api/config', '/api/v1/auths/signin'].includes(c[1].path)).every(c => c[1].token === 'tok-0'), 'all to port 3000 (the default), signed in');
     ok(o.admin.ENABLE_SIGNUP === false && o.admin.ENABLE_MEMORIES === true && o.admin.ENABLE_API_KEYS === true && o.admin.JWT_EXPIRES_IN === '4w', 'chat settings: sign-ups off, memories on, the rest kept');
@@ -1240,6 +1240,48 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(f.ow.banners.length === 2 && f.ow.banners[0].id === 'mine' && f.ow.banners[1].timestamp === f.bannerAt && !f.owLog.includes('POST /api/v1/configs/banners'),
        'the banner is not set twice (a closed one stays closed); one made by hand stays');
     ok(!f.owLog.includes('POST /openai/config/update') && !f.owLog.includes('POST /ollama/config/update'), 'the OpenAI and Ollama connections are left alone when already as wanted');
+    // The helper model: chosen under Options, it adds its download to the disk plan and
+    // its part to the preparation; on the instance, Apply makes it Open WebUI's task model.
+    const helperPick = v => t.page.evaluate(v => { const e = document.getElementById('o-helper'); e.value = v; e.dispatchEvent(new Event('change')); }, v);
+    await helperPick('llama3.2:3b');
+    ok(await waitText('txt-disk', /the helper model 2 GB/), 'the helper model is counted on the disk: ' + await t.text('txt-disk'));
+    const hs = await t.page.evaluate(() => prepScript(plan));
+    ok(hs.includes('HELPER="llama3.2:3b"') && hs.includes('PARAMETER num_ctx 8192') && hs.includes('ollama create vastdeck-helper') && hs.indexOf('Helper model') < hs.indexOf('Looking for the chat UI'),
+       'the preparation sets up the helper after the chat model, with a small context');
+    ok(!(await t.page.evaluate(() => { opt.helper = ""; const x = prepScript(plan); opt.helper = "llama3.2:3b"; return x; })).includes('vastdeck-helper'), 'no helper chosen: no helper part');
+    await t.page.evaluate(() => { conn.helper = 'gpu'; window.__FAKE.owLog = []; });
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied with the helper');
+    f = await t.fake();
+    ok(f.ow.tasks.TASK_MODEL === 'vastdeck-helper:latest' && f.ow.tasks.TASK_MODEL_EXTERNAL === 'vastdeck-helper:latest' && f.ow.tasks.ENABLE_TITLE_GENERATION === true &&
+       (await out()).some(l => /come from the helper model \(llama3\.2:3b, on the GPU\)/.test(l)), 'titles and tags by the helper model; the other task settings kept');
+    await helperPick('');
+    await t.page.evaluate(() => { conn.helper = ''; });
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./), 'applied without the helper');
+    f = await t.fake();
+    ok(f.ow.tasks.TASK_MODEL === '', 'no helper: the chat model does titles again');
+    // Open WebUI on this PC: set up by VastDeck, the one in WSL2 brought over, started,
+    // and presets pointed at it; then every chat backed up to a file.
+    await t.page.evaluate(() => { window.__FAKE.lw = {installed: false, running: false, version: null, port: 3000, data: '/home/me/open-webui', hasData: false, wsl: {port: 8080, data: '/app/backend/data'}};
+      const d = document.getElementById('ps-owui-how'); d.open = true; d.dispatchEvent(new Event('toggle')); });
+    ok(await waitText('lw-status', /Not installed on this PC\. An Open WebUI also runs in WSL2 \(port 8080\): from there it cannot reach the model/), 'the one in WSL2 is found: ' + await t.text('lw-status'));
+    ok(await t.page.isVisible('#btn-lw-import') && await t.page.isVisible('#btn-lw-setup') && !(await t.page.isVisible('#btn-lw-start')), 'Set it up and Bring over are offered');
+    await t.page.click('#btn-lw-setup');
+    ok(await waitText('lw-out', /Next: Bring over my chats from WSL2, then Start it\./), 'installed; bringing over the chats comes next');
+    await t.page.fill('#ps-ow-port', '8080');
+    await t.page.click('#btn-lw-import');
+    ok(await waitText('lw-out', /Open WebUI runs at http:\/\/localhost:3000\. Presets now go there/), 'brought over and started: ' + (await t.page.innerText('#lw-out')).replace(/\n/g, ' | '));
+    f = await t.fake();
+    ok(JSON.stringify(f.lwCalls.filter(x => x !== 'status')) === JSON.stringify(['install', 'import_wsl', 'start']) && await t.page.inputValue('#ps-ow-port') === '3000' &&
+       await t.page.isVisible('#btn-lw-open') && !(await t.page.isVisible('#btn-lw-import')), 'install, copy, start, in that order; presets go to port 3000 now');
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-backup');
+    ok(await waitText('ps-ow-out', /2 chats saved to \/home\/me\/Downloads\/OpenWebUI-chats-20261212-061500\.json\./), 'every chat backed up to Downloads');
+    f = await t.fake();
+    ok(f.backedUp.port === 3000 && /^tok-/.test(f.backedUp.token) && await t.page.inputValue('#ps-ow-pass') === '', 'with a sign-in of its own; the password field emptied');
     // A wrong password stops before anything changes.
     await t.page.evaluate(() => { window.__FAKE.owLog = []; });
     await t.page.fill('#ps-ow-pass', 'wrong');
@@ -1888,7 +1930,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok((await out()).some(l => /^Context compaction on: chats compact at .+ of .+, keeping 40% as it was, summed up by the chat model itself\.$/.test(l)), 'and says so');
     // The models Open WebUI listed are offered to sum up.
     const opts = await t.page.evaluate(() => [...document.querySelectorAll('#ps-chat-f-compactModel option')].map(o => o.value));
-    ok(JSON.stringify(opts) === JSON.stringify(['', base, 'qwen3:1.7b']), 'the models Open WebUI listed are offered: ' + opts.join(','));
+    ok(JSON.stringify(opts) === JSON.stringify(['', 'vastdeck-helper:latest', base, 'qwen3:1.7b']), 'the models Open WebUI listed are offered: ' + opts.join(','));
     await t.page.selectOption('#ps-chat-f-compactModel', 'qwen3:1.7b');
     ok(/qwen3:1\.7b then gets the whole chat up to that point in one message: its context must hold about/.test(await t.text('ps-chat-now')), 'another model: what it needs is said');
     await t.page.selectOption('#ps-chat-f-compactAt', '60');
@@ -1950,6 +1992,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // The Open WebUI how-to, for Windows.
     await t.page.click('[data-tab="presets"]');
     await t.page.click('#ps-owui-how summary');
+    await t.page.click('#ps-owui-how details summary');
     const pres = await t.page.locator('#ps-owui-steps pre').allInnerTexts();
     ok(pres.length === 3 && pres[0] === 'winget install --id=astral-sh.uv -e' && pres[1] === 'uv tool install --python 3.11 open-webui\nuv tool update-shell' &&
        pres[2].startsWith('$dir = "$HOME\\open-webui"') && pres[2].endsWith('open-webui serve --host 127.0.0.1 --port 3000'), 'the Windows commands: ' + JSON.stringify(pres));
@@ -1965,6 +2008,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     const t = await open(browser, {os: 'macos'});
     await t.page.click('[data-tab="presets"]');
     await t.page.click('#ps-owui-how summary');
+    await t.page.click('#ps-owui-how details summary');
     const pres = await t.page.locator('#ps-owui-steps pre').allInnerTexts();
     ok(pres[0] === 'curl -LsSf https://astral.sh/uv/install.sh | sh' && pres[2] === 'mkdir -p ~/open-webui && cd ~/open-webui\nDATA_DIR=~/open-webui open-webui serve --host 127.0.0.1 --port 3000', 'macOS: ' + JSON.stringify(pres));
     await t.ctx.close();

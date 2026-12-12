@@ -146,7 +146,7 @@ if(!MODEL_SORTS.some(x => x[0] === pick.sort)) pick.sort = "downloads";
 // `more` holds the "More filters", by the names the offer search takes (0, "" or
 // absent: any).
 const OPT0 = {count:1, disk:0, ctx:0, build:"auto", maxDph:0, minDown:200, minRel:98, region:"any", dc:false, sort:"price", more:{},
-              rent:"ondemand", bid:10, term:1, keep:1, files:0};
+              rent:"ondemand", bid:10, term:1, keep:1, files:0, helper:""};
 const opt = Object.assign({}, OPT0, store.get("vd.opt", {}));
 opt.more = Object.assign({}, opt.more && typeof opt.more === "object" ? opt.more : {});
 const moreCount = () => Object.keys(opt.more).filter(k => opt.more[k]).length;
@@ -389,6 +389,25 @@ const roundUp10 = n => Math.ceil(n / 10) * 10;
 // yourself (Options: Your files), and 5 GB spare for logs and a download in progress.
 // At least 40 GB.
 const DISK_IMAGE = 10, DISK_SPARE = 5;
+// The helper model: a small second model on the instance that writes chat titles,
+// tags and follow-up suggestions (Open WebUI's "task model", set by Apply presets),
+// and can sum up long chats (Chat model preset, Summed up by), so the big model is
+// not busy with them. It runs as VASTDECK_HELPER on the GPU when the GPU has room
+// beside the chat model, else on the CPU (slower, but it never pushes the chat model
+// out of the GPU). ctx: the most context it can take.
+const HELPERS = [{key: "", name: "None (the chat model does it)"},
+                 {key: "llama3.2:3b", name: "Llama 3.2 3B (recommended)", gb: 2.0, ctx: 131072},
+                 {key: "gemma3:1b", name: "Gemma 3 1B (smallest)", gb: 0.8, ctx: 32768},
+                 {key: "qwen2.5:3b", name: "Qwen2.5 3B", gb: 1.9, ctx: 32768}];
+const HELPER_ID = "vastdeck-helper:latest";
+const helperNow = () => HELPERS.find(h => h.key && h.key === opt.helper) || null;
+// The helper's context: enough for titles, or for a whole chat when it sums them up.
+function helperCtx(){
+  const h = helperNow(); if(!h) return 0;
+  let c = 8192;
+  try{ const ch = psUsed("chat"); if(ch && ch.compact !== false && ch.compactModel === HELPER_ID) c = Math.max(c, psCompactAt(ch) + 4096); }catch(e){}
+  return Math.min(h.ctx, c);
+}
 function diskPlan(need){
   const keep = Math.max(1, Math.min(3, parseInt(opt.keep, 10) || 1)), files = Math.max(0, parseInt(opt.files, 10) || 0);
   // A Vast template says how much disk it wants for itself (its image and apps).
@@ -396,6 +415,7 @@ function diskPlan(need){
   const parts = [own ? ["the template", own] : ["the image", DISK_IMAGE], ["the model", need]];
   if(keep > 1) parts.push([(keep - 1) + " more model" + (keep > 2 ? "s" : "") + " of its size", Math.round(need * (keep - 1) * 10) / 10]);
   if(files) parts.push(["your files", files]);
+  if(helperNow()) parts.push(["the helper model", helperNow().gb]);
   parts.push(["spare", DISK_SPARE]);
   const sum = parts.reduce((a, x) => a + x[1], 0);
   return {total: Math.max(40, roundUp10(sum)), parts, sum};
@@ -493,7 +513,7 @@ function render(){
 
   // Options show what Auto currently means.
   $("o-count").value = String(plan.n);
-  $("o-keep").value = String(opt.keep || 1); $("o-files").value = String(opt.files || 0);
+  $("o-keep").value = String(opt.keep || 1); $("o-files").value = String(opt.files || 0); $("o-helper").value = helperNow() ? opt.helper : "";
   // What the disk holds, part by part; a disk set by hand that is smaller is warned about.
   const dp = diskPlan(plan.need), dParts = dp.parts.map(x => x[0] + " " + (x[0] === "the image" ? "about " : "") + x[1] + " GB").join(", ");
   note("txt-disk", opt.disk > 0
@@ -1425,7 +1445,7 @@ function renderConn(){
   // always be closed (and its chat opened) whatever the instance's state.
   const up = instUp(), why = conn.id && !up ? "The instance is not running. Start it first." : "";
   ["btn-i-prep","btn-i-health","btn-i-update","btn-cmd","btn-mdl-check"].forEach(b => { $(b).disabled = !up; $(b).title = why; });
-  ["btn-i-tunnel","btn-i-chat"].forEach(b => { $(b).disabled = !up && !tunnelUp; $(b).title = !up && !tunnelUp ? why : ""; });
+  ["btn-i-tunnel","btn-i-chat"].forEach(b => { $(b).disabled = !up && !tunnelUp; $(b).title = !up && !tunnelUp ? why : b === "btn-i-chat" ? "Open WebUI on the rented machine: its chats go when the instance is destroyed" : ""; });
   // What was read belongs to the instance it was read on. The list is drawn again
   // when the instance starts or stops (its Delete buttons need it running).
   if(rmt && rmt.host !== conn.host + ":" + conn.port){ rmt = null; renderModels(); }
@@ -3117,6 +3137,7 @@ function prepScript(p){
     '  exit 6;; esac',
     'PS=$(ollama ps 2>/dev/null | sed -n 2p); [ -n "$PS" ] && echo "$PS"',
     'case "$PS" in *"100% GPU"*) echo "VASTDECK_GPU=full";; *CPU*) echo "VASTDECK_GPU=partial";; esac',
+  ].concat(helperScript()).concat([
     // The chat UI starts by itself with the container; it can need a few minutes the first time.
     'echo "== Looking for the chat UI =="',
     'C=""; for i in $(seq 1 90); do',
@@ -3129,7 +3150,31 @@ function prepScript(p){
     // The idle guard on the instance itself: set up, or taken away, as chosen in card 5.
     guardRemoteScript(),
     'echo "VASTDECK_READY"'
-  ].join("\n");
+  ]).join("\n");
+}
+// The helper model's part of the preparation (see HELPERS): download it, then make
+// VASTDECK_HELPER from it with its context, on the GPU when the GPU still has room
+// for it beside the chat model (measured now that the chat model is loaded), else on
+// the CPU. Reports VASTDECK_HELPER=gpu, cpu or failed. With no helper chosen, one
+// made before stays on the disk, unused.
+function helperScript(){
+  const h = helperNow();
+  if(!h) return [];
+  const ctx = helperCtx(), mb = Math.round((h.gb + 1) * 1024 + ctx * 0.11);
+  return [
+    'echo "== Helper model ' + h.key + ' (titles, tags, summaries) =="',
+    'HELPER="' + h.key + '"',
+    'if ! have "$HELPER"; then ollama pull "$HELPER" > /tmp/helper-pull.log 2>&1 || { echo "The helper model did not download; the chat model does its work."; tail -n 3 /tmp/helper-pull.log; }; fi',
+    'if have "$HELPER"; then',
+    '  FREE=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | awk "{s+=\\$1} END{print s+0}")',
+    '  NG=""; [ "${FREE:-0}" -lt ' + mb + ' ] && NG="PARAMETER num_gpu 0"',
+    '  printf "FROM %s\\nPARAMETER num_ctx ' + ctx + '\\n%s\\n" "$HELPER" "$NG" > /tmp/vastdeck-helper.Modelfile',
+    '  if ollama create vastdeck-helper -f /tmp/vastdeck-helper.Modelfile > /tmp/helper-create.log 2>&1; then',
+    '    if [ -n "$NG" ]; then echo "The helper runs on the CPU (the GPU has ${FREE} MB free beside the chat model): slower, but the chat model stays in the GPU."; echo "VASTDECK_HELPER=cpu"',
+    '    else echo "The helper runs on the GPU beside the chat model."; echo "VASTDECK_HELPER=gpu"; fi',
+    '  else echo "The helper model could not be set up: $(tail -n 1 /tmp/helper-create.log)"; echo "VASTDECK_HELPER=failed"; fi',
+    'else echo "VASTDECK_HELPER=failed"; fi'
+  ];
 }
 const PREP_FAIL = {
   3: "Ollama is not running on the instance. An instance rented by hand needs an image that includes Ollama.",
@@ -3254,7 +3299,10 @@ async function launchChain(p, o){
     return;
   }
   if(!(await waitChat())) act("The chat UI is slow to answer. Reload the page if it shows an error.", "dim");
-  if($("opt-autochat").checked){ await openChat(); act("Done. The chat is open in your browser (" + chatUrl() + ")." + end, "good"); }
+  // The chat on this PC comes first when there is one: the chats stay on this PC.
+  const local = $("opt-autochat").checked ? await lwEnsure().catch(() => "") : "";
+  if(local){ await inv("open_url", {url: local}); act("Done. The chat on this PC is open in your browser (" + local + "); your chats stay here." + end, "good"); }
+  else if($("opt-autochat").checked){ await openChat(); act("Done. The chat is open in your browser (" + chatUrl() + ")." + end, "good"); }
   else act("Done. The chat is ready at " + chatUrl() + " — press Open chat." + end, "good");
 }
 // Continues with the instance that is being followed: starts it when stopped,
@@ -3716,6 +3764,7 @@ function wireOptions(){
   if(startNotes.length){ store.set("vd.models", custom.models); if(!allModels().some(m => m.key === pick.model)){ pick.model = CAT.models[0].key; savePick(); } note("txt-model", startNotes.join(" "), "warn"); }
   fillSel("o-keep", [["1", "This model"], ["2", "2 models"], ["3", "3 models"]]);
   fillSel("o-files", [["0", "None"], ["10", "10 GB"], ["50", "50 GB"], ["100", "100 GB"], ["250", "250 GB"]]);
+  fillSel("o-helper", HELPERS.map(h => [h.key, h.name]));
   fillSel("o-ctx", [["0", "Auto"], ["-1", "Max"]].concat([8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 10240].map(k => [String(k * 1024), kOf(k * 1024)])));
   fillSel("o-build", [["auto", "Auto"], ["q4", "Q4 (smaller, faster)"], ["q8", "Q8 (better answers)"]]);
   fillSel("o-region", Object.keys(REGIONS).map(k => [k, REGIONS[k].name]));
@@ -3728,6 +3777,7 @@ function wireOptions(){
   const read = () => {
     opt.count = parseInt($("o-count").value, 10) || 1;
     opt.keep = parseInt($("o-keep").value, 10) || 1; opt.files = parseInt($("o-files").value, 10) || 0;
+    opt.helper = HELPERS.some(h => h.key === $("o-helper").value) ? $("o-helper").value : "";
     opt.ctx = parseInt($("o-ctx").value, 10) || 0;
     if(!$("o-build").disabled) opt.build = $("o-build").value;
     opt.region = REGIONS[$("o-region").value] ? $("o-region").value : "any";
@@ -3737,7 +3787,7 @@ function wireOptions(){
     const tm = parseInt($("o-term").value, 10); opt.term = TERMS.includes(tm) ? tm : 1;
     store.set("vd.opt", opt); clearOffers(); render();
   };
-  ["o-count","o-keep","o-files","o-ctx","o-build","o-region","o-sort","o-dc","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
+  ["o-count","o-keep","o-files","o-helper","o-ctx","o-build","o-region","o-sort","o-dc","o-rent","o-bid","o-term"].forEach(id => $(id).addEventListener("change", read));
   // The sliders: the basic ones, then the "More filters" by group.
   R_BASIC.forEach(s => $("o-ranges").appendChild(rangeCtl(s)));
   // Each group folds on its own, so a phone shows four short lines until one is opened.
@@ -3853,6 +3903,15 @@ function wire(){
     else { await openTunnel(); }
   });
   $("btn-i-chat").onclick = () => guarded("Open chat", async () => { if(!(await inv("tunnel_status"))) await openTunnel(); await openChat(); });
+  // The chat on this PC (presets.js, lwEnsure): started when needed; the tunnel is
+  // opened first, so the model is there when it opens.
+  $("btn-i-local").onclick = () => guarded("Open chat on this PC", async () => {
+    if(instUp() && !(await inv("tunnel_status"))) await openTunnel();
+    act("Opening the chat on this PC…", "step");
+    const url = await lwEnsure();
+    if(!url) throw "There is no Open WebUI on this PC yet. Presets tab, Open WebUI on this PC: Set it up on this PC.";
+    await inv("open_url", {url}); act("The chat on this PC is open in your browser (" + url + "). Your chats stay on this PC.", "good");
+  });
   confirmClick($("btn-i-stop"), () => stoppedLike() ? "Click again: billing resumes" : reservedOf(conn.id) ? "Click again: frees its GPU" : "Click again to stop", () => {
     if(stoppedLike()) guarded("Start", () => resumeInstance(Object.assign({}, plan)));
     else preempt("Stop", stopInstance);
@@ -3940,6 +3999,7 @@ async function init(){
       else if(k === "ARCH") modelArch = v;
       else if(k === "CTX") noteModelCtx(v);
       else if(k === "GUARD") guardRemoteSeen(v);
+      else if(k === "HELPER"){ conn.helper = /^(gpu|cpu|failed)$/.test(v) ? v : ""; saveConn(); }
       else readModelMark(k, v);
       return;
     }

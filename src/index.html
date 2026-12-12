@@ -65,6 +65,7 @@
           <div><label for="o-sort">Show first</label><select id="o-sort"></select></div>
           <div><label for="o-keep" title="Room on the disk for more models of this size, so switching between them needs no new download">Models kept</label><select id="o-keep"></select></div>
           <div><label for="o-files" title="Room on the disk for files you put on the instance yourself">Your files</label><select id="o-files"></select></div>
+          <div><label for="o-helper" title="A small second model that writes chat titles, tags and follow-up suggestions, and can sum up long chats, so the big model is not busy with them. Set in the chat by Apply presets.">Helper model</label><select id="o-helper"></select></div>
           <div><label for="o-rent">Rental</label><select id="o-rent"></select></div>
           <div id="o-bid-w" hidden><label for="o-bid">Bid</label><select id="o-bid"></select></div>
           <div id="o-term-w" hidden><label for="o-term">Reserve for</label><select id="o-term"></select></div>
@@ -338,7 +339,8 @@
             <button class="btn sm" id="btn-i-refresh">Refresh</button>
             <button class="btn sm" id="btn-i-prep">Prepare (pull model)</button>
             <button class="btn sm" id="btn-i-tunnel">Open tunnel</button>
-            <button class="btn sm" id="btn-i-chat">Open chat</button>
+            <button class="btn sm" id="btn-i-local" title="Open WebUI on this PC: your chats stay here">Open chat on this PC</button>
+            <button class="btn sm" id="btn-i-chat" title="Open WebUI on the rented machine: its chats go when the instance is destroyed">Open chat on the instance</button>
             <button class="btn sm" id="btn-i-health">Check health</button>
             <button class="btn sm" id="btn-i-update">Update Ollama</button>
           </div>
@@ -422,12 +424,25 @@
             <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
           </div>
           <p class="hint" id="txt-ow-found" hidden></p>
-          <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button></div>
+          <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button>
+            <button class="btn sm" id="btn-ps-backup" title="Saves every chat of this Open WebUI into your Downloads folder, as Open WebUI's own export (Settings > Chats > Import takes it back). Uses the email and password above.">Back up my chats</button></div>
           <div class="out ps-out" id="ps-ow-out"></div>
           <p class="hint" id="ps-ow-note">The password is used once to sign in and is never saved. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
-          <details class="more" id="ps-owui-how"><summary>No Open WebUI on this PC yet?</summary>
-            <p class="hint">It installs with uv, without Docker or WSL, and keeps your chats on this PC. Run each block in a terminal; the last one keeps running while you chat.</p>
-            <div id="ps-owui-steps"></div>
+          <details class="more" id="ps-owui-how"><summary>Open WebUI on this PC</summary>
+            <p class="hint">VastDeck can install Open WebUI on this PC and run it for you: your chats, account and settings stay here, and the rented machine only runs the model. It uses uv (no Docker, no WSL) and keeps its data in your home folder's open-webui folder.</p>
+            <p class="hint" id="lw-status">Not checked yet.</p>
+            <div class="btns">
+              <button class="btn sm" id="btn-lw-setup">Set it up on this PC</button>
+              <button class="btn sm" id="btn-lw-import" hidden>Bring over my chats from WSL2</button>
+              <button class="btn sm" id="btn-lw-start" hidden>Start it</button>
+              <button class="btn sm" id="btn-lw-open" hidden>Open it</button>
+              <button class="btn sm" id="btn-lw-stop" hidden>Stop it</button>
+            </div>
+            <div class="out ps-out" id="lw-out"></div>
+            <details class="more"><summary>Or install it by hand</summary>
+              <p class="hint">Run each block in a terminal; the last one keeps running while you chat.</p>
+              <div id="ps-owui-steps"></div>
+            </details>
           </details>
         </section>
         <section class="card" id="ps-keys">

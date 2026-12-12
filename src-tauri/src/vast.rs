@@ -3,7 +3,7 @@
 //! logged; only the method and path are. Endpoints and field names follow the
 //! official Vast CLI (github.com/vast-ai/vast-python), which is the reference.
 
-use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok, create_body, update_body, repair_image};
+use crate::util::{deposit_summary, gpu_speeds, gpu_types, instance_summary, logs_url_ok, offer_query, offer_summary, rank_offers, rental_price, strip_ansi, template_card, template_hash_ok, create_body, update_body, repair_image, template_body};
 use crate::{api_key, blocking, build_label, log};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -302,6 +302,63 @@ pub async fn vast_templates(app: AppHandle, which: String, hash: Option<String>)
     .await
 }
 
+/// Saves a template from VastDeck's template editor into the Vast account: a new one,
+/// or (with its vastId and vastHash) a new version of the one saved before. Answers
+/// {id, hash} of the version Vast now has.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_template_save(app: AppHandle, template: Value) -> Result<Value, String> {
+    blocking(move || {
+        let body = template_body(&template)?;
+        let edit = body.get("hash_id").is_some();
+        let v = if edit { call(&app, "PUT", "/api/v1/template", &[], Some(body), false)? } else { call(&app, "POST", "/template/", &[], Some(body), false)? };
+        if v["success"] == json!(false) {
+            return Err(format!("Vast.ai did not save the template: {}", v["msg"].as_str().unwrap_or("no reason given")));
+        }
+        let t = if v["template"].is_object() { &v["template"] } else { &v };
+        let hash = t["hash_id"].as_str().filter(|h| template_hash_ok(h)).ok_or("Vast.ai saved the template but did not say its hash.")?;
+        let id = t["id"].as_u64().ok_or("Vast.ai saved the template but did not say its number.")?;
+        log(&app, false, format!("template {id} saved to the Vast account ({})", if edit { "new version" } else { "new" }));
+        Ok(json!({ "id": id, "hash": hash }))
+    })
+    .await
+}
+
+/// Deletes a template from the Vast account. "Not found" counts as done.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn vast_template_delete(app: AppHandle, id: u64) -> Result<(), String> {
+    blocking(move || {
+        match call(&app, "DELETE", "/template/", &[], Some(json!({ "template_id": id })), false) {
+            Ok(_) => {}
+            Err(e) if is_status(&e, 404) => {}
+            Err(e) => return Err(e),
+        }
+        log(&app, false, format!("template {id} deleted from the Vast account"));
+        Ok(())
+    })
+    .await
+}
+
+/// Whether an SSH server answers at host:port: connects and reads its greeting
+/// ("SSH-2.0-…"), without logging in. For the template editor's test machine.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn ssh_probe(host: String, port: u16) -> Result<String, String> {
+    blocking(move || {
+        use std::io::Read;
+        use std::net::ToSocketAddrs;
+        if host.is_empty() || host.len() > 253 || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c)) || port == 0 {
+            return Err("Not an address.".into());
+        }
+        let addr = (host.as_str(), port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("The address did not resolve.")?;
+        let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(8)).map_err(|e| format!("no answer ({e})"))?;
+        s.set_read_timeout(Some(Duration::from_secs(8))).ok();
+        let mut buf = [0u8; 256];
+        let n = s.read(&mut buf).map_err(|e| format!("connected, but nothing was said ({e})"))?;
+        let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").trim().chars().take(100).collect::<String>();
+        if line.starts_with("SSH-") { Ok(line) } else { Err(format!("connected, but it is not an SSH server ({line})")) }
+    })
+    .await
+}
+
 /// Every GPU model name Vast knows, for the "Other GPU" list. Public: no key needed.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn vast_gpu_names(app: AppHandle) -> Result<Value, String> {
@@ -431,6 +488,7 @@ pub async fn vast_create(
     label: String,
     price: Option<f64>,
     template: Option<String>,
+    runtype: Option<String>,
 ) -> Result<u64, String> {
     blocking(move || {
         let template = template.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
@@ -446,7 +504,7 @@ pub async fn vast_create(
         if !env.is_object() {
             return Err("The settings for the instance are not in the expected form.".into());
         }
-        let body = create_body(&image, disk, &label, &env, &onstart, price, template.as_deref());
+        let body = create_body(&image, disk, &label, &env, &onstart, price, template.as_deref(), runtype.as_deref());
         let how = price.map(|p| format!(", bid ${p:.3}/hr")).unwrap_or_default();
         log(&app, false, format!("renting offer {offer_id} ({disk} GB disk, image {image}{how})"));
         let v = call(&app, "PUT", &format!("/asks/{offer_id}/"), &[], Some(body), false)?;

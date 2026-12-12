@@ -98,7 +98,7 @@ pub(crate) fn login_shell(shell: &str, mac: bool) -> String {
 
 /// A shell script run in WSL2's default distribution on Windows, in the person's login
 /// shell elsewhere, so their PATH is there. (The scripts keep to what bash and zsh share.)
-fn shell(script: &str) -> Command {
+pub(crate) fn shell(script: &str) -> Command {
     let mut c = if cfg!(windows) {
         let mut c = Command::new("wsl.exe");
         c.args(["-e", "bash", "-lc", script]);
@@ -122,7 +122,7 @@ pub(crate) fn encoded(script: &str) -> String {
 /// A script run by Windows PowerShell (Windows only). With an encoded command and its
 /// output on a pipe, PowerShell would write its messages as CLIXML records; Text keeps
 /// them as the lines a person would see.
-fn powershell(script: &str) -> Command {
+pub(crate) fn powershell(script: &str) -> Command {
     let mut c = Command::new("powershell.exe");
     c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", &encoded(script)]);
     quiet(&mut c);
@@ -147,7 +147,7 @@ pub(crate) fn decode(b: &[u8]) -> String {
 
 /// Runs a command (with `input` on its stdin) and waits up to `limit`. Answers the exit
 /// code and what it printed, both streams together.
-fn run_cmd(mut c: Command, input: Option<&str>, limit: Duration) -> Result<(i32, String), String> {
+pub(crate) fn run_cmd(mut c: Command, input: Option<&str>, limit: Duration) -> Result<(i32, String), String> {
     let what = c.get_program().to_string_lossy().into_owned();
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| match what.as_str() {
@@ -349,7 +349,7 @@ fn kind(place: Place) -> Kind {
 /// A script run as root in WSL2's default distribution: apt needs root, and WSL2 gives
 /// it without a password (the person's own sudo would ask for one, which nothing here
 /// can type).
-fn shell_root(script: &str) -> Command {
+pub(crate) fn shell_root(script: &str) -> Command {
     let mut c = Command::new("wsl.exe");
     c.args(["-u", "root", "-e", "bash", "-lc", script]);
     quiet(&mut c);

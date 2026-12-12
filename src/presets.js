@@ -317,8 +317,8 @@ const psCompactAt = c => Math.round(psCtxOf(c) * (c.compactAt || 75) / 100);
 // (kept per device in vd.webui.models), or the one chosen before, even if not listed.
 function psCompactModels(p){
   const seen = store.get("vd.webui.models", []), list = Array.isArray(seen) ? seen.filter(m => typeof m === "string").slice(0, 300) : [];
-  const out = [["", "The chat model itself (recommended)"]].concat(list.map(m => [m, m]));
-  if(p && p.compactModel && !list.includes(p.compactModel)) out.push([p.compactModel, p.compactModel + " (not listed by Open WebUI at the last Apply)"]);
+  const out = [["", "The chat model itself (recommended)"], [HELPER_ID, "The helper model (Options in step 1: Helper model)"]].concat(list.filter(m => m !== HELPER_ID).map(m => [m, m]));
+  if(p && p.compactModel && p.compactModel !== HELPER_ID && !list.includes(p.compactModel)) out.push([p.compactModel, p.compactModel + " (not listed by Open WebUI at the last Apply)"]);
   return out;
 }
 // The chat model preset for the Deck's model now: its prompt, context and compaction.
@@ -326,7 +326,10 @@ function psChatNow(c){
   const u = psPromptFor(c), num = psCtxOf(c);
   return "For the Deck's model now (" + plan.m.name + ", " + (u.unc ? "uncensored" : "regular") + "): the prompt “" + u.p.name + "”, with " + kOf(num) + " context" +
     (c.compact !== false ? ", compacting at " + kOf(psCompactAt(c)) + "." : ".") +
-    (c.compact !== false && c.compactModel ? " " + c.compactModel + " then gets the whole chat up to that point in one message: its context must hold about " + kOf(psCompactAt(c)) + ", or Open WebUI's summary comes out cut short." : "");
+    (c.compact !== false && c.compactModel === HELPER_ID ? (helperNow() ? " The helper model (" + helperNow().name.replace(/ \(.*/, "") + ") sums up, with up to " + kOf(helperCtx()) + " of context" +
+      (helperCtx() < psCompactAt(c) ? ": less than a chat holds at that point, so its summary is cut short. Choose Llama 3.2 3B as the helper, or compact earlier." : ".")
+      : " No helper model is chosen (Options in step 1), so the chat model sums up.") :
+     c.compact !== false && c.compactModel ? " " + c.compactModel + " then gets the whole chat up to that point in one message: its context must hold about " + kOf(psCompactAt(c)) + ", or Open WebUI's summary comes out cut short." : "");
 }
 
 // ---------------------------------------------------------------- the Presets tab
@@ -687,6 +690,10 @@ async function psApply(){
     const cfg = await call("GET", "/api/config");
     if(cfg.status !== 200 || !cfg.body || cfg.body.name !== "Open WebUI") throw "No Open WebUI answers on port " + port + " of this PC. Start it, or enter the port it uses.";
     say("Found Open WebUI" + (cfg.body.version ? " " + cfg.body.version : "") + ".", "good");
+    // One in WSL2 cannot reach the model on Windows' 127.0.0.1 (see localchat.rs).
+    const lw = await lwLoad();
+    if(lw && lw.wsl && lw.wsl.port === port)
+      say("This Open WebUI runs in WSL2: from there it cannot reach the model or VastDeck's tools on Windows. Under Open WebUI on this PC (below), bring it over to this PC, then apply to that one.", "err");
     const si = await call("POST", "/api/v1/auths/signin", {email, password: pass});
     passEl.value = "";
     if(si.status !== 200 || !si.body || !si.body.token)
@@ -830,6 +837,18 @@ async function psApply(){
         if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")";
         say("Banner added: VastDeck, powered by Open WebUI. It can be closed in the chat.", "good");
       });
+      // Titles, tags and follow-up suggestions: by the helper model when one is on the
+      // instance (Options in step 1), else by the chat model (Open WebUI's "Current model").
+      await step("Titles and tags", async () => {
+        const h = helperNow(), ready = h && /^(gpu|cpu)$/.test(conn.helper || ""), want = ready ? HELPER_ID : "";
+        const got = await call("GET", "/api/v1/tasks/config", undefined, tok);
+        if(got.status !== 200 || !got.body || typeof got.body !== "object") throw "Open WebUI did not give its task settings (" + why(got) + ")";
+        if((got.body.TASK_MODEL || "") === want && (got.body.TASK_MODEL_EXTERNAL || "") === want){ say("Titles and tags: by " + (want ? "the helper model" : "the chat model") + " (already set).", "dim"); return; }
+        const r = await call("POST", "/api/v1/tasks/config/update", Object.assign({}, got.body, {TASK_MODEL: want, TASK_MODEL_EXTERNAL: want}), tok);
+        if(r.status !== 200) throw "Open WebUI refused it (" + why(r) + ")";
+        say(want ? "Titles, tags and follow-up suggestions now come from the helper model (" + h.key + (conn.helper === "cpu" ? ", on the CPU" : ", on the GPU") + ")."
+                 : "Titles, tags and follow-up suggestions come from the chat model itself" + (h ? " until the helper model is on the instance (press Prepare)" : "") + ".", want ? "good" : "dim");
+      });
     }
     // The tool packs installed, for a prompt that names them ({tools}).
     if(inApp && !toolsBusy){ try{ toolsSt = await inv("terminal_tools", {action: "list", ids: []}); }catch(e){} }
@@ -882,10 +901,14 @@ async function psApply(){
     // settings hold other things, keys among them, that never come to the page.
     if(!admin) say("Context compaction skipped: it is set with an admin account.", "dim");
     else await step("Context compaction", async () => {
-      const on = c.compact !== false, thr = psCompactAt(c), keep = c.keep || 40, by = c.compactModel || "";
+      const on = c.compact !== false, thr = psCompactAt(c), keep = c.keep || 40;
+      // The helper sums up only once it is on the instance; till then the chat model does.
+      const helperOff = c.compactModel === HELPER_ID && !(helperNow() && /^(gpu|cpu)$/.test(conn.helper || ""));
+      const by = helperOff ? "" : c.compactModel || "";
       await inv("webui_compaction", {port, token: tok, on, model: by, threshold: thr, keep});
       if(!on){ say("Context compaction off.", "dim"); return; }
-      say("Context compaction on: chats compact at " + kOf(thr) + " of " + kOf(psCtxOf(c)) + ", keeping " + keep + "% as it was, summed up by " + (by || "the chat model itself") + ".", "good");
+      say("Context compaction on: chats compact at " + kOf(thr) + " of " + kOf(psCtxOf(c)) + ", keeping " + keep + "% as it was, summed up by " + (by === HELPER_ID ? "the helper model" : by || "the chat model itself") + ".", "good");
+      if(helperOff) say("The helper model is not on the instance yet (choose it under Options in step 1, then Prepare), so the chat model sums up for now.", "dim");
       if(by && !owIds.includes(by)) say("Open WebUI does not list " + by + " right now, so each chat's own model sums up until it does.", "dim");
     });
     say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
@@ -1340,6 +1363,100 @@ function psOwuiHow(){
   box.appendChild(el("p", "hint", "4. Open http://localhost:3000 and make your account there: the first one becomes the admin. Then use port 3000 above and press Apply presets."));
 }
 
+// ---------------------------------------------------------------- Open WebUI on this PC
+// VastDeck's own Open WebUI (localchat.rs): installed with uv, run on port 3000 of
+// this PC, its data in ~/open-webui. One found in WSL2 cannot reach the model or
+// VastDeck's tools on Windows, so its data can be brought over.
+let lwSt = null, lwBusy = false;
+function lwRender(){
+  const s = lwSt, box = $("lw-status"); if(!box) return;
+  const wsl = s && s.wsl;
+  box.className = "hint" + (wsl && !(s && s.installed) ? " warn" : "");
+  box.textContent = !s ? "Not checked yet." :
+    (s.running ? "Running on this PC: http://localhost:" + s.port + (s.version ? " (Open WebUI " + s.version + ")" : "") + ". Its data: " + s.data + "." :
+     s.installed ? "Installed on this PC, not running. Its data: " + s.data + "." : "Not installed on this PC.") +
+    (wsl ? " An Open WebUI also runs in WSL2 (port " + wsl.port + "): from there it cannot reach the model or VastDeck's tools on Windows." +
+           (s.hasData ? "" : " Bring over its chats, account and settings to the one on this PC (the copy in WSL2 stays as it is).") : "");
+  $("btn-lw-setup").textContent = s && s.installed ? "Update it" : "Set it up on this PC";
+  $("btn-lw-import").hidden = !(wsl && !(s && s.hasData));
+  $("btn-lw-start").hidden = !(s && s.installed && !s.running);
+  $("btn-lw-open").hidden = $("btn-lw-stop").hidden = !(s && s.running);
+  ["btn-lw-setup", "btn-lw-import", "btn-lw-start", "btn-lw-open", "btn-lw-stop"].forEach(id => { $(id).disabled = lwBusy; });
+}
+async function lwLoad(){
+  if(!inApp || lwBusy) return lwSt;
+  try{ lwSt = await inv("local_webui", {action: "status"}); }catch(e){}
+  lwRender();
+  return lwSt;
+}
+// Runs one action; `say` lines go to the box under the buttons.
+async function lwRun(action, words){
+  if(!inApp){ appendLine($("lw-out"), "This works inside the VastDeck app.", "err"); return null; }
+  if(lwBusy) return null;
+  lwBusy = true; lwRender();
+  const out = $("lw-out"); out.innerHTML = "";
+  appendLine(out, words, "step");
+  try{
+    lwSt = await inv("local_webui", {action});
+    return lwSt;
+  }catch(e){ appendLine(out, msg(e), "err"); return null; }
+  finally{ lwBusy = false; lwRender(); }
+}
+// The port presets go to becomes VastDeck's Open WebUI.
+function lwUsePort(){
+  $("ps-ow-port").value = String(lwSt.port);
+  store.set("vd.webui", Object.assign({}, store.get("vd.webui", {}), {port: lwSt.port}));
+  owFoundAt = 0; owFind(true);
+}
+async function lwSetup(){
+  const s = await lwRun("install", (lwSt && lwSt.installed ? "Updating" : "Installing") + " Open WebUI on this PC with uv (a few minutes the first time)…");
+  if(!s) return;
+  appendLine($("lw-out"), "Open WebUI is installed on this PC.", "good");
+  if(s.wsl && !s.hasData){ appendLine($("lw-out"), "Next: Bring over my chats from WSL2, then Start it.", "dim"); return; }
+  await lwStart();
+}
+async function lwImport(){
+  const s = await lwRun("import_wsl", "Copying the chats, account and settings of the Open WebUI in WSL2 to this PC…");
+  if(!s) return;
+  appendLine($("lw-out"), "Copied to " + s.data + ". Sign in there with the same email and password as in WSL2.", "good");
+  await lwStart();
+}
+async function lwStart(){
+  const s = await lwRun("start", "Starting Open WebUI on this PC (its first start takes a minute or two)…");
+  if(!s) return null;
+  appendLine($("lw-out"), "Open WebUI runs at http://localhost:" + s.port + ". Presets now go there: sign in below and press Apply presets." +
+    (s.hasData ? "" : " The first account you make there becomes its admin."), "good");
+  lwUsePort();
+  return s;
+}
+// The chat on this PC, started when it is not running (Open chat on this PC). False
+// when there is none: VastDeck's is not installed and nothing answers on the port
+// presets go to.
+async function lwEnsure(){
+  const s = await lwLoad();
+  if(s && s.running) return "http://localhost:" + s.port;
+  if(s && s.installed){ const r = await lwStart(); if(r) return "http://localhost:" + r.port; }
+  const w = store.get("vd.webui", {}), p = parseInt(w.port, 10) || 0;
+  if(p && !(tunnelUp && conn.liveChat === p) && await owProbe(p)) return "http://localhost:" + p;
+  return "";
+}
+// Every chat of the Open WebUI presets go to, as a file in Downloads (localchat.rs).
+async function psBackupChats(){
+  const out = $("ps-ow-out"), passEl = $("ps-ow-pass"), say = (t, c) => appendLine(out, t, c);
+  out.innerHTML = "";
+  try{
+    if(!inApp) throw "Backing up chats works inside the VastDeck app.";
+    const port = parseInt($("ps-ow-port").value, 10) || 0, email = $("ps-ow-email").value.trim(), pass = passEl.value;
+    if(!email || !pass) throw "Enter the email and password of your Open WebUI account above, then press Back up my chats.";
+    say("Signing in to Open WebUI on port " + port + "…", "step");
+    const si = await inv("webui_call", {port, method: "POST", path: "/api/v1/auths/signin", token: null, body: {email, password: pass}});
+    passEl.value = "";
+    if(si.status !== 200 || !si.body || !si.body.token) throw [400, 401, 403].includes(si.status) ? "Open WebUI did not accept that email or password." : "Signing in failed (" + si.status + ").";
+    const r = await inv("webui_chats_backup", {port, token: si.body.token});
+    say(r.count + " chat" + (r.count === 1 ? "" : "s") + " saved to " + r.path + ". Open WebUI takes the file back under Settings > Chats > Import.", "good");
+  }catch(e){ say(msg(e), "err"); passEl.value = ""; }
+}
+
 // ---------------------------------------------------------------- start
 function psInit(){
   psState();
@@ -1349,6 +1466,13 @@ function psInit(){
   $("ps-ow-email").addEventListener("input", () => tookSecret($("ps-ow-email"), "ps-ow-note"));
   $("ps-ow-port").addEventListener("change", () => owFind(true));
   $("btn-ps-apply").onclick = psApply;
+  $("btn-ps-backup").onclick = psBackupChats;
+  $("btn-lw-setup").onclick = lwSetup;
+  $("btn-lw-import").onclick = lwImport;
+  $("btn-lw-start").onclick = lwStart;
+  $("btn-lw-open").onclick = () => { if(lwSt) inv("open_url", {url: "http://localhost:" + lwSt.port}).catch(() => {}); };
+  confirmClick($("btn-lw-stop"), "Click again: the chat stops", async () => { await lwRun("stop", "Stopping Open WebUI on this PC…"); });
+  $("ps-owui-how").addEventListener("toggle", () => { if($("ps-owui-how").open) lwLoad(); });
   $("ps-ow-pass").addEventListener("keydown", e => { if(e.key === "Enter") psApply(); });
   $("btn-ps-export").onclick = psExport;
   $("btn-ps-import").onclick = () => $("ps-file").click();

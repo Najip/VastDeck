@@ -140,6 +140,8 @@
       if(a.method === "GET") return r(200, o.chatcfg);
       if(Object.keys(o.chatcfg).some(k => !(k in b))) return r(422, {detail: "Field required"});
       o.chatcfg = b; return r(200, o.chatcfg); }
+    if(p === "/api/v1/tasks/config"){ o.tasks = o.tasks || {TASK_MODEL: "", TASK_MODEL_EXTERNAL: "", ENABLE_TITLE_GENERATION: true}; return r(200, o.tasks); }
+    if(p === "/api/v1/tasks/config/update"){ o.tasks = Object.assign({}, a.body); st.tasksSet = (st.tasksSet || 0) + 1; return r(200, o.tasks); }
     if(p === "/api/v1/configs/banners"){
       if(a.method === "GET") return r(200, o.banners || []);
       if(!admin) return refuse;
@@ -227,6 +229,17 @@
       if(keys && keys.restored) cl().keysVersion = d.secrets.keysVersion; clSave();
       return {settings: d.settings, version: f.version, modified: f.modified, info: bkInfo(d), keys}; },
     webui_call: a => owCall(a),
+    // VastDeck's Open WebUI on this PC (localchat.rs): st.lw, as status answers it.
+    local_webui: a => {
+      const L = st.lw = st.lw || {installed: false, running: false, version: null, port: 3000, data: "/home/me/open-webui", hasData: false, wsl: null};
+      st.lwCalls = (st.lwCalls || []).concat([a.action]);
+      if(a.action === "install") L.installed = true;
+      else if(a.action === "import_wsl"){ if(!L.wsl) throw "No Open WebUI is running in WSL2 right now. Start it there, then try again."; L.hasData = true; }
+      else if(a.action === "start"){ if(!L.installed) throw "Open WebUI is not installed on this PC yet. Press Set it up first."; L.running = true; L.version = "0.14.0"; }
+      else if(a.action === "stop"){ L.running = false; L.version = null; }
+      return JSON.parse(JSON.stringify(L));
+    },
+    webui_chats_backup: a => { st.backedUp = a; return {path: "/home/me/Downloads/OpenWebUI-chats-20261212-061500.json", count: 2}; },
     // How the window is drawn (drawing.rs): st.draw is what the program answers (its
     // way, choices, renderer...); st.drawNext maps a mode to the next start's way.
     drawing_report: a => { if(!st.draw) throw "no such command: drawing_report"; st.drawAsked = a.renderer; return JSON.parse(JSON.stringify(st.draw)); },
