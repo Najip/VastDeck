@@ -239,7 +239,7 @@
         </section>
 
         <section class="card" id="web-card">
-          <h2>6 · The chat on the web</h2>
+          <h2>7 · The chat on the web</h2>
           <p class="hint top">Open the chat from anywhere through Cloudflare while the tunnel is open: on an address of your own domain, or on a quick link that needs no account. Only the chat goes on the web, behind its own login; the model API stays on this PC.</p>
           <div class="seg" id="seg-web"></div>
           <div id="web-own">
@@ -383,6 +383,38 @@
           </div>
         </section>
 
+        <!-- The chat on this PC, its steps in the order they are used: get it running,
+             open it, send the presets there, back it up (presets.js). -->
+        <section class="card" id="ps-apply">
+          <h2>6 · Chat on this PC</h2>
+          <p class="hint top">Open WebUI on this PC: your chats, account and settings stay here, and the rented machine only runs the model. The presets (Presets tab) go here, never to the rented machine.</p>
+          <p class="hint" id="lw-status">Not checked yet.</p>
+          <div class="btns">
+            <button class="btn sm primary" id="btn-lw-chat">Open chat on this PC</button>
+            <button class="btn sm" id="btn-lw-setup">Set it up on this PC</button>
+            <button class="btn sm" id="btn-lw-import" hidden>Bring over my chats from WSL2</button>
+            <button class="btn sm" id="btn-lw-start" hidden>Start it</button>
+            <button class="btn sm" id="btn-lw-stop" hidden>Stop it</button>
+          </div>
+          <div class="out ps-out" id="lw-out"></div>
+          <h3>Send the presets there</h3>
+          <div class="psgrid three">
+            <div class="psf"><label class="lbl" for="ps-ow-port">Open WebUI port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="3000" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
+            <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
+          </div>
+          <label class="chk" title="Kept in VastDeck's settings file on this PC, readable by your Windows account only, like your keys. Anyone using this account could read it."><input type="checkbox" id="ps-ow-save" /> Save password (not recommended)</label>
+          <p class="hint" id="txt-ow-found" hidden></p>
+          <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button>
+            <button class="btn sm" id="btn-ps-backup" title="Saves every chat of this Open WebUI into your Downloads folder, as Open WebUI's own export (Settings > Chats > Import takes it back). Uses the email and password above.">Back up my chats</button></div>
+          <div class="out ps-out" id="ps-ow-out"></div>
+          <p class="hint" id="ps-ow-note">Apply presets sends the chat model, chat settings, GitHub tools, the terminal and memories in use. The password is used once to sign in and is not saved, unless you tick Save password. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
+          <details class="more" id="ps-owui-how"><summary>Install Open WebUI by hand instead</summary>
+            <p class="hint">Set it up on this PC does this for you (with uv: no Docker, no WSL). By hand: run each block in a terminal; the last one keeps running while you chat.</p>
+            <div id="ps-owui-steps"></div>
+          </details>
+        </section>
+
         <section class="card">
           <div class="cardhead"><h2>Activity</h2><span class="job" id="txt-job"></span><button class="btn sm" id="btn-cancel" hidden>Cancel</button></div>
           <div class="out" id="activity"></div>
@@ -405,7 +437,7 @@
   <!-- Manual: the same choice as a step-by-step guide with commands to run yourself -->
   <!-- Presets: everything that can be changed, as presets (presets.js) -->
   <section id="tab-presets" hidden>
-    <p class="hint top">Everything you might want to change, as presets you can edit, copy and reset. The rented machine only gets the model and its settings; the chat presets go to the chat on this PC, so your work stays here. Presets never hold keys or tokens.</p>
+    <p class="hint top">Everything you might want to change, as presets you can edit, copy and reset. The rented machine only gets the model and its settings; the chat presets go to the chat on this PC (Deck, card 6: Apply presets), so your work stays here. Presets never hold keys or tokens.</p>
     <div class="cols">
       <div class="col">
         <section class="card ps" id="ps-chat"></section>
@@ -415,37 +447,6 @@
         <section class="card ps" id="ps-memories"></section>
       </div>
       <div class="col">
-        <section class="card" id="ps-apply">
-          <h2>Apply to the chat on this PC</h2>
-          <p class="hint top">Sends the chat model, chat settings, GitHub tools, the terminal and memories in use to Open WebUI on this PC. Never to the rented machine.</p>
-          <div class="psgrid three">
-            <div class="psf"><label class="lbl" for="ps-ow-port">Open WebUI port</label><input type="number" id="ps-ow-port" min="1" max="65535" value="3000" /></div>
-            <div class="psf"><label class="lbl" for="ps-ow-email">Email</label><input type="text" id="ps-ow-email" autocomplete="off" spellcheck="false" /></div>
-            <div class="psf"><label class="lbl" for="ps-ow-pass">Password</label><input type="password" id="ps-ow-pass" autocomplete="off" /></div>
-          </div>
-          <label class="chk" title="Kept in VastDeck's settings file on this PC, readable by your Windows account only, like your keys. Anyone using this account could read it."><input type="checkbox" id="ps-ow-save" /> Save password (not recommended)</label>
-          <p class="hint" id="txt-ow-found" hidden></p>
-          <div class="btns"><button class="btn sm" id="btn-ps-apply">Apply presets</button>
-            <button class="btn sm" id="btn-ps-backup" title="Saves every chat of this Open WebUI into your Downloads folder, as Open WebUI's own export (Settings > Chats > Import takes it back). Uses the email and password above.">Back up my chats</button></div>
-          <div class="out ps-out" id="ps-ow-out"></div>
-          <p class="hint" id="ps-ow-note">The password is used once to sign in and is not saved, unless you tick Save password. Chat settings, GitHub tools and the terminal need an admin account. The terminal's own port needs no entry: VastDeck gives it to Open WebUI.</p>
-          <details class="more" id="ps-owui-how"><summary>Open WebUI on this PC</summary>
-            <p class="hint">VastDeck can install Open WebUI on this PC and run it for you: your chats, account and settings stay here, and the rented machine only runs the model. It uses uv (no Docker, no WSL) and keeps its data in your home folder's open-webui folder.</p>
-            <p class="hint" id="lw-status">Not checked yet.</p>
-            <div class="btns">
-              <button class="btn sm" id="btn-lw-setup">Set it up on this PC</button>
-              <button class="btn sm" id="btn-lw-import" hidden>Bring over my chats from WSL2</button>
-              <button class="btn sm" id="btn-lw-start" hidden>Start it</button>
-              <button class="btn sm" id="btn-lw-open" hidden>Open it</button>
-              <button class="btn sm" id="btn-lw-stop" hidden>Stop it</button>
-            </div>
-            <div class="out ps-out" id="lw-out"></div>
-            <details class="more"><summary>Or install it by hand</summary>
-              <p class="hint">Run each block in a terminal; the last one keeps running while you chat.</p>
-              <div id="ps-owui-steps"></div>
-            </details>
-          </details>
-        </section>
         <section class="card" id="ps-keys">
           <h2>Keys for the chat</h2>
           <p class="hint top">Kept by VastDeck on this PC, never in presets and never on the rented machine. A GitHub sign-in or token goes only to GitHub: the chat reaches GitHub through VastDeck. A search key goes to Open WebUI on this PC, which does the searching. Keys go to the cloud only with Sync keys too, locked; a GitHub sign-in stays on this PC.</p>

@@ -41,10 +41,10 @@ const FIXES = [
    fix:"Set Tool calling to Native in the Chat model preset, turn the tool on under the chat box, and name exactly what it should work on."},
   {err:"Answers start slowly", when:"the chat",
    fix:"Turn Think off in the Chat model preset, and keep the context at 64K or lower."},
-  {err:"An A, AAAA, or CNAME record with that host already exists", when:"setting up your own address (card 6)",
-   fix:"That name is already used in your domain's DNS at Cloudflare. Pick another name in card 6, or delete that record in Cloudflare first."},
+  {err:"An A, AAAA, or CNAME record with that host already exists", when:"setting up your own address (card 7)",
+   fix:"That name is already used in your domain's DNS at Cloudflare. Pick another name in card 7, or delete that record in Cloudflare first."},
   {err:"Error 1033 on the web address", when:"the browser, chat on the web",
-   fix:"cloudflared is not running for that address. Put the chat on the web again in card 6, and keep VastDeck open while it should be reachable."},
+   fix:"cloudflared is not running for that address. Put the chat on the web again in card 7, and keep VastDeck open while it should be reachable."},
   {err:"Bad gateway (502) on the web address", when:"the browser, chat on the web",
    fix:"cloudflared runs, but nothing answers on the chat's port on this device. Open the tunnel (or start the chat on this PC) first."}
 ];

@@ -28,6 +28,16 @@ async function open(browser, scen, storage, ctxOpts){
   }
   await page.goto(URL);
   await page.waitForTimeout(150);
+  // An action on an element by its id first shows the tab it is on, as a person would
+  // (the chat on this PC is on the Deck, its presets on the Presets tab).
+  const showTab = sel => typeof sel === 'string' && sel.startsWith('#') ? page.evaluate(q => {
+    const e = document.querySelector(q), tab = e && e.closest('section[id^="tab-"]');
+    if(tab && tab.hidden){ const b = document.querySelector('.tabs button[data-tab="' + tab.id.slice(4) + '"]'); if(b) b.click(); }
+  }, sel).catch(() => {}) : Promise.resolve();
+  for(const m of ['fill', 'click', 'check', 'uncheck', 'selectOption', 'press']){
+    const orig = page[m].bind(page);
+    page[m] = async (sel, ...rest) => { await showTab(sel); return orig(sel, ...rest); };
+  }
   return { page, errors, ctx,
     fake: () => page.evaluate(() => { const f = Object.assign({}, window.__FAKE); delete f.emit; return JSON.parse(JSON.stringify(f)); }),
     activity: () => page.evaluate(() => [...document.querySelectorAll('#activity > div')].map(d => d.textContent)),
@@ -36,7 +46,9 @@ async function open(browser, scen, storage, ctxOpts){
     text: id => page.evaluate(i => document.getElementById(i).textContent, id),
   };
 }
-const dbl = (page, sel) => page.evaluate(q => { const b = document.querySelector(q); b.click(); const armed = b.textContent; b.click(); return armed; }, sel);
+const dbl = (page, sel) => page.evaluate(q => { const b = document.querySelector(q), tab = b.closest('section[id^="tab-"]');
+  if(tab && tab.hidden) document.querySelector('.tabs button[data-tab="' + tab.id.slice(4) + '"]').click();
+  b.click(); const armed = b.textContent; b.click(); return armed; }, sel);
 const calls = (f, name) => f.calls.filter(c => c[0] === name);
 const has = (lines, re) => lines.some(l => re.test(l));
 const addrs = [{host: "203.0.113.9", port: 40123, kind: "direct"}, {host: "ssh4.vast.ai", port: 12345, kind: "relay"}];
@@ -1266,7 +1278,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // Open WebUI on this PC: set up by VastDeck, the one in WSL2 brought over, started,
     // and presets pointed at it; then every chat backed up to a file.
     await t.page.evaluate(() => { window.__FAKE.lw = {installed: false, running: false, version: null, port: 3000, data: '/home/me/open-webui', hasData: false, wsl: {port: 8080, data: '/app/backend/data'}};
-      const d = document.getElementById('ps-owui-how'); d.open = true; d.dispatchEvent(new Event('toggle')); });
+      lwLoad(); });
     ok(await waitText('lw-status', /Not installed on this PC\. An Open WebUI also runs in WSL2 \(port 8080\): from there it cannot reach the model/), 'the one in WSL2 is found: ' + await t.text('lw-status'));
     ok(await t.page.isVisible('#btn-lw-import') && await t.page.isVisible('#btn-lw-setup') && !(await t.page.isVisible('#btn-lw-start')), 'Set it up and Bring over are offered');
     await t.page.click('#btn-lw-setup');
@@ -1276,7 +1288,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await waitText('lw-out', /Open WebUI runs at http:\/\/localhost:3000\. Presets now go there/), 'brought over and started: ' + (await t.page.innerText('#lw-out')).replace(/\n/g, ' | '));
     f = await t.fake();
     ok(JSON.stringify(f.lwCalls.filter(x => x !== 'status')) === JSON.stringify(['install', 'import_wsl', 'start']) && await t.page.inputValue('#ps-ow-port') === '3000' &&
-       await t.page.isVisible('#btn-lw-open') && !(await t.page.isVisible('#btn-lw-import')), 'install, copy, start, in that order; presets go to port 3000 now');
+       await t.page.isVisible('#btn-lw-stop') && !(await t.page.isVisible('#btn-lw-import')), 'install, copy, start, in that order; presets go to port 3000 now');
     await t.page.fill('#ps-ow-pass', 'pw-123456');
     await t.page.click('#btn-ps-backup');
     ok(await waitText('ps-ow-out', /2 chats saved to \/home\/me\/Downloads\/OpenWebUI-chats-20261212-061500\.json\./), 'every chat backed up to Downloads');
@@ -2015,8 +2027,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(/No fix listed for that/.test(await t.text('fixes')), 'nothing found: says what to do instead');
     // The Open WebUI how-to, for Windows.
     await t.page.click('[data-tab="presets"]');
+    await t.page.click('.tabs button[data-tab="deck"]');
     await t.page.click('#ps-owui-how summary');
-    await t.page.click('#ps-owui-how details summary');
     const pres = await t.page.locator('#ps-owui-steps pre').allInnerTexts();
     ok(pres.length === 3 && pres[0] === 'winget install --id=astral-sh.uv -e' && pres[1] === 'uv tool install --python 3.11 open-webui\nuv tool update-shell' &&
        pres[2].startsWith('$dir = "$HOME\\open-webui"') && pres[2].endsWith('open-webui serve --host 127.0.0.1 --port 3000'), 'the Windows commands: ' + JSON.stringify(pres));
@@ -2031,8 +2043,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     // On a Mac the commands are a Terminal's; a phone gets no how-to.
     const t = await open(browser, {os: 'macos'});
     await t.page.click('[data-tab="presets"]');
+    await t.page.click('.tabs button[data-tab="deck"]');
     await t.page.click('#ps-owui-how summary');
-    await t.page.click('#ps-owui-how details summary');
     const pres = await t.page.locator('#ps-owui-steps pre').allInnerTexts();
     ok(pres[0] === 'curl -LsSf https://astral.sh/uv/install.sh | sh' && pres[2] === 'mkdir -p ~/open-webui && cd ~/open-webui\nDATA_DIR=~/open-webui open-webui serve --host 127.0.0.1 --port 3000', 'macOS: ' + JSON.stringify(pres));
     await t.ctx.close();

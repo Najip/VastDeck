@@ -1340,6 +1340,7 @@ async function termRun(kind){
 function psOwuiHow(){
   const box = $("ps-owui-steps"); if(!box) return;
   $("ps-owui-how").hidden = dev() === "phone";
+  $("ps-apply").querySelectorAll("#btn-lw-setup, #btn-lw-import, #btn-lw-start, #btn-lw-stop").forEach(b => { if(dev() === "phone") b.hidden = true; });
   if(box.dataset.os === os) return;
   box.dataset.os = os; box.innerHTML = "";
   const win = os === "windows";
@@ -1407,8 +1408,8 @@ function lwRender(){
   $("btn-lw-setup").textContent = s && s.installed ? "Update it" : "Set it up on this PC";
   $("btn-lw-import").hidden = !(wsl && !(s && s.hasData));
   $("btn-lw-start").hidden = !(s && s.installed && !s.running);
-  $("btn-lw-open").hidden = $("btn-lw-stop").hidden = !(s && s.running);
-  ["btn-lw-setup", "btn-lw-import", "btn-lw-start", "btn-lw-open", "btn-lw-stop"].forEach(id => { $(id).disabled = lwBusy; });
+  $("btn-lw-stop").hidden = !(s && s.running);   // Open chat on this PC opens it
+  ["btn-lw-setup", "btn-lw-import", "btn-lw-start", "btn-lw-stop"].forEach(id => { $(id).disabled = lwBusy; });
 }
 async function lwLoad(){
   if(!inApp || lwBusy) return lwSt;
@@ -1506,9 +1507,9 @@ function psInit(){
   $("btn-lw-setup").onclick = lwFresh(lwSetup);
   $("btn-lw-import").onclick = lwFresh(lwImport);
   $("btn-lw-start").onclick = lwFresh(lwStart);
-  $("btn-lw-open").onclick = () => { if(lwSt) inv("open_url", {url: "http://localhost:" + lwSt.port}).catch(() => {}); };
   confirmClick($("btn-lw-stop"), "Click again: the chat stops", async () => { await lwRun("stop", "Stopping Open WebUI on this PC…"); });
-  $("ps-owui-how").addEventListener("toggle", () => { if($("ps-owui-how").open) lwLoad(); });
+  $("btn-lw-chat").onclick = () => $("btn-i-local").click();
+  lwLoad();
   $("ps-ow-pass").addEventListener("keydown", e => { if(e.key === "Enter") psApply(); });
   $("btn-ps-export").onclick = psExport;
   $("btn-ps-import").onclick = () => $("ps-file").click();

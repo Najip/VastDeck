@@ -3243,7 +3243,7 @@ function updateScript(){
     'echo "== After =="; ollama --version 2>&1 | head -1'
   ].join("\n");
 }
-let keeperBusy = false, keeperFails = 0;
+let keeperBusy = false, keeperFails = 0, keeperNext = 0;
 // instanceId: the Android tunnel keeper uses it to stop reconnecting to an
 // instance that was stopped or destroyed (the desktop ignores it).
 const tunnelArgs = (chatPort, apiPort) => ({host: conn.host, port: conn.port, ollamaPort: conn.ollamaPort, chatPort: conn.chatPort,
@@ -3270,7 +3270,7 @@ async function openTunnel(){
   if(conn.sshOk !== conn.host + ":" + conn.port) await waitSsh();
   act("Opening the tunnel…", "step");
   const info = await inv("tunnel_start", tunnelArgs(conn.localChat, 11434));
-  conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; conn.wantTunnel = true; keeperFails = 0; saveConn();
+  conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; conn.wantTunnel = true; keeperFails = 0; keeperNext = 0; saveConn();
   let extra = "";
   if(info.local_chat !== conn.localChat) extra += " Port " + conn.localChat + " is in use on this " + dev() + ", so the chat uses " + info.local_chat + ".";
   if(info.local_api !== 11434) extra += " Port 11434 is in use on this " + dev() + " (another Ollama?), so the model API uses " + info.local_api + ".";
@@ -3358,7 +3358,7 @@ async function pollTunnel(){
   show(up); tunnelUp = up;
   webSync();
   if(up){ keeperFails = 0; return; }
-  if(!conn.wantTunnel || !conn.host || busy || keeperBusy) return;
+  if(!conn.wantTunnel || !conn.host || busy || keeperBusy || Date.now() < keeperNext) return;
   keeperBusy = true;
   try{
     if(conn.id && hasKey){
@@ -3369,14 +3369,18 @@ async function pollTunnel(){
       if(conn.status !== "running"){ conn.wantTunnel = false; saveConn(); act("The tunnel closed because the instance is no longer running (" + statusText() + ").", "dim"); return; }
     }
     if(busy) return;
-    act("The tunnel dropped. Reconnecting…", "step");
+    if(!keeperFails) act("The tunnel dropped. Reconnecting…", "step");
     const info = await inv("tunnel_start", tunnelArgs(chatPortNow(), conn.liveApi || 11434));
     const was = conn.shared;
-    conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; keeperFails = 0; saveConn();
+    conn.liveChat = info.local_chat; conn.liveApi = info.local_api; conn.shared = !!info.shared; conn.lanIp = info.lan_ip || ""; keeperFails = 0; keeperNext = 0; saveConn();
     act("Tunnel is back: chat at http://localhost:" + info.local_chat + ".", "good");
     if(lanOn() && !(was && info.shared)) lanReport(info);
   }catch(e){
-    if(++keeperFails >= 5){ conn.wantTunnel = false; saveConn(); act("Could not reopen the tunnel after 5 tries (" + msg(e) + "). Press Open tunnel to try again.", "err"); }
+    // It keeps trying while the instance runs (the chat on this PC needs the model),
+    // less often after a few failures: every 20 s, 40 s, then each minute.
+    keeperFails++;
+    keeperNext = Date.now() + Math.min(60000, 10000 * Math.pow(2, Math.max(0, keeperFails - 4)));
+    if(keeperFails === 5) act("The tunnel did not come back after 5 tries (" + msg(e) + "). VastDeck keeps trying each minute while the instance runs; Close tunnel stops it.", "err");
   }finally{
     keeperBusy = false;
     let now = false; try{ now = await inv("tunnel_status"); }catch(e){}
