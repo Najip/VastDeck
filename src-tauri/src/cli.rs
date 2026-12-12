@@ -232,6 +232,7 @@ fn dispatch(app: &AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "open_url" => open_url(app, &arg_str(a, "url")?).map(|_| Value::Null),
         "local_http_ready" => to_json(block_on(local_http_ready(arg_u16(a, "port")?))),
         "webui_signin" => to_json(block_on(webui_signin(h(), arg_u16(a, "port")?, arg_str(a, "email")?, a["password"].as_str().unwrap_or("").to_string(), a["remember"].as_bool()))),
+        "hf_key" => to_json(block_on(crate::models::hf_key(h(), arg_str(a, "action")?, a["token"].as_str().map(str::to_string)))),
         "webui_login_saved" => to_json(block_on(webui_login_saved(h()))),
         "webui_call" => to_json(block_on(webui_call(
             h(),

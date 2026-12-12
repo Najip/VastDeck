@@ -3236,6 +3236,28 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     await t.ctx.close();
   }
 
+  console.log('AO2. gated models: a Hugging Face token, the files listed, the model downloaded by VastDeck on the instance');
+  {
+    const t = await open(browser, {modelFiles: {"meta/Gated-8B-GGUF": {repo: "meta/Gated-8B-GGUF", ctx: 131072, params: 8, gated: true, files: [
+      {file: "Gated-8B-Q4_K_M.gguf", quant: "Q4_K_M", tag: "Q4_K_M", size_gb: 4.9, ollama: "hf.co/meta/Gated-8B-GGUF:Q4_K_M"}]}}});
+    await t.page.fill('#in-hf-token', 'hf_abcdefghijklmnopqrstuvwxyz12');
+    await t.page.click('#btn-hf-save');
+    await t.page.waitForFunction(() => /ending in yz12, of me/.test(document.getElementById('txt-hf').textContent));
+    ok(await t.page.inputValue('#in-hf-token') === '' && !(await t.page.evaluate(() => Object.values(localStorage).join('|'))).includes('hf_abcdef'), 'the token is saved by the program, never on the page');
+    await t.page.click('.tabs button[data-tab="deck"]');
+    await t.page.evaluate(() => showModelFiles('meta/Gated-8B-GGUF'));
+    await t.page.waitForFunction(() => /Gated: VastDeck downloads it/.test(document.getElementById('model-results').textContent));
+    await t.page.locator('#model-results .offer', {hasText: 'Q4_K_M'}).locator('button').click();
+    await t.page.waitForFunction(() => custom.models.some(m => m.gated));
+    const m = await t.page.evaluate(() => custom.models.find(m => m.gated));
+    ok(m.hfRepo === 'meta/Gated-8B-GGUF' && m.hfFile === 'Gated-8B-Q4_K_M.gguf' && m.ollama === 'hf.co/meta/Gated-8B-GGUF:Q4_K_M' && !calls(await t.fake(), 'model_check').length, 'added without Ollama\'s check, kept as gated');
+    const sc = await t.page.evaluate(() => { pick.model = custom.models.find(m => m.gated).key; render(); return prepScript(plan); });
+    ok(sc.includes("T='@@VASTDECK_HF_TOKEN@@'") && sc.includes('https://huggingface.co/meta/Gated-8B-GGUF/resolve/main/Gated-8B-Q4_K_M.gguf') && /ollama create "\$MODEL"/.test(sc) &&
+       !/ollama pull "\$MODEL"/.test(sc) && !sc.includes('hf_abcdef'), 'the preparation downloads it itself, the token left for the program to put in');
+    ok(t.errors.length === 0, 'no page errors ' + t.errors.join(' | '));
+    await t.ctx.close();
+  }
+
   console.log('AP. templates: Vast\'s list, chosen before the offer search, rented with it');
   {
     const card = (o) => Object.assign({hash: "", name: "", image: "", desc: "", href: "", ssh: true, jupyter: true, vm: false, portal: true, ollama: false, webui: false,

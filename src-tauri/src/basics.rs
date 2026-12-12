@@ -66,6 +66,17 @@ pub(crate) fn github_token(app: &AppHandle) -> Option<String> {
     settings_read(app)["github_token"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
 }
 
+/// The Hugging Face access token, for gated models (models.rs, hf_key). Kept beside
+/// the other keys; never in presets, never on the page, never logged.
+pub(crate) fn hf_token(app: &AppHandle) -> Option<String> {
+    settings_read(app)["hf_token"].as_str().map(str::trim).filter(|t| hf_token_ok(t)).map(str::to_string)
+}
+
+/// A Hugging Face token's form: hf_ and letters and digits.
+pub(crate) fn hf_token_ok(t: &str) -> bool {
+    t.starts_with("hf_") && (20..=200).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// Saves (or, with an empty string, removes) the GitHub token. Never logged.
 pub(crate) fn set_github_token(app: &AppHandle, token: &str) -> Result<(), String> {
     let token = token.trim();

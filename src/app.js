@@ -775,7 +775,8 @@ async function showModelFiles(repo){
   try{
     const r = await inv("model_files", {repo});
     box.innerHTML = "";
-    box.appendChild(resultRow(r.repo, "Pick a size. Bigger files answer better but need more GPU memory" + (r.ctx ? "; the model's own context limit is " + r.ctx.toLocaleString() : "") +
+    box.appendChild(resultRow(r.repo, (r.gated ? "Gated: VastDeck downloads it on the instance with your Hugging Face token. " : "") +
+      "Pick a size. Bigger files answer better but need more GPU memory" + (r.ctx ? "; the model's own context limit is " + r.ctx.toLocaleString() : "") +
       (r.params > 0 ? "; it has " + r.params + " billion weights" : "") + ".", "Back", () => searchModels()));
     const g = curGpu(), gn = Math.max(1, parseInt(opt.count, 10) || 1), vram = (g.vram || 0) * gn, gName = gn + "× " + g.name + " (" + vram + " GB)";
     const short0 = String(r.repo.split("/")[1] || r.repo);
@@ -823,9 +824,11 @@ async function showModelFiles(repo){
 // get for it; with `fit` (a setup from fitsOn) it switches to that GPU setup first.
 async function useFile(r, f, btn, fit){
   if(btn) btn.disabled = true;
-  note("txt-model", "Checking that Ollama can pull " + f.file + "…");
+  note("txt-model", r.gated ? "Adding " + f.file + " (gated: downloaded with your Hugging Face token)…" : "Checking that Ollama can pull " + f.file + "…");
   try{
-    const c = await inv("model_check", {repo: r.repo, tag: f.tag});
+    // Gated: Ollama cannot fetch it, VastDeck downloads it on the instance (prepScript),
+    // so the size is the one listed.
+    const c = r.gated ? {ollama: f.ollama || "hf.co/" + r.repo + ":" + f.tag, size_gb: f.size_gb} : await inv("model_check", {repo: r.repo, tag: f.tag});
     const short = String(r.repo.split("/")[1] || r.repo).replace(/[-_.]?gguf$/i, "");
     // A file far too small for the size in the model's name is not the model (a
     // side file such as a vision part): under 1.2 bits per weight.
@@ -837,7 +840,8 @@ async function useFile(r, f, btn, fit){
     if(fit && !(await useFit(fit))){ note("txt-model", "Could not switch to " + fit.name + ". Pick the GPU yourself, then the size.", "warn"); if(btn) btn.disabled = false; return; }
     addModel({key: "h:" + c.ollama, name: (short.length > 34 ? short.slice(0, 33) + "…" : short) + (f.quant ? " · " + f.quant : ""),
               custom: true, kind: pick.kind === "reg" && !UNC_RE.test(r.repo) ? "reg" : "abl", ollama: c.ollama, vllm: null, sizeGB: {fp4: c.size_gb}, quant: f.quant || "",
-              defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0, params: r.params || 0});
+              defaultCtx: Math.min(r.ctx || 32768, 65536), maxCtx: r.ctx || 0, params: r.params || 0,
+              gated: !!r.gated, hfRepo: r.gated ? r.repo : undefined, hfFile: r.gated ? f.file : undefined});
     if(fit) note("txt-model", "Selected " + short + (f.quant ? " · " + f.quant : "") + " (" + c.size_gb + " GB) on " + fit.n + "× " + fit.name + ".");
   }catch(e){ note("txt-model", msg(e), "warn"); if(btn) btn.disabled = false; }
 }
@@ -3321,7 +3325,7 @@ function prepScript(p){
     'if have "$MODEL"; then echo "== The model is already on the instance; not downloading it again =="',
     'else',
     'echo "== Downloading the model (large; progress below) =="',
-    'n=0; until ollama pull "$MODEL"; do n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times."; exit 4; fi; echo "Download interrupted. Trying again ($n of 2)..."; sleep 5; done',
+    ...gatedPull(p.m),
     'fi',
     'echo "== Models on the instance =="; ollama list',
     // Tools in a chat app (web search, GitHub, memory) need the model to report
@@ -3359,6 +3363,27 @@ function prepScript(p){
     'echo "VASTDECK_READY"'
   ]).join("\n");
 }
+// How the model comes onto the instance: \`ollama pull\`, or for a gated model (one
+// whose page asks for a login) a download VastDeck makes itself with the Hugging Face
+// token, which the program puts into this one script (ssh.rs, remote_run; the page
+// never has it and it is not written to the instance's disk), then \`ollama create\`
+// from the file. Code 9: no token, or Hugging Face refused it.
+function gatedPull(m){
+  const pull = ['n=0; until ollama pull "$MODEL"; do n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times."; exit 4; fi; echo "Download interrupted. Trying again ($n of 2)..."; sleep 5; done'];
+  if(!(m && m.gated && /^[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+$/.test(m.hfRepo || "") && /^[A-Za-z0-9_.\-]+\.gguf$/i.test(m.hfFile || ""))) return pull;
+  return [
+    'D="${OLLAMA_MODELS:-$HOME/.ollama}/vastdeck-gated"; mkdir -p "$D"',
+    "T='@@VASTDECK_HF_TOKEN@@'",
+    'if [ -z "$T" ]; then echo "This model is gated and VastDeck has no Hugging Face token: add one under Keys for the chat."; exit 9; fi',
+    'n=0; until printf "Authorization: Bearer %s\\n" "$T" | curl -fL --retry 3 -C - --progress-bar -H @- -o "$D/model.gguf" "https://huggingface.co/' + m.hfRepo + '/resolve/main/' + m.hfFile + '"; do',
+    '  n=$((n+1)); if [ "$n" -ge 3 ]; then echo "The download failed 3 times (a refused token or terms not accepted show as error 401 or 403)."; rm -f "$D/model.gguf"; exit 9; fi; sleep 5; done',
+    'unset T',
+    'printf "FROM %s\\n" "$D/model.gguf" > "$D/Modelfile"',
+    'echo "== Handing the file to Ollama =="',
+    'ollama create "$MODEL" -f "$D/Modelfile" || { echo "Ollama could not take the file."; exit 4; }',
+    'rm -f "$D/model.gguf" "$D/Modelfile"'
+  ];
+}
 // The helper model's part of the preparation (see HELPERS): download it, then make
 // VASTDECK_HELPER from it with its context, on the GPU when the GPU still has room
 // for it beside the chat model (measured now that the chat model is loaded), else on
@@ -3384,6 +3409,7 @@ function helperScript(){
   ];
 }
 const PREP_FAIL = {
+  9: "The gated model could not be downloaded: check the Hugging Face token (Keys for the chat) and that its account accepted the model's terms on its page.",
   3: "Ollama is not running on the instance. An instance rented by hand needs an image that includes Ollama.",
   4: "The model download failed.",
   5: "The model does not fit on the instance's disk. Delete models you no longer use (Models and disk on the instance, below the instance buttons), or rent with a bigger disk.",

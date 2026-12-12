@@ -496,6 +496,13 @@
           <div class="btns"><button class="btn sm" id="btn-sk-check" disabled>Check</button><button class="btn sm" id="btn-sk-remove" disabled>Remove</button>
             <button class="btn sm" id="btn-sk-get">Get a key</button></div>
           <p class="hint" id="sk-note"></p>
+          <h3>Hugging Face</h3>
+          <p class="hint">For gated models (a model whose page asks you to accept its terms): a read token of your Hugging Face account. VastDeck lists the model's files with it and downloads the model on the instance itself, so the token is never saved there. Accept the model's terms on its page with the same account first.</p>
+          <div class="inrow"><input type="password" id="in-hf-token" placeholder="hf_…" autocomplete="off" spellcheck="false" />
+            <button class="btn sm" id="btn-hf-save">Save</button></div>
+          <p class="hint" id="txt-hf">No Hugging Face token saved.</p>
+          <div class="btns"><button class="btn sm" id="btn-hf-remove" disabled>Remove</button>
+            <button class="btn sm" id="btn-hf-get">Make a read token</button></div>
         </section>
         <section class="card" id="ps-term">
           <h2>Terminal for the chat</h2>

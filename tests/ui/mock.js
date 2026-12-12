@@ -265,6 +265,11 @@
       return JSON.parse(JSON.stringify(L));
     },
     wsl_model_tunnel: a => { st.wslTunnel = (st.wslTunnel || []).concat([a]); return a.action === "start" ? {port: 11434} : null; },
+    hf_key: a => {
+      if(a.action === "save"){ if(!/^hf_[A-Za-z0-9_]{17,}$/.test(a.token || "")) throw "That is not a Hugging Face token: it starts with hf_."; st.hfToken = a.token; return {has: true, hint: a.token.slice(-4), name: "me"}; }
+      if(a.action === "remove"){ st.hfToken = null; return {has: false, hint: null}; }
+      return st.hfToken ? {has: true, hint: st.hfToken.slice(-4)} : {has: false, hint: null};
+    },
     webui_chats_backup: a => { st.backedUp = a; return {path: "/home/me/Downloads/OpenWebUI-chats-20261212-061500.json", count: 2}; },
     // How the window is drawn (drawing.rs): st.draw is what the program answers (its
     // way, choices, renderer...); st.drawNext maps a mode to the next start's way.

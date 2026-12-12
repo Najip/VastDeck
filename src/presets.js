@@ -1456,6 +1456,22 @@ async function owSignin(port, email, pass){
   return si;
 }
 
+// ---------------------------------------------------------------- the Hugging Face token
+// Kept by the program (models.rs, hf_key); the page shows its last 4 characters.
+async function hfRender(st){
+  if(!st && inApp){ try{ st = await inv("hf_key", {action: "status"}); }catch(e){} }
+  st = st || {has: false};
+  $("txt-hf").textContent = st.has ? "Saved: a token ending in " + st.hint + (st.name ? ", of " + st.name : "") + ". Gated models work with it." : "No Hugging Face token saved.";
+  $("btn-hf-remove").disabled = !st.has;
+}
+async function hfSave(){
+  const v = $("in-hf-token").value.trim(); $("in-hf-token").value = "";
+  if(!v) return;
+  if(!inApp){ $("txt-hf").textContent = "Saving a token works inside the VastDeck app."; return; }
+  try{ hfRender(await inv("hf_key", {action: "save", token: v})); toast("Hugging Face token saved."); }
+  catch(e){ $("txt-hf").textContent = msg(e); }
+}
+
 // ---------------------------------------------------------------- Open WebUI on this PC
 // VastDeck's own Open WebUI (localchat.rs): installed with uv, run on port 3000 of
 // this PC, its data in ~/open-webui. One found in WSL2 cannot reach the model or
@@ -1617,6 +1633,11 @@ function psInit(){
   $("ps-ow-port").addEventListener("change", () => owFind(true));
   $("btn-ps-apply").onclick = psApply;
   $("btn-ps-backup").onclick = psBackupChats;
+  $("btn-hf-save").onclick = hfSave;
+  $("in-hf-token").addEventListener("keydown", e => { if(e.key === "Enter") hfSave(); });
+  confirmClick($("btn-hf-remove"), "Click again to remove it", async () => { try{ hfRender(await inv("hf_key", {action: "remove"})); }catch(e){ $("txt-hf").textContent = msg(e); } });
+  $("btn-hf-get").onclick = () => { const u = "https://huggingface.co/settings/tokens/new?tokenType=read"; inv("open_url", {url: u}).catch(() => window.open(u, "_blank")); };
+  hfRender();
   ["ps-ow-port", "ps-ow-email"].forEach(id => $(id).addEventListener("input", owSavedShow));
   owSavedLoad();
   // Each button starts the box under them afresh; the steps it chains add to it.

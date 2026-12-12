@@ -112,6 +112,12 @@ fn get_json(app: &AppHandle, site: &str, url: &str, query: &[(&str, String)], ac
     loop {
         attempt += 1;
         let mut req = client.get(url);
+        // Gated models: the Hugging Face token, when one is saved, goes to Hugging Face only.
+        if url.starts_with(HF) {
+            if let Some(t) = crate::basics::hf_token(app) {
+                req = req.bearer_auth(t);
+            }
+        }
         if !query.is_empty() {
             req = req.query(query);
         }
@@ -291,15 +297,22 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
         // Context length and whether the model needs a login. Best effort.
         let info_q = [("expand[]", "gguf".to_string()), ("expand[]", "gated".to_string()), ("expand[]", "cardData".to_string()), ("expand[]", "lastModified".to_string())];
         let info = get_json(&app, "Hugging Face", &format!("{HF}/api/models/{repo}"), &info_q, None).map(|(_, v)| v).unwrap_or(Value::Null);
+        // A gated model: with a Hugging Face token (Keys for the chat) whose account
+        // accepted the model's terms, VastDeck downloads it itself on the instance
+        // (app.js, prepScript) instead of Ollama, which cannot sign in for it.
         let gated = &info["gated"];
-        if gated.as_bool().unwrap_or(false) || gated.as_str().map(|s| s != "false").unwrap_or(false) {
-            return Err("This model needs a Hugging Face login before it can be downloaded (it is gated). VastDeck cannot use it.".into());
+        let gated = gated.as_bool().unwrap_or(false) || gated.as_str().map(|s| s != "false").unwrap_or(false);
+        let token = crate::basics::hf_token(&app).is_some();
+        let page = format!("{HF}/{repo}");
+        if gated && !token {
+            return Err(format!("This model is gated: it needs a Hugging Face login. Add a Hugging Face token under Keys for the chat (Presets tab), accept the model's terms on its page ({page}) with that account, then try again."));
         }
         let (code, tree) = get_json(&app, "Hugging Face", &format!("{HF}/api/models/{repo}/tree/main"), &[], None)?;
         match code {
             200 => {}
             404 => return Err(format!("There is no model named {repo} on Hugging Face.")),
-            401 | 403 => return Err("This model needs a Hugging Face login. VastDeck cannot use it.".into()),
+            401 | 403 if token => return Err(format!("Hugging Face refused your token for this model: accept its terms on its page ({page}) with the same account, then try again.")),
+            401 | 403 => return Err("This model needs a Hugging Face login. Add a Hugging Face token under Keys for the chat (Presets tab), then try again.".into()),
             c => return Err(format!("Hugging Face answered {c} for this model.")),
         }
         let mut files = gguf_choices(&tree);
@@ -321,7 +334,7 @@ pub async fn model_files(app: AppHandle, repo: String) -> Result<Value, String> 
             get_json(&app, "Hugging Face", &format!("{HF}/api/models/{b}"), &q, None).ok().filter(|(c, _)| *c == 200).and_then(|(_, v)| params_b(&v))
         });
         log(&app, false, format!("model files for {repo}: {} choice(s)", files.len()));
-        Ok(json!({ "repo": repo, "ctx": info["gguf"]["context_length"].as_u64(), "params": params, "files": files,
+        Ok(json!({ "repo": repo, "ctx": info["gguf"]["context_length"].as_u64(), "params": params, "files": files, "gated": gated,
                    "changed": info["lastModified"].as_str().unwrap_or("") }))
     })
     .await
@@ -361,6 +374,50 @@ pub async fn ollama_lookup(app: AppHandle, name: String) -> Result<Value, String
         }
         let size = manifest_size_gb(&v).ok_or("The Ollama library gave no size for this model.")?;
         Ok(json!({ "name": name, "size_gb": size }))
+    })
+    .await
+}
+
+
+/// The Hugging Face token for gated models: "status" ({has, hint}), "save" (checked
+/// with Hugging Face first: {has, hint, name}) or "remove". The token is kept by the
+/// program (basics::hf_token); the page only learns its last 4 characters.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn hf_key(app: AppHandle, action: String, token: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let hint = |t: &str| t.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+        let mut s = crate::basics::settings_read(&app);
+        match action.as_str() {
+            "status" => {
+                let t = crate::basics::hf_token(&app);
+                Ok(json!({ "has": t.is_some(), "hint": t.as_deref().map(hint) }))
+            }
+            "save" => {
+                let t = token.unwrap_or_default().trim().to_string();
+                if !crate::basics::hf_token_ok(&t) {
+                    return Err("That is not a Hugging Face token: it starts with hf_.".into());
+                }
+                let resp = crate::vast::client()?.get(format!("{HF}/api/whoami-v2")).bearer_auth(&t).send()
+                    .map_err(|e| format!("Could not reach Hugging Face: {}", e.without_url()))?;
+                if !resp.status().is_success() {
+                    return Err(format!("Hugging Face did not accept that token ({}).", resp.status().as_u16()));
+                }
+                let who: Value = resp.json().unwrap_or(Value::Null);
+                s["hf_token"] = json!(t);
+                crate::basics::settings_write(&app, &s)?;
+                log(&app, false, "Hugging Face token saved");
+                Ok(json!({ "has": true, "hint": hint(&t), "name": who["name"].as_str().unwrap_or("") }))
+            }
+            "remove" => {
+                if let Some(o) = s.as_object_mut() {
+                    o.remove("hf_token");
+                }
+                crate::basics::settings_write(&app, &s)?;
+                log(&app, false, "Hugging Face token removed");
+                Ok(json!({ "has": false, "hint": null }))
+            }
+            _ => Err("Unknown action.".into()),
+        }
     })
     .await
 }

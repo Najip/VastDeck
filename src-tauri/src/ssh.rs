@@ -374,6 +374,15 @@ pub async fn remote_run(app: AppHandle, host: String, port: u16, script: String,
         crate::cli::job_started(&app, &id, child.id());
         if let Some(mut stdin) = child.stdin.take() {
             // Dropping stdin afterwards tells the remote shell the script is complete.
+            // A gated model's download (app.js, prepScript) gets the Hugging Face token
+            // here, so the page never holds it; it is only in this one script, never
+            // written to the instance's disk or the log. Its form is checked (letters,
+            // digits and _ only), so it cannot break the quoting it goes into.
+            let script = if script.contains("@@VASTDECK_HF_TOKEN@@") {
+                script.replace("@@VASTDECK_HF_TOKEN@@", &crate::basics::hf_token(&app).unwrap_or_default())
+            } else {
+                script
+            };
             let _ = stdin.write_all(script.replace("\r\n", "\n").as_bytes());
         }
         let t_out = child.stdout.take().map(|s| pump(s, app.clone(), id.clone(), false));
