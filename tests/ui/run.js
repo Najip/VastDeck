@@ -1290,6 +1290,13 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await waitText('ps-ow-out', /Done\./), 'applied without the helper');
     f = await t.fake();
     ok(f.ow.tasks.TASK_MODEL === '', 'no helper: the chat model does titles again');
+    // After a new rental: card 6 asks for Apply presets again, and nothing is applied by itself.
+    await t.page.evaluate(() => { localStorage.setItem('vd.webui.applied', JSON.stringify({port: 3000, model: 'other:1b', api: 11434})); window.__FAKE.owLog = []; return psAskApply(); });
+    ok(await t.page.isVisible('#ps-reapply') && /^New rental: press Apply presets/.test(await t.text('ps-reapply')) && await t.page.evaluate(() => document.getElementById('btn-ps-apply').classList.contains('primary')) &&
+       !(await t.fake()).owLog.length, 'a new rental: asked to apply again, nothing sent');
+    await t.page.fill('#ps-ow-pass', 'pw-123456');
+    await t.page.click('#btn-ps-apply');
+    ok(await waitText('ps-ow-out', /Done\./) && !(await t.page.isVisible('#ps-reapply')) && await t.page.evaluate(() => psAskApply().then(() => document.getElementById('ps-reapply').hidden)), 'applied: the request goes, and is not made again');
     // Open WebUI on this PC: set up by VastDeck, the one in WSL2 brought over, started,
     // and presets pointed at it; then every chat backed up to a file.
     await t.page.evaluate(() => { window.__FAKE.lw = {installed: false, running: false, version: null, port: 3000, data: '/home/me/open-webui', hasData: false, wsl: {port: 8080, data: '/app/backend/data'}};

@@ -692,21 +692,23 @@ function psAskModel(shown, from, to, out){
     t = setTimeout(() => pick("new"), 120000);
   });
 }
-// After a rental (launchChain): the chat on this PC follows the Deck's model. With
-// the password saved, Apply runs by itself when the model or the tunnel's port
-// changed since the last Apply; else it is pointed out.
-async function psAutoApply(){
-  if(!inApp || psApplying) return;
+// After a rental (launchChain): when the model or the tunnel's port changed since the
+// last Apply, card 6 asks for Apply presets again (Apply itself asks what to do with a
+// chat model made for another model). Nothing is applied by itself.
+async function psAskApply(){
+  if(!inApp) return;
   const w = store.get("vd.webui", {}), port = parseInt(w.port, 10) || 0, last = store.get("vd.webui.applied", {});
-  if(!port || (tunnelUp && conn.liveChat === port) || !(await owProbe(port))) return;
+  if(!port || (tunnelUp && conn.liveChat === port)) return;
   if(last.port === port && last.model === plan.id && last.api === (conn.liveApi || 11434)) return;
-  if(!owSavedFor(port, w.email || "")){
-    act("The chat on this PC was set up for " + (last.model || "another model") + ". Press Apply presets (card 6) so it uses " + plan.m.name + (owSaved ? "" : ", or tick Save password there and VastDeck does it after each rental") + ".", "dim");
-    return;
-  }
-  act("Pointing the chat on this PC at " + plan.m.name + " (Apply presets, with the saved password)…", "step");
-  await psApply();
-  act(/Done\./.test($("ps-ow-out").textContent) ? "The chat on this PC uses " + plan.m.name + " now." : "Apply presets did not finish: see card 6.", /Done\./.test($("ps-ow-out").textContent) ? "good" : "err");
+  psReapply(true);
+  act("New rental: press Apply presets (card 6) so the chat on this PC uses " + plan.m.name + " on it.", "step");
+}
+// The request in card 6, with Apply presets made to stand out; cleared once applied.
+function psReapply(on){
+  const n = $("ps-reapply"); if(!n) return;
+  n.hidden = !on;
+  if(on) n.textContent = "New rental: press Apply presets so the chat on this PC uses " + plan.m.name + " on it.";
+  $("btn-ps-apply").classList.toggle("primary", !!on);
 }
 
 let psApplying = false;
@@ -970,6 +972,7 @@ async function psApply(){
     });
     say(fails ? "Done, with " + fails + " problem" + (fails === 1 ? "" : "s") + " above." : "Done. The chat on this PC uses these presets now.", fails ? "err" : "good");
     store.set("vd.webui.applied", {port, model: plan.id, api: conn.liveApi || 11434});
+    if(!fails) psReapply(false);
   }catch(e){ say(msg(e), "err"); }
   finally{ psApplying = false; $("btn-ps-apply").disabled = false; passEl.value = ""; }
 }

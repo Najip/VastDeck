@@ -3305,8 +3305,8 @@ async function launchChain(p, o){
     return;
   }
   if(!(await waitChat())) act("The chat UI is slow to answer. Reload the page if it shows an error.", "dim");
-  // The chat on this PC follows the model (presets.js): applied again with a saved password.
-  try{ await psAutoApply(); }catch(e){}
+  // The chat on this PC follows the rental once Apply presets runs again (presets.js asks).
+  try{ await psAskApply(); }catch(e){}
   // The chat on this PC comes first when there is one: the chats stay on this PC.
   const local = $("opt-autochat").checked ? await lwEnsure().catch(() => "") : "";
   if(local){ await inv("open_url", {url: local}); act("Done. The chat on this PC is open in your browser (" + local + "); your chats stay here." + end, "good"); }
