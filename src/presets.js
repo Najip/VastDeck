@@ -1401,7 +1401,8 @@ function lwRender(){
   const wsl = s && s.wsl;
   box.className = "hint" + (wsl && !(s && s.installed) ? " warn" : "");
   box.textContent = !s ? "Not checked yet." :
-    (s.running ? "Running on this PC: http://localhost:" + s.port + (s.version ? " (Open WebUI " + s.version + ")" : "") + ". Its data: " + s.data + "." :
+    (s.running ? "Running on this PC: http://localhost:" + s.port + (s.version ? " (Open WebUI " + s.version + ")" : "") + "." +
+       (s.shared ? " Shared with your local network" + (s.lanIp ? ": other devices open http://" + s.lanIp + ":" + s.port : "") + "." : "") + " Its data: " + s.data + "." :
      s.installed ? "Installed on this PC, not running. Its data: " + s.data + "." : "Not installed on this PC.") +
     (wsl ? " An Open WebUI also runs in WSL2 (port " + wsl.port + "): from there it cannot reach the model or VastDeck's tools on Windows." +
            (s.hasData ? "" : " Bring over its chats, account and settings to the one on this PC (the copy in WSL2 stays as it is).") : "");
@@ -1425,7 +1426,7 @@ async function lwRun(action, words){
   const out = $("lw-out");
   appendLine(out, words, "step");
   try{
-    lwSt = await inv("local_webui", {action});
+    lwSt = await inv("local_webui", {action, lan: action === "start" ? $("lw-lan").checked : null});
     return lwSt;
   }catch(e){ appendLine(out, msg(e), "err"); return null; }
   finally{ lwBusy = false; lwRender(); }
@@ -1509,6 +1510,10 @@ function psInit(){
   $("btn-lw-start").onclick = lwFresh(lwStart);
   confirmClick($("btn-lw-stop"), "Click again: the chat stops", async () => { await lwRun("stop", "Stopping Open WebUI on this PC…"); });
   $("btn-lw-chat").onclick = () => $("btn-i-local").click();
+  // Sharing with the local network: kept per device; a running chat is started again to listen that way.
+  $("lw-lan").checked = !!store.get("vd.lwlan", false);
+  $("lw-lan-w").hidden = dev() === "phone";
+  $("lw-lan").onchange = () => { store.set("vd.lwlan", $("lw-lan").checked); if(lwSt && lwSt.running){ $("lw-out").innerHTML = ""; lwStart(); } };
   lwLoad();
   $("ps-ow-pass").addEventListener("keydown", e => { if(e.key === "Enter") psApply(); });
   $("btn-ps-export").onclick = psExport;

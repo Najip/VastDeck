@@ -81,9 +81,18 @@ fn wsl_find() -> Option<(u32, u16, String)> {
     wsl_found(&out)
 }
 
+/// The process VastDeck started, and whether it listens for the local network:
+/// "<pid> lan" or "<pid> local" in open-webui.pid.
+fn started(app: &AppHandle) -> Option<(u32, bool)> {
+    let t = std::fs::read_to_string(pid_file(app).ok()?).ok()?;
+    let mut w = t.split_whitespace();
+    Some((w.next()?.parse().ok()?, w.next() == Some("lan")))
+}
+
 fn status(app: &AppHandle) -> Result<Value, String> {
     let data = data_dir()?;
     let version = answers(app, PORT);
+    let shared = version.is_some() && started(app).map(|(_, l)| l).unwrap_or(false);
     let wsl = wsl_find().map(|(_, port, dir)| json!({ "port": port, "data": dir }));
     Ok(json!({
         "installed": exe()?.exists(),
@@ -93,6 +102,8 @@ fn status(app: &AppHandle) -> Result<Value, String> {
         "data": data.to_string_lossy(),
         "hasData": data.join("webui.db").exists(),
         "wsl": wsl,
+        "shared": shared,
+        "lanIp": if shared { crate::ssh::lan_ip() } else { None },
     }))
 }
 
@@ -170,10 +181,29 @@ echo VD_COPIED"#;
 }
 
 /// Starts VastDeck's Open WebUI when it is not answering, and waits until it does
-/// (its first start sets itself up, which takes a minute or two).
-fn start(app: &AppHandle) -> Result<Value, String> {
+/// (its first start sets itself up, which takes a minute or two). `lan`: it listens
+/// for the local network too (other devices at home, with Open WebUI's own login),
+/// after the firewall allows that port from the local network only; never the
+/// internet. One VastDeck started that listens the other way is started again.
+fn start(app: &AppHandle, lan: bool) -> Result<Value, String> {
     if answers(app, PORT).is_some() {
-        return status(app);
+        match started(app) {
+            Some((_, was)) if was != lan => {
+                stop(app)?;
+                let t0 = Instant::now();
+                while answers(app, PORT).is_some() && t0.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+            Some(_) => return status(app),
+            None if lan => return Err(format!("An Open WebUI VastDeck did not start already answers on port {PORT}: stop it there, then share again.")),
+            None => return status(app),
+        }
+    }
+    if lan {
+        crate::ssh::local_chat_rule(app, Some(PORT))?;
+    } else {
+        let _ = crate::ssh::local_chat_rule(app, None);
     }
     let exe = exe()?;
     if !exe.exists() {
@@ -186,7 +216,7 @@ fn start(app: &AppHandle) -> Result<Value, String> {
     std::fs::create_dir_all(&data).map_err(|e| format!("Could not create {}: {e}", data.display()))?;
     let logf = std::fs::File::create(crate::data_dir(app)?.join("open-webui.log")).map_err(|e| e.to_string())?;
     let mut c = Command::new(&exe);
-    c.args(["serve", "--host", "127.0.0.1", "--port", &PORT.to_string()])
+    c.args(["serve", "--host", if lan { "0.0.0.0" } else { "127.0.0.1" }, "--port", &PORT.to_string()])
         .current_dir(&data)
         // Run from the data folder: Open WebUI keeps its sign-in secret
         // (.webui_secret_key) in the folder it starts in, so logins outlive a restart.
@@ -201,7 +231,7 @@ fn start(app: &AppHandle) -> Result<Value, String> {
         c.process_group(0);
     }
     let child = c.spawn().map_err(|e| format!("Could not start Open WebUI: {e}"))?;
-    let _ = std::fs::write(pid_file(app)?, child.id().to_string());
+    let _ = std::fs::write(pid_file(app)?, format!("{} {}", child.id(), if lan { "lan" } else { "local" }));
     log(app, false, format!("local chat: Open WebUI started on port {PORT} (pid {})", child.id()));
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(300) {
@@ -215,7 +245,7 @@ fn start(app: &AppHandle) -> Result<Value, String> {
 
 /// Ends the Open WebUI VastDeck started (by the process number it noted).
 fn stop(app: &AppHandle) -> Result<Value, String> {
-    if let Some(pid) = std::fs::read_to_string(pid_file(app)?).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
+    if let Some((pid, _)) = started(app) {
         if cfg!(windows) {
             let mut k = Command::new("taskkill");
             k.args(["/PID", &pid.to_string(), "/T", "/F"]);
@@ -231,12 +261,12 @@ fn stop(app: &AppHandle) -> Result<Value, String> {
 
 /// The chat on this PC: "status", "install", "import_wsl", "start" or "stop".
 #[tauri::command]
-pub async fn local_webui(app: AppHandle, action: String) -> Result<Value, String> {
+pub async fn local_webui(app: AppHandle, action: String, lan: Option<bool>) -> Result<Value, String> {
     blocking(move || match action.as_str() {
         "status" => status(&app),
         "install" => install(&app),
         "import_wsl" => import_wsl(&app),
-        "start" => start(&app),
+        "start" => start(&app, lan.unwrap_or(false)),
         "stop" => stop(&app),
         _ => Err("Unknown action.".into()),
     })

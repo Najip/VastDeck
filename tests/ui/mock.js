@@ -246,7 +246,7 @@
       st.lwCalls = (st.lwCalls || []).concat([a.action]);
       if(a.action === "install") L.installed = true;
       else if(a.action === "import_wsl"){ if(!L.wsl) throw "No Open WebUI is running in WSL2 right now. Start it there, then try again."; L.hasData = true; }
-      else if(a.action === "start"){ if(!L.installed) throw "Open WebUI is not installed on this PC yet. Press Set it up first."; L.running = true; L.version = "0.14.0"; }
+      else if(a.action === "start"){ if(!L.installed) throw "Open WebUI is not installed on this PC yet. Press Set it up first."; L.running = true; L.version = "0.14.0"; L.shared = !!a.lan; L.lanIp = a.lan ? "192.168.1.20" : null; }
       else if(a.action === "stop"){ L.running = false; L.version = null; }
       return JSON.parse(JSON.stringify(L));
     },

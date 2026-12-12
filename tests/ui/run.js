@@ -1289,6 +1289,12 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     f = await t.fake();
     ok(JSON.stringify(f.lwCalls.filter(x => x !== 'status')) === JSON.stringify(['install', 'import_wsl', 'start']) && await t.page.inputValue('#ps-ow-port') === '3000' &&
        await t.page.isVisible('#btn-lw-stop') && !(await t.page.isVisible('#btn-lw-import')), 'install, copy, start, in that order; presets go to port 3000 now');
+    // Shared with the local network: started again to listen there, and the address said.
+    await t.page.check('#lw-lan');
+    ok(await waitText('lw-status', /Shared with your local network: other devices open http:\/\/192\.168\.1\.20:3000\./) &&
+       (await t.fake()).calls.filter(c => c[0] === 'local_webui' && c[1].action === 'start').pop()[1].lan === true, 'shared with the local network: ' + await t.text('lw-status'));
+    await t.page.uncheck('#lw-lan');
+    ok(await waitText('lw-status', /^Running on this PC: http:\/\/localhost:3000 \(Open WebUI 0\.14\.0\)\. Its data/), 'unshared again');
     await t.page.fill('#ps-ow-pass', 'pw-123456');
     await t.page.click('#btn-ps-backup');
     ok(await waitText('ps-ow-out', /2 chats saved to \/home\/me\/Downloads\/OpenWebUI-chats-20261212-061500\.json\./), 'every chat backed up to Downloads');

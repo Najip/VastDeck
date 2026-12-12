@@ -673,7 +673,14 @@ const FW_RULE: &str = "VastDeck-chat-LAN";
 #[cfg(windows)]
 #[cfg(feature = "desktop")]
 fn fw_rule_present(port: Option<u16>) -> bool {
-    let out = quiet(Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", &format!("name={FW_RULE}")]))
+    fw_named_present(FW_RULE, port)
+}
+
+/// The same, for the rule called `name`.
+#[cfg(windows)]
+#[cfg(feature = "desktop")]
+fn fw_named_present(name: &str, port: Option<u16>) -> bool {
+    let out = quiet(Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", &format!("name={name}")]))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
@@ -696,11 +703,19 @@ fn fw_rule_present(port: Option<u16>) -> bool {
 #[cfg(windows)]
 #[cfg(feature = "desktop")]
 fn fw_rule_set(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
+    fw_named_set(app, FW_RULE, port)
+}
+
+/// The same, for the rule called `name` (the chat on this PC has its own,
+/// VastDeck-localchat-LAN, so the two can be shared at once).
+#[cfg(windows)]
+#[cfg(feature = "desktop")]
+pub(crate) fn fw_named_set(app: &AppHandle, name: &str, port: Option<u16>) -> Result<(), String> {
     // Always remove the old rule first, so there is never more than one.
-    let mut line = format!("/c netsh advfirewall firewall delete rule name={FW_RULE}");
+    let mut line = format!("/c netsh advfirewall firewall delete rule name={name}");
     if let Some(p) = port {
         line.push_str(&format!(
-            " & netsh advfirewall firewall add rule name={FW_RULE} dir=in action=allow protocol=TCP localport={p} remoteip=localsubnet profile=any"
+            " & netsh advfirewall firewall add rule name={name} dir=in action=allow protocol=TCP localport={p} remoteip=localsubnet profile=any"
         ));
     }
     // Exit code: 2 = the permission prompt was declined (Start-Process then fails),
@@ -719,8 +734,8 @@ fn fw_rule_set(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
     let declined = if code == Some(2) { " (the permission prompt was declined)" } else { "" };
     match port {
         Some(p) => {
-            if fw_rule_present(Some(p)) || code == Some(0) {
-                log(app, false, format!("firewall rule {FW_RULE} is in place for port {p}"));
+            if fw_named_present(name, Some(p)) || code == Some(0) {
+                log(app, false, format!("firewall rule {name} is in place for port {p}"));
                 Ok(())
             } else {
                 log(app, false, format!("firewall rule was not added (exit {code:?})"));
@@ -728,13 +743,13 @@ fn fw_rule_set(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
             }
         }
         None => {
-            if fw_rule_present(None) {
+            if fw_named_present(name, None) {
                 log(app, false, format!("firewall rule was not removed (exit {code:?})"));
                 Err(format!(
-                    "The Windows Firewall rule \"{FW_RULE}\" is still there{declined}. Switch the sharing on and off again to retry, or delete it under Windows Defender Firewall > Advanced settings > Inbound Rules."
+                    "The Windows Firewall rule \"{name}\" is still there{declined}. Switch the sharing on and off again to retry, or delete it under Windows Defender Firewall > Advanced settings > Inbound Rules."
                 ))
             } else {
-                log(app, false, format!("firewall rule {FW_RULE} removed"));
+                log(app, false, format!("firewall rule {name} removed"));
                 Ok(())
             }
         }
@@ -758,6 +773,30 @@ fn allow_lan_port(app: &AppHandle, port: u16) -> Result<(), String> {
 #[cfg(feature = "desktop")]
 fn allow_lan_port(_app: &AppHandle, _port: u16) -> Result<(), String> {
     Ok(())
+}
+
+/// The chat on this PC shared with the local network: its own rule (localchat.rs),
+/// added before Open WebUI listens there, or removed (None). No-ops elsewhere.
+#[cfg(feature = "desktop")]
+pub(crate) fn local_chat_rule(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        const NAME: &str = "VastDeck-localchat-LAN";
+        match port {
+            Some(p) if fw_named_present(NAME, Some(p)) => Ok(()),
+            None if !fw_named_present(NAME, None) => Ok(()),
+            _ => {
+                say(app, if port.is_some() { "Asking Windows to let your local network reach the chat on this PC. A permission prompt will appear…".to_string() }
+                         else { "Removing the Windows Firewall rule for the chat on this PC. A permission prompt will appear…".to_string() });
+                fw_named_set(app, NAME, port)
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, port);
+        Ok(())
+    }
 }
 
 /// Removes the firewall rule that sharing the chat added (Windows only). Returns
