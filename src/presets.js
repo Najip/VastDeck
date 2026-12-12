@@ -944,8 +944,10 @@ async function psApply(){
         form.params = Object.assign({}, old.params || {}, form.params);
         if(c.compact === false) delete form.params.compact_token_threshold;
         form.meta = Object.assign({}, om, form.meta, {capabilities: Object.assign({}, om.capabilities || {}, form.meta.capabilities)});
-        // A picture chosen by hand in Open WebUI stays; Open WebUI's default gets the logo.
-        if(om.profile_image_url && om.profile_image_url !== VD_LOGO && !/^\/?static\/favicon\.png$/.test(om.profile_image_url)) form.meta.profile_image_url = om.profile_image_url;
+        // A picture chosen by hand in Open WebUI stays: Open WebUI keeps an uploaded one as
+        // a data: picture. Any address (its default favicon, or one of an Open WebUI that
+        // ran elsewhere before, such as WSL2's on another port) gets the logo again.
+        if(/^data:image\//.test(om.profile_image_url || "") && om.profile_image_url !== VD_LOGO) form.meta.profile_image_url = om.profile_image_url;
         if(tools.length || om.toolIds) form.meta.toolIds = tools;
         r = await call("POST", "/api/v1/models/model/update", form, tok);
       }else{

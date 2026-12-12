@@ -1238,6 +1238,8 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(/^data:image\/png;base64,iVBOR/.test(m1.meta.profile_image_url || '') && (o.banners || []).length === 1 && o.banners[0].id === 'vastdeck' && o.banners[0].dismissible === true &&
        /^\*\*VastDeck\*\*, powered by \[Open WebUI\]\(https:\/\/openwebui\.com\)\.$/.test(o.banners[0].content), 'VastDeck logo on its chat model, and a banner: VastDeck, powered by Open WebUI');
     await t.page.evaluate(() => { const F = window.__FAKE; F.ow.banners.unshift({id: 'mine', type: 'warning', content: 'by hand', dismissible: false, timestamp: 5}); F.bannerAt = F.ow.banners[1].timestamp; });
+    // A picture address from an Open WebUI that ran elsewhere (WSL2 on 8080) gets the logo back at the next Apply.
+    await t.page.evaluate(() => { window.__FAKE.ow.models['vd-vastdeck-chat'].meta.profile_image_url = 'http://localhost:8080/static/favicon.png'; });
     ok(await t.page.inputValue('#ps-ow-pass') === '', 'the password field is emptied');
     const kept = await t.page.evaluate(() => Object.keys(localStorage).map(k => k + '=' + localStorage.getItem(k)).join('\n'));
     ok(!kept.includes('pw-123456') && kept.includes('vd.webui={"port":3000,"email":"me@example.com"}'), 'the password is never kept; the port and email are');
@@ -1248,6 +1250,7 @@ const offer = {id: 555, gpu_name: "RTX PRO 6000", num_gpus: 1, dph_total: 1.412,
     ok(await waitText('ps-ow-out', /Done\./), 'applied again');
     f = await t.fake();
     ok(f.ow.memories.length === 2 && (await out()).some(l => /0 added, 2 already there/.test(l)), 'memories are not added twice');
+    ok(/^data:image\/png;base64,iVBOR/.test(f.ow.models['vd-vastdeck-chat'].meta.profile_image_url), 'an old picture address is replaced by the logo');
     ok(f.owLog.includes('POST /api/v1/models/model/update') && !f.owLog.includes('POST /api/v1/models/create') && f.ow.models['vd-vastdeck-chat'].params.temperature === 0.6 &&
        f.ow.models['vd-vastdeck-chat'].params.think === true, 'the chat model is updated; a setting changed by hand in Open WebUI is kept');
     ok(f.ow.banners.length === 2 && f.ow.banners[0].id === 'mine' && f.ow.banners[1].timestamp === f.bannerAt && !f.owLog.includes('POST /api/v1/configs/banners'),
